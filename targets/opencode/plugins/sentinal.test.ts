@@ -230,6 +230,8 @@ describe("tool.execute hooks (SDK-true shapes)", () => {
     try {
       return await SentinalPlugin(mockContext(logs));
     } finally {
+      // Oracle honesty: the engine must still reach the stubbed connect.
+      expect(spy).toHaveBeenCalled();
       spy.mockRestore();
     }
   }
@@ -778,6 +780,8 @@ describe("worktree-aware project roots", () => {
         worktree: root,
       } as never)) as never;
     } finally {
+      // Oracle honesty: the engine must still reach the stubbed connect.
+      expect(spy).toHaveBeenCalled();
       spy.mockRestore();
     }
   }
@@ -1144,6 +1148,7 @@ describe("worktree-aware project roots", () => {
       const logged = readLog();
       expect(logged).toContain("tdd-track");
       expect(logged).toContain("sidecar exploded");
+      expect(logDirSpy).toHaveBeenCalled();
     } finally {
       logDirSpy.mockRestore();
       rmSync(logDir, { recursive: true, force: true });
@@ -1620,6 +1625,8 @@ describe("memory capture: error → fix (D9)", () => {
         worktree: home,
       } as never);
     } finally {
+      // Oracle honesty: the engine must still reach the stubbed connect.
+      expect(spy).toHaveBeenCalled();
       spy.mockRestore();
     }
     const after = hooks["tool.execute.after"]!;
@@ -1799,6 +1806,8 @@ describe("per-file project wiring (session A, file in repo B)", () => {
         worktree: a,
       } as never);
     } finally {
+      // Oracle honesty: the engine must still reach the stubbed connect.
+      expect(spy).toHaveBeenCalled();
       spy.mockRestore();
     }
     const before = (tool: string, args: Record<string, unknown>) =>

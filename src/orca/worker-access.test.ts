@@ -78,7 +78,7 @@ describe("opencodeLaunch", () => {
     });
     const c = configOf(r.command);
     expect(Object.keys(c.permission.external_directory)).toEqual(["/r/**"]);
-    expect(Object.keys(c.permission.edit)).toEqual(["../r/*"]);
+    expect(Object.keys(c.permission.edit)).toEqual(["../r/*", "/r/*"]);
     expect(r.access?.dirs).toEqual(["/r"]);
   });
 
@@ -150,7 +150,11 @@ describe("opencodeLaunch", () => {
     const c = configOf(r.command);
     expect(c.model).toBe("x/y");
     expect(c.permission.bash).toBe("ask");
-    expect(c.permission.edit).toEqual({ "*": "allow", "../*": "deny" });
+    expect(c.permission.edit).toEqual({
+      "*": "allow",
+      "../*": "deny",
+      "/r/*": "deny",
+    });
   });
 
   it("skips (plain command) when the existing variable is not a JSON object", () => {
@@ -176,7 +180,10 @@ describe("opencodeLaunch", () => {
       worktree: join(real, "wt"),
       dirs: [link],
     });
-    expect(Object.keys(configOf(r.command).permission.edit)).toEqual(["../*"]);
+    expect(Object.keys(configOf(r.command).permission.edit)).toEqual([
+      "../*",
+      `${real}/*`,
+    ]);
   });
 });
 
@@ -217,9 +224,50 @@ describe("opencodeLaunch — review fixes", () => {
     });
     const c = configOf(r.command);
     expect(c.permission["*"]).toBe("ask");
-    expect(c.permission.edit).toEqual({ "../*": "deny" });
+    expect(c.permission.edit).toEqual({ "../*": "deny", "/r/*": "deny" });
     expect(c.agent.build.model).toBe("m");
     expect(c.agent.build.permission["*"]).toBe("allow");
-    expect(c.agent.build.permission.edit).toEqual({ "../*": "deny" });
+    expect(c.agent.build.permission.edit).toEqual({
+      "../*": "deny",
+      "/r/*": "deny",
+    });
+  });
+});
+
+describe("opencodeLaunch — OpenCode 2 (spike F13: edit rules match the absolute realpath)", () => {
+  it("adds absolute realpath denies beside the relative ones, top level and for every agent", () => {
+    const r = opencodeLaunch({
+      ...base,
+      worktree: "/r/.orca/worktrees/w",
+      dirs: ["/r", "/c/co"],
+      realpath: (p) => p,
+    });
+    const c = configOf(r.command);
+    const expected = {
+      "../../../*": "deny",
+      "/r/*": "deny",
+      "../../../../c/co/*": "deny",
+      "/c/co/*": "deny",
+    };
+    expect(c.permission.edit).toEqual(expected);
+    for (const a of WORKER_AGENTS) {
+      expect(c.agent[a].permission.edit).toEqual(expected);
+    }
+  });
+
+  it("denies the coordinator checkout by its realpath, never the symlinked form (/var vs /private/var)", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "wa2-")));
+    const coord = join(root, "coord");
+    mkdirSync(join(root, "wt"), { recursive: true });
+    mkdirSync(coord);
+    const link = join(root, "coord-link");
+    symlinkSync(coord, link);
+    const c = configOf(
+      opencodeLaunch({ ...base, worktree: join(root, "wt"), dirs: [link] })
+        .command,
+    );
+    expect(c.permission.edit[`${coord}/*`]).toBe("deny");
+    expect(c.permission.edit[`${link}/*`]).toBeUndefined();
+    expect(c.permission.edit["../coord/*"]).toBe("deny");
   });
 });

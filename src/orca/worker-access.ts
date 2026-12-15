@@ -14,6 +14,11 @@
  * read-only denies are RELATIVE (`../../../*`). Agent-level rules come last
  * and the last match wins, so the deny is repeated for every built-in agent.
  * Bash is not covered by edit rules.
+ *
+ * OpenCode 2 (2.5.1, spike F13 of docs/plans/2026-12-15-opencode-2-support-spike.md)
+ * matches edit rules against the ABSOLUTE realpath instead, so a relative
+ * deny never fires there. Each directory therefore gets both denies: the
+ * relative one (V1) and `<realpath>/*` (V2). Each is inert on the other major.
  */
 
 import { realpathSync } from "node:fs";
@@ -131,7 +136,8 @@ export function opencodeLaunch(o: {
     if (rel === "" || !(rel === ".." || rel.startsWith(`..${sep}`))) continue;
     dirs.push(d);
     allow[`${abs}/**`] = "allow";
-    deny[`${rel}/*`] = "deny";
+    deny[`${rel}/*`] = "deny"; // V1: matched against path.relative(worktree, file)
+    deny[`${abs}/*`] = "deny"; // V2: matched against the absolute realpath
   }
   if (dirs.length === 0) {
     return { ...plain(), ...(skippedDirs.length ? { skippedDirs } : {}) };

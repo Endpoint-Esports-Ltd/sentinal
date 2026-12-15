@@ -47,4 +47,31 @@ describe("shipped OpenCode plugin export surface", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // OpenCode 2 loads `plugins/sentinal/index.js` as a plugin directory and
+  // expects the default export to be a `{id, setup}` object. It must export
+  // NOTHING else: should OpenCode 1 ever import it, every function export
+  // would be invoked as a legacy factory.
+  it("V2 bundle exports exactly a default {id: 'sentinal', setup} object", async () => {
+    const {
+      EMBEDDED_OPENCODE_PLUGIN_V2,
+      EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON,
+    } = await import("../cli/embedded-assets.js");
+    const dir = mkdtempSync(join(tmpdir(), "sentinal-export-guard-v2-"));
+    const file = join(dir, "index.js");
+    writeFileSync(
+      join(dir, "package.json"),
+      EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON,
+    );
+    writeFileSync(file, EMBEDDED_OPENCODE_PLUGIN_V2);
+    try {
+      const mod = (await import(file)) as Record<string, unknown>;
+      expect(Object.keys(mod).sort()).toEqual(["default"]);
+      const plugin = mod.default as { id?: unknown; setup?: unknown };
+      expect(plugin.id).toBe("sentinal");
+      expect(typeof plugin.setup).toBe("function");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

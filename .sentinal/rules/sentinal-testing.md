@@ -86,9 +86,12 @@ Sentinal eats its own dog food. When editing `src/**/*.ts`:
 
 ### File-Length Exemption: `targets/opencode/plugins/sentinal.ts`
 
-`targets/opencode/plugins/sentinal.ts` is **exempt from file-length limits** (currently ~1,500 lines).
+`targets/opencode/plugins/sentinal.ts` is **exempt from file-length limits** (now ~340 lines — the
+OpenCode 2 work moved its logic into the shared engine `src/opencode/engine/`; the exemption is
+kept). It applies to this one file only: the V2 adapter `sentinal-v2.ts` and the engine/V2 modules
+under `src/opencode/` follow the normal 400/600 limits.
 
-**Rationale:** OpenCode's plugin format requires all hook handlers and helpers to be colocated in a single plugin file. This is a platform constraint, not a code smell — splitting the file would require a bundling step that conflicts with OpenCode's native TypeScript plugin loader.
+**Rationale (historical):** the V1 plugin used to colocate every hook handler and helper in one file (~1,500 lines before the engine extraction). Line count alone is still not a reason to refactor it.
 
 **What this means in practice:**
 

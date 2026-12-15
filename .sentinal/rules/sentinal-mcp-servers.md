@@ -370,6 +370,12 @@ written to the user's config.
   `path.relative(worktree, file)`, so absolute denies never match; the last matching rule wins and
   agent rules come last (hence the per-agent denies); `*` matches deeper files too; a write from a
   `general` subagent was denied as well.
+- **OpenCode 2** (2.5.1, spike F13 of `docs/plans/2026-12-15-opencode-2-support-spike.md`): edit
+  rules match the **absolute realpath**, so a relative deny never fires (and a non-realpath
+  `/var/…` deny misses a `/private/var/…` file). Each directory therefore also gets an absolute
+  `"<realpath>/*": "deny"` in the same `edit` maps — inert on V1, as the relative one is on V2.
+  V2 allows `external_directory` by default, so the allow half is redundant there. The V2 TUI
+  home screen matches the unchanged signature (`terminal-read-home-v2.json`).
 - **Skip rules.** The worker's worktree (the `{path}` placement, or the coordinator checkout for
   `current`) and any directory inside it get no rule, so a `current` worker gets only the main
   checkout and extra dirs. A directory with glob characters (`*?[]{}`) is skipped and reported in

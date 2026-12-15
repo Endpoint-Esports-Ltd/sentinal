@@ -8,6 +8,7 @@
     "targets/opencode/plugins/sentinal.ts",
     "targets/opencode/plugins/sentinal-helpers.ts",
     "targets/opencode/plugins/sentinal.test.ts",
-    "targets/opencode/plugins/sentinal-helpers.test.ts"
+    "targets/opencode/plugins/sentinal-v2.ts",
+    "targets/opencode/plugins/sentinal-v2.test.ts"
   ]
 }

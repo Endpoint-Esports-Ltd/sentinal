@@ -4,12 +4,13 @@ Rules for writing and modifying hooks. Skim this before touching `src/hooks/` or
 
 ## Two Hook Systems, One Shared Core
 
-| Target      | Location                                       | Entry mechanism                                                  |
-| ----------- | ---------------------------------------------- | ---------------------------------------------------------------- |
-| Claude Code | `src/hooks/*.ts` → compiled via `build:claude` | `sentinal hook <scope> <name>` CLI dispatcher (see `hooks.json`) |
-| OpenCode    | `targets/opencode/plugins/sentinal.ts`         | Plugin event handlers (`tool.execute.before/after`, `session.*`) |
+| Target      | Location                                                                | Entry mechanism                                                      |
+| ----------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Claude Code | `src/hooks/*.ts` → compiled via `build:claude`                          | `sentinal hook <scope> <name>` CLI dispatcher (see `hooks.json`)     |
+| OpenCode 1  | `targets/opencode/plugins/sentinal.ts` → `src/opencode/engine/`         | Plugin event handlers (`tool.execute.before/after`, `session.*`)     |
+| OpenCode 2  | `targets/opencode/plugins/sentinal-v2.ts` → `src/opencode/v2/` → engine | `ctx.tool.hook`, `ctx.session.hook`, `ctx.event.subscribe` (`setup`) |
 
-Hooks that work on both platforms live under `sentinal hook shared <name>`. Claude-only hooks live under `sentinal hook claude <name>`. OpenCode's plugin handler imports the same logic from `src/`.
+Hooks that work on both platforms live under `sentinal hook shared <name>`. Claude-only hooks live under `sentinal hook claude <name>`. Both OpenCode adapters call the shared engine (`src/opencode/engine/`), which imports the same logic from `src/`. V2 specifics: `sentinal-opencode-v2.md`.
 
 ## Claude Code Hook I/O Protocol
 
@@ -92,23 +93,26 @@ on-demand only, via the `quality_report` MCP tool (which auto-fixes only an expl
 
 ## OpenCode Plugin Handler Mapping
 
-| Claude Code hook     | OpenCode equivalent                                               |
-| -------------------- | ----------------------------------------------------------------- |
-| `PreToolUse` matcher | `tool.execute.before` + tool name check                           |
-| `PostToolUse`        | `tool.execute.after`                                              |
-| `SessionStart`       | `session.created`                                                 |
-| `Stop`               | `session.idle`                                                    |
-| `PreCompact`         | `experimental.session.compacting`                                 |
-| `UserPromptSubmit`   | No direct equivalent — use `session.compacting` context injection |
+| Claude Code hook     | OpenCode 1 equivalent                                           | OpenCode 2 equivalent (`src/opencode/v2/register.ts`)                        |
+| -------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `PreToolUse` matcher | `tool.execute.before` + tool name check                         | `ctx.tool.hook("execute.before")` — throw to block                           |
+| `PostToolUse`        | `tool.execute.after`                                            | `ctx.tool.hook("execute.after")` `status: "completed"` — append, never throw |
+| `PostToolUseFailure` | `event` → `message.part.updated` (tool part, `status: "error"`) | `ctx.tool.hook("execute.after")` `status: "error"`                           |
+| `SessionStart`       | `session.created`                                               | `ctx.event.subscribe` `session.created` (own location only)                  |
+| `SessionEnd`         | `session.deleted`                                               | `ctx.event.subscribe` `session.deleted` (owned ids only)                     |
+| `Stop`               | `session.idle` (advisory)                                       | `ctx.session.hook("experimental.idle")` (enforcing; no `session.idle` event) |
+| `PreCompact`         | `experimental.session.compacting`                               | `ctx.session.hook("compaction")`                                             |
+| `UserPromptSubmit`   | `experimental.chat.system.transform`                            | `ctx.session.hook("context")`                                                |
+| (native tool)        | `tool: { sentinal_tdd_status }`                                 | `ctx.tool.transform` → `editor.add`                                          |
 
-**Tool names differ:** Claude Code sees `Write`, `Edit`, `Bash`. OpenCode sees lowercase `write`, `edit`, `bash`. MCP tools keep their full name (e.g. `sentinal_memory_search`). Any tool-name filter must match both conventions — use helpers in `src/hooks/` where available.
+**Tool names differ:** Claude Code sees `Write`, `Edit`, `Bash`. OpenCode 1 sees lowercase `write`, `edit`, `bash`. OpenCode 2 sees `shell`/`subagent` and file tools take `path` — `src/opencode/v2/normalize.ts` maps them to the OpenCode 1 names before the engine, so engine code only knows the V1 vocabulary. MCP tools keep their full name (e.g. `sentinal_memory_search`). Any tool-name filter must match both conventions — use helpers in `src/hooks/` where available.
 
 ## Adding a New Hook
 
 1. Create `src/hooks/<name>.ts` using `readStdin()` + `hint()`/`denyExit()`/`output()` from `src/utils/hook-output.ts`.
 2. Create `src/hooks/<name>.test.ts` — the repo enforces TDD; the hook is blocked from edit until a failing test exists.
 3. Wire into **Claude Code**: add an entry to `targets/claude-code/hooks/hooks.json` with event, matcher, and timeout.
-4. Wire into **OpenCode**: add a handler in `targets/opencode/plugins/sentinal.ts` calling the same shared function.
+4. Wire into **OpenCode**: put the behaviour in the engine (`src/opencode/engine/`) and wire it in **both** adapters — `targets/opencode/plugins/sentinal.ts` (V1) and `src/opencode/v2/register.ts` (V2).
 5. Register the CLI dispatch path in `src/cli/commands/hook.ts` (or wherever `sentinal hook <scope> <name>` is routed).
 6. Build and test both targets: `bun run build:all && bun test src/hooks/<name>.test.ts`.
 

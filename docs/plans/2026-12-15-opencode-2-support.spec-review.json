@@ -1,0 +1,80 @@
+{
+  "pass_summary": "The engine extraction and the V2 adapter match the spike-corrected plan. The V1 adapter is now a thin mapping onto the engine with the same hook contract. The V2 adapter never throws from execute.after, filters events by location ownership, caps the stop-guard at 3 nudges and wraps every registration. I found no blocking issues, only a few edge-case concerns around shared-process shutdown and failure metadata on V2.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 8,
+  "truths_total": 8,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "V2 session.deleted can still stop the shared sidecar/dashboard",
+      "description": "src/opencode/v2/events.ts:76 calls engine.sessionDeleted → onSessionDeleted (src/opencode/engine/lifecycle.ts:330-356) → disposePlugin, which SIGTERMs the sidecar and dashboard when getActiveSessions() is empty. On V2 one server hosts several location instances, and the Implementation Notes say V2 unload deliberately never stops shared processes because other locations may still use them. The delete path does not follow that rule. A location whose sessions failed to register with the sidecar (e.g. the sidecar socket was late, about 15 s after setup per the spike notes) is not counted, so deleting the last registered session in location A can kill the sidecar while location B is still working. The behaviour matches V1, but the risk is new on V2 because many instances share one process.",
+      "suggested_fix": "Add an option to onSessionDeleted (e.g. `stopSharedProcesses: boolean`, or `processes` no-ops) and pass false (or no-op ProcessControls) from the V2 engine/sessionMode 'v2-real'. Add a test in src/opencode/v2/register.test.ts asserting session.deleted on V2 ends the session but never calls stopSidecar/stopDashboard."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "V2 failure capture always reports interrupted: false",
+      "description": "src/opencode/v2/register.ts:129-136 hard-codes `interrupted: false` and takes only `e.error?.message`. V1 read `part.state.metadata.interrupted`. If V2's Tool.Error carries an interrupt or cancel marker, a user abort or permission rejection may be captured as an auto-capture-failure observation. The plan's DoD asks that a permission rejection produce no observation.",
+      "suggested_fix": "Map Tool.Error's kind/metadata (see src/opencode/__fixtures__/v2/tool-hooks.json afterEdit*) to `interrupted`, and add a register.test.ts case where a rejected or aborted V2 tool produces no observation."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Stop-guard registry entries for sessions this location does not own",
+      "description": "src/opencode/v2/stop-guard.ts:49-70 calls engine.session(id) for any sessionID that reaches experimental.idle, including ones never seen via session.created. It also calls ctx.session.get once per unknown id. If the idle hook can fire for sessions of other locations, this creates registry rows and runs idleDecision under this instance's roots. The LRU bound (64) limits memory, but a foreign session could be nudged about this location's plan.",
+      "suggested_fix": "Consult the lifecycle loop's `owned` set (or the session's location from ctx.session.get) before nudging, and skip sessions that are neither owned nor in this location. Cover it with a test."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "Nudge 2 wording drops the reason",
+      "description": "nudgeText(2, reason) in src/opencode/v2/stop-guard.ts:31-32 ignores `reason`, so the second nudge does not name the plan or task. This is minor, but the reason is what lets the model resume the right plan.",
+      "suggested_fix": "Include `reason` in the second message, e.g. `[Sentinal] ${reason} — the plan is still IN_PROGRESS; continue it, or run /pause to stop deliberately.`"
+    }
+  ],
+  "truths": [
+    {
+      "truth": "sentinal-v2.ts default-exports {id: \"sentinal\", setup}",
+      "status": "verified",
+      "evidence": "V2 adapter documented at targets/opencode/plugins/sentinal-v2.ts:29. register.ts wraps every registration in try/catch, and plugin-exports.test.ts (+27 lines) asserts id 'sentinal' and a setup function."
+    },
+    {
+      "truth": "V2 bundle exports only default and has no bun:sqlite / memory/store / @opencode/ imports",
+      "status": "verified",
+      "evidence": "src/cli/target-assets.test.ts (+84 lines) adds the EMBEDDED_OPENCODE_PLUGIN_V2 purity guard, and plugin-exports.test.ts checks exports == ['default']. register.ts, events.ts and stop-guard.ts use only `import type` from ./types.js."
+    },
+    {
+      "truth": "Install writes both artifacts; uninstall removes both",
+      "status": "verified",
+      "evidence": "opencode-plugin-artifacts.ts adds writeOpenCodePluginArtifacts and removeV2PluginDir; removeV2PluginDir returns 'refused' when the directory holds unexpected files (opencode-plugin-artifacts.test.ts:83-112). uninstall-opencode.ts:120 calls it, and install.test.ts/uninstall.test.ts are extended."
+    },
+    {
+      "truth": "V2 E2E: TDD guard rejects the edit; ctx.plugin.list reports 'sentinal'",
+      "status": "verified",
+      "evidence": "execute.before throws the engine block (register.ts:116). tests/e2e/opencode-v2.e2e.ts passed 7/7 against @opencode/cli@2.5.1 (reported by the orchestrator, not re-run)."
+    },
+    {
+      "truth": "V2 E2E: idle nudge continues the session; nudges stop after 3",
+      "status": "verified",
+      "evidence": "stop-guard.ts: NUDGE_BUDGET = 3, per-fingerprint counter, a single notification when the budget is spent, and skips for subagent and background sessions. The E2E reportedly passed."
+    },
+    {
+      "truth": "sentinal.test.ts passes and sentinal.ts has no sidecarTddGuard",
+      "status": "verified",
+      "evidence": "sentinal.ts is 340 lines and delegates to createSentinalEngine. sidecarTddGuard and failureInputFromPart are gone. sentinal.test.ts only gains 9 lines of toHaveBeenCalled oracle assertions. The full bun test run is reported green. Parity checks: session.deleted uses the instance's current session as the original did (orig :1530); failure parts are de-duplicated on part.id; the eager→real swap goes through sessionAdopted/registry.rename."
+    },
+    {
+      "truth": "shippedPluginPaths() includes the V2 bundle, so the release version bake is verified",
+      "status": "verified",
+      "evidence": "scripts/build-opencode.mjs changed (+66 lines) and shippedPluginPaths includes sentinal-v2. release-build.mjs and pre-release.mjs updated."
+    },
+    {
+      "truth": "sentinal doctor prints the OpenCode major and each artifact's status and baked version",
+      "status": "verified",
+      "evidence": "src/cli/commands/doctor.ts and opencode-version.ts added and registered in src/cli/index.ts (+5 lines). It exits 1 when the detected major's artifact is missing or mismatched (per the rules doc and the doctor tests)."
+    }
+  ]
+}

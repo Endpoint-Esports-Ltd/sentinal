@@ -28,8 +28,9 @@ const OUTPUT = "src/cli/embedded-assets.ts";
 
 function generate() {
   // Use the full `embed-assets` script (build:opencode + embed-assets.mjs) —
-  // the generator requires the freshly-built plugin bundle
-  // (targets/opencode/dist/sentinal.mjs), which does NOT exist on a clean CI
+  // the generator requires the freshly-built plugin bundles
+  // (targets/opencode/dist/sentinal.mjs and dist/sentinal-v2/), which do NOT
+  // exist on a clean CI
   // checkout (dist/ is gitignored). Running the bare generator here fails with
   // "Plugin bundle not found". Do NOT swallow output: surface the real error so
   // a build failure is diagnosable instead of an opaque exit 1.
@@ -61,6 +62,18 @@ const SPOT_CHECKED_SKILLS = [
   "spec-verify",
   "spec-bugfix-verify",
 ];
+// Both OpenCode plugin bundles (V1 sentinal.mjs, V2 plugins/sentinal/) must be
+// embedded — the installer writes them from these constants.
+for (const name of [
+  "EMBEDDED_OPENCODE_PLUGIN",
+  "EMBEDDED_OPENCODE_PLUGIN_V2",
+  "EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON",
+]) {
+  if (!second.includes(`export const ${name} = \``)) {
+    fail(`generated ${OUTPUT} is missing ${name}.`);
+  }
+}
+
 for (const name of SPOT_CHECKED_SKILLS) {
   if (!second.includes(`name: ${name}`)) {
     fail(

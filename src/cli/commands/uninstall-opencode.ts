@@ -24,6 +24,11 @@ import {
 } from "../../utils/shell.js";
 import { detectShell, getShellConfigPath, removeBlock } from "./shell-init.js";
 import { cleanupOpenCodeConfigFile } from "./uninstall-opencode-config.js";
+import {
+  V2_PLUGIN_DIR,
+  V2_PLUGIN_FILES,
+  removeV2PluginDir,
+} from "./opencode-plugin-artifacts.js";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -110,6 +115,18 @@ export async function uninstallOpenCode(
       ok(`  Removed ${filename}`);
       pluginRemoved = true;
     }
+  }
+  // OpenCode 2 plugin directory — only when it holds nothing but our files.
+  const v2 = removeV2PluginDir(pluginsDir);
+  if (v2.status === "removed") {
+    ok(`  Removed ${V2_PLUGIN_DIR}/`);
+    pluginRemoved = true;
+  } else if (v2.status === "refused") {
+    info(
+      `  ! Kept plugins/${V2_PLUGIN_DIR}/ — it contains files Sentinal did not install ` +
+        `(${v2.unexpected.join(", ")}); expected only ${V2_PLUGIN_FILES.join(", ")}. ` +
+        `Remove it by hand if it is yours to delete.`,
+    );
   }
   if (!pluginRemoved) {
     info("  ! No plugin files found");

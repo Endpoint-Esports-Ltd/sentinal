@@ -39,6 +39,8 @@ import {
   type UninstallOptions,
 } from "./uninstall-opencode.js";
 
+import { V2_PLUGIN_DIR, V2_INDEX_FILE } from "./opencode-plugin-artifacts.js";
+
 export type { UninstallOptions } from "./uninstall-opencode.js";
 export { cleanupOpenCodeConfig } from "./uninstall-opencode-config.js";
 
@@ -113,6 +115,7 @@ export function detectInstalledTargets(overrides?: {
   const claude = existsSync(marketplaceDir);
   const opencode =
     PLUGIN_FILENAMES.some((f) => existsSync(join(opencodePluginsDir, f))) ||
+    existsSync(join(opencodePluginsDir, V2_PLUGIN_DIR, V2_INDEX_FILE)) ||
     AGENT_FILES.some((f) =>
       existsSync(join(xdgConfig, "opencode", "agents", f)),
     ) ||

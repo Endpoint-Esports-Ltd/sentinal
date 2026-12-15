@@ -1,0 +1,240 @@
+{
+  "_provenance": "Recorded live 2026-12-15 against @opencode/cli 2.5.1 (macOS arm64, `opencode serve` in an env -i sandbox HOME) by the Task 1 spike probe plugin (docs/plans/2026-12-15-opencode-2-support-spike.md). Paths: /sandbox = the sandbox root (realpath), /sandbox/work = the location directory.",
+  "wrapperInvocations": [
+    {
+      "ts": "1797332580",
+      "argv": "--version",
+      "cwd": "/sandbox/work",
+      "ppid": 57757
+    },
+    {
+      "ts": "1797332580",
+      "argv": "mcp-server",
+      "cwd": "/sandbox/work",
+      "ppid": 57757
+    },
+    {
+      "ts": "1797332918",
+      "argv": "--version",
+      "cwd": "/sandbox/work",
+      "ppid": 57757
+    },
+    {
+      "ts": "1797332918",
+      "argv": "mcp-server",
+      "cwd": "/sandbox/work2",
+      "ppid": 57757
+    },
+    {
+      "ts": "1797333006",
+      "argv": "--version",
+      "cwd": "/sandbox/work",
+      "ppid": 60167
+    },
+    {
+      "ts": "1797333006",
+      "argv": "mcp-server",
+      "cwd": "/sandbox/work",
+      "ppid": 60167
+    },
+    {
+      "ts": "1797333021",
+      "argv": "--version",
+      "cwd": "/sandbox/work",
+      "ppid": 60341
+    },
+    {
+      "ts": "1797333021",
+      "argv": "mcp-server",
+      "cwd": "/sandbox/work",
+      "ppid": 60341
+    },
+    {
+      "ts": "1797333084",
+      "argv": "--version",
+      "cwd": "/sandbox/work",
+      "ppid": 60611
+    },
+    {
+      "ts": "1797333085",
+      "argv": "mcp-server",
+      "cwd": "/sandbox/work",
+      "ppid": 60611
+    }
+  ],
+  "envKeysPerInvocation": {
+    "sentinal-wrapper-env-57939.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-57945.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-59766.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-59772.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-60225.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-60232.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-60362.txt": [
+      "HOME",
+      "NO_PROXY",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-60368.txt": [
+      "HOME",
+      "NO_PROXY",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-60666.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ],
+    "sentinal-wrapper-env-60672.txt": [
+      "HOME",
+      "NO_PROXY",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_PRINT_LOGS",
+      "PATH",
+      "PWD",
+      "SENTINAL_HOME",
+      "SENTINAL_NO_AUTO_SETUP",
+      "SHLVL",
+      "TERM",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "_",
+      "no_proxy"
+    ]
+  },
+  "note": "`sentinal` on PATH was a logging wrapper. --version = the probe plugin's spawnSync (cwd = server process cwd); mcp-server = the shipped local MCP entry, one per location, cwd = location directory."
+}

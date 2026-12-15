@@ -1,0 +1,56 @@
+{
+  "review_summary": "The plan follows the user's clarified direction: a host-neutral engine, thin V1 and V2 adapters, two bundles, version detection, an enforcing V2 stop-guard, Orca on V2, and docs. The line-range map for sentinal.ts (1669 lines; sidecarTddGuard :307, sidecarTddTrack :354, failureInputFromPart :462, SentinalPlugin :528, compacting :1111, system.transform :1224, session.idle :1560, default :1669), install-shared.ts:44, install-opencode.ts:183 and build-opencode.mjs (ENTRY/DEFAULT_OUTFILE/verifyBakedVersion/shippedPluginPaths) all check out against the code. The remaining gaps are a 'doctor' deliverable named in the clarifications but not planned, a few release and dev scripts left out of Task 7, the V2 directory layout (package.json without exports) not being verified, and module spies in the V1 regression test that could stop intercepting once code moves.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "requirement_coverage",
+      "title": "'doctor' from the clarifications has no task",
+      "description": "Clarification: 'Extras in scope: version detection + doctor/check-versions'. The plan covers `detectOpenCodeMajor`, the install-time report (Task 8) and the dev-only `.opencode/skills/sentinal-live-smoke/scripts/check-versions.sh` (Task 11). No user-facing doctor/status command reports the OpenCode major or which plugin artifacts are installed. There is no `doctor` command in src/cli today (grep found none), so 'doctor' means new work or a check added to an existing status command. check-versions.sh is a repo-dev skill script and is not shipped to users.",
+      "suggested_fix": "Ask the user whether 'doctor' means the dev check-versions.sh only. If it means a user-facing check, add it to Task 8: a `sentinal doctor` (or an extension of the existing status/version command) that prints the detected OpenCode major and whether `plugins/sentinal.mjs` and `plugins/sentinal/index.js` exist with matching baked versions, with a test."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Task 7 misses pre-release.mjs, shippedPluginPaths and deploy:opencode",
+      "description": "`verifyBakedVersion(version, shippedPluginPaths())` is called from both `scripts/release-build.mjs:65` and `scripts/pre-release.mjs:85`. `shippedPluginPaths()` (build-opencode.mjs:97) returns only DEFAULT_OUTFILE and EMBEDDED_ASSETS. Task 7 names release-build.mjs and check-embed-assets.mjs but not `shippedPluginPaths` or pre-release.mjs. Truth 7 only greps for the string 'sentinal-v2', which a comment would satisfy. Separately, `package.json` `deploy:opencode` copies only `dist/sentinal.mjs`, so the documented dev deploy never installs the V2 bundle.",
+      "suggested_fix": "In Task 7: (1) add the V2 outfile to `shippedPluginPaths()` so both release-build and pre-release verify it; (2) add a test that `verifyBakedVersion` reports a V2 bundle carrying a stale version; (3) update `deploy:opencode` to also `mkdir -p ~/.config/opencode/plugins/sentinal` and copy `index.js` + `package.json`; (4) replace Truth 7's grep with that test."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Spike does not test the exact shipped V2 directory layout",
+      "description": "Task 8 installs `plugins/sentinal/index.js` plus `plugins/sentinal/package.json` (`{\"type\":\"module\"}`). The plan's loading fact says 'a directory without package.json exports loads server else index'. Whether a package.json that exists but has no `exports`/`main` falls back to `index.js`, or is treated as a package entry and fails, is not among the spike's 11 items. The Task 1 probe uses `plugins/probe/index.js`, probably without a package.json. The bundle is built `--target node --format esm`, so dropping package.json could also break ESM loading under Node.",
+      "suggested_fix": "Add a Task 1 item that installs the probe in exactly the shipped layout (index.js + package.json `{\"type\":\"module\"}`) and confirms it loads. Record whether the V2 host runs Bun or Node (already captured via process.versions) and choose package.json contents (e.g. add `\"exports\": {\"./server\": \"./index.js\"}`) from the verdict."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "V1 test spies may stop intercepting once code moves into the engine",
+      "description": "Task 5 DoD: 'bun test targets/opencode/plugins/ passes with no assertion changes', and import-only changes are allowed. `sentinal.test.ts` imports `resolvePluginRoots` from `./sentinal-helpers.js` (line 12) and spies on module namespaces (`fileLogModule`, `ObservationQueue`, `SidecarClient`, `ensureDashboard`). If Task 2/3 moves `sentinal-helpers.ts` to `src/opencode/engine/helpers.ts`, as the plan prefers, a spy on the old module no longer reaches engine calls. Tests could then pass vacuously or fail in ways that look like behaviour changes.",
+      "suggested_fix": "Decide in Task 2 whether `sentinal-helpers.ts` moves. If it moves, leave a re-export at the old path and point the V1 test's spies at the module the engine actually imports. Add a Task 5 DoD check that each `spyOn` target in `sentinal.test.ts` is the same module the engine imports, e.g. by asserting the spy was called at least once in the relevant test."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "One nudge per fingerprint makes the 'enforcing' stop-guard easy to bypass",
+      "description": "Clarification: 'enforcing stop-guard on V2 (experimental.idle)'. Task 6 nudges once per (plan, status, progress) fingerprint and then lets the session idle. If the model ignores that one synthetic message, the session stops with the plan IN_PROGRESS, which is barely stronger than V1's advisory guard. No DoD or E2E scenario shows the session actually continuing after the nudge; Truth 5 only checks that exactly one nudge was sent.",
+      "suggested_fix": "Specify a bounded retry policy, e.g. up to N nudges per fingerprint with a per-session cap (N=2–3), still never while `background` is non-empty or in a subagent session. In Task 10, add an assertion that the fake provider receives a further model request after the nudge, which shows the session continued."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "npm-mode install on V2 is only warned about",
+      "description": "User: 'make sentinal work with OpenCode 2.0'. The plan puts npm-mode install out of scope, so an npm-mode user on V2 gets a warning and no plugin. The fix may be small: the installer could still write the `plugins/sentinal/` directory bundle in npm mode, since that bundle is self-contained.",
+      "suggested_fix": "In Task 8, write the V2 directory bundle in npm mode as well, or note explicitly in README that npm mode on V2 needs `--binary`, with the exact command."
+    },
+    {
+      "severity": "suggestion",
+      "category": "hidden_dependency",
+      "title": "src/ → targets/ import direction is left open",
+      "description": "Context says the engine 'may import sentinal-helpers.ts, but prefer moving it'. `sentinal-helpers.test.ts` imports `MemoryStore` and starts a real sidecar, so moving it also moves a heavy integration test. Leaving the choice to the implementers risks Tasks 3 and 4, which run in parallel, each making a different choice.",
+      "suggested_fix": "Decide in Task 2: move to `src/opencode/engine/helpers.ts` with a re-export shim at the old path. List both files in Task 2's Files so the Wave 2 tasks don't both touch them."
+    }
+  ]
+}

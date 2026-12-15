@@ -530,3 +530,35 @@ describe("defaultMcpConfigPaths", () => {
     }
   });
 });
+
+// ─── installOpenCodePlugin — both artifacts (OpenCode 2 support, Task 8) ────
+
+describe("installOpenCodePlugin", () => {
+  it("binary mode writes the V1 .mjs AND the V2 plugins/sentinal/ directory", async () => {
+    const { installOpenCodePlugin } = await import("./install-opencode.js");
+    const { EMBEDDED_OPENCODE_PLUGIN, EMBEDDED_OPENCODE_PLUGIN_V2 } =
+      await import("../embedded-assets.js");
+    const dir = mkdtempSync(join(tmpdir(), "sentinal-oc-plugin-"));
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const pluginsDir = join(dir, "plugins");
+      const written = installOpenCodePlugin(true, pluginsDir);
+      expect(readFileSync(join(pluginsDir, "sentinal.mjs"), "utf-8")).toBe(
+        EMBEDDED_OPENCODE_PLUGIN,
+      );
+      expect(
+        readFileSync(join(pluginsDir, "sentinal", "index.js"), "utf-8"),
+      ).toBe(EMBEDDED_OPENCODE_PLUGIN_V2);
+      expect(
+        JSON.parse(
+          readFileSync(join(pluginsDir, "sentinal", "package.json"), "utf-8"),
+        ),
+      ).toEqual({ name: "sentinal", type: "module" });
+      expect(written).toContain("plugins/sentinal.mjs");
+      expect(written).toContain("plugins/sentinal/index.js");
+    } finally {
+      logSpy.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
