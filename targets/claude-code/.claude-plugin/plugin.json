@@ -1,6 +1,6 @@
 {
   "name": "sentinal",
-  "version": "1.47.2",
+  "version": "1.48.0",
   "description": "Claude Code quality plugin for TypeScript, Angular, and NestJS",
   "author": {
     "name": "Sentinal"

@@ -1,3 +1,10 @@
+# [1.48.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.47.2...v1.48.0) (2026-12-15)
+
+
+### Features
+
+* **opencode:** support OpenCode 2 alongside OpenCode 1 ([06cc9d5](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/06cc9d5863f65c9aac50ee159dbd318126897886))
+
 ## [1.47.2](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.47.1...v1.47.2) (2026-11-09)
 
 
