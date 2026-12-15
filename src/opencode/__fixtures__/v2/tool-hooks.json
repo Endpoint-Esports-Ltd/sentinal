@@ -1,0 +1,426 @@
+{
+  "_provenance": "Recorded live 2026-12-15 against @opencode/cli 2.5.1 (macOS arm64, `opencode serve` in an env -i sandbox HOME) by the Task 1 spike probe plugin (docs/plans/2026-12-15-opencode-2-support-spike.md). Paths: /sandbox = the sandbox root (realpath), /sandbox/work = the location directory.",
+  "beforeRead": {
+    "kind": "execute.before",
+    "tool": "read",
+    "sessionID": "ses_d869ef40cffeJvgUozO6GPPoq4",
+    "id": "call_3",
+    "agent": "build",
+    "messageID": "msg_279610c1c0016ppqrgMxDV8UkG",
+    "codemode": false,
+    "input": {
+      "path": "/sandbox/work/afterthrow-probe.txt"
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input"
+    ]
+  },
+  "beforeShell": {
+    "kind": "execute.before",
+    "tool": "shell",
+    "sessionID": "ses_d869ea0d2ffeFNDWcGhK0XdEQJ",
+    "id": "call_7",
+    "agent": "build",
+    "messageID": "msg_279615f6b001IwyNU6WjEl00J0",
+    "codemode": false,
+    "input": {
+      "command": "echo probe-out; echo probe-err >&2; exit 3"
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input"
+    ]
+  },
+  "beforeEdit": {
+    "kind": "execute.before",
+    "tool": "edit",
+    "sessionID": "ses_d869e906bffetSUqQBEuoGx6gz",
+    "id": "call_11",
+    "agent": "build",
+    "messageID": "msg_279616fd0001PaKt35ZIMtmy5q",
+    "codemode": false,
+    "input": {
+      "path": "/sandbox/work/target.txt",
+      "oldString": "hello",
+      "newString": "hello2"
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input"
+    ]
+  },
+  "beforeThrowBlocks": {
+    "before": {
+      "kind": "execute.before",
+      "tool": "read",
+      "sessionID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+      "id": "call_1",
+      "agent": "build",
+      "messageID": "msg_2796103fc001u7IDKC3zDrpPYr",
+      "codemode": false,
+      "input": {
+        "path": "/sandbox/work/blocked-by-probe.txt"
+      },
+      "keys": [
+        "tool",
+        "info",
+        "codemode",
+        "sessionID",
+        "agent",
+        "messageID",
+        "id",
+        "input"
+      ]
+    },
+    "executeAfterFired": false,
+    "modelSawToolMessage": {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"[Probe Block] denied by probe plugin\"},\"content\":[]}"
+    }
+  },
+  "afterThrowOnCompleted": {
+    "after": {
+      "kind": "execute.after",
+      "tool": "read",
+      "sessionID": "ses_d869ef40cffeJvgUozO6GPPoq4",
+      "id": "call_3",
+      "status": "completed",
+      "input": {
+        "path": "/sandbox/work/afterthrow-probe.txt"
+      },
+      "result": {
+        "output": {
+          "type": "text",
+          "offset": 1,
+          "content": "after\n"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Read file /sandbox/work/afterthrow-probe.txt, lines 1-1\n1: after"
+          }
+        ],
+        "metadata": {
+          "truncated": false
+        }
+      },
+      "keys": [
+        "tool",
+        "info",
+        "codemode",
+        "sessionID",
+        "agent",
+        "messageID",
+        "id",
+        "input",
+        "status",
+        "result"
+      ]
+    },
+    "modelSawToolMessage": {
+      "role": "tool",
+      "tool_call_id": "call_3",
+      "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"[Probe AfterThrow] thrown from execute.after\"},\"content\":[]}"
+    }
+  },
+  "afterShellExit0": {
+    "kind": "execute.after",
+    "tool": "shell",
+    "sessionID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+    "id": "call_9",
+    "status": "completed",
+    "input": {
+      "command": "echo ok-out"
+    },
+    "result": {
+      "output": {
+        "exitCode": 0,
+        "wallTimeSeconds": 0.006,
+        "output": "ok-out\n"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "ok-out\n"
+        }
+      ],
+      "metadata": {
+        "status": "completed",
+        "truncated": false,
+        "exit": 0
+      }
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "result"
+    ]
+  },
+  "afterShellExit3": {
+    "kind": "execute.after",
+    "tool": "shell",
+    "sessionID": "ses_d869ea0d2ffeFNDWcGhK0XdEQJ",
+    "id": "call_7",
+    "status": "completed",
+    "input": {
+      "command": "echo probe-out; echo probe-err >&2; exit 3"
+    },
+    "result": {
+      "output": {
+        "exitCode": 3,
+        "wallTimeSeconds": 0.01,
+        "output": "probe-out\nprobe-err\n"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "probe-out\nprobe-err\n"
+        },
+        {
+          "type": "text",
+          "text": "Exit code: 3"
+        }
+      ],
+      "metadata": {
+        "status": "completed",
+        "truncated": false,
+        "exit": 3
+      }
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "result"
+    ]
+  },
+  "afterShellBackground": {
+    "kind": "execute.after",
+    "tool": "shell",
+    "sessionID": "ses_d869e33dfffe7bDk00MsQa84BB",
+    "id": "call_17",
+    "status": "completed",
+    "input": {
+      "command": "sleep 15; echo bg-done",
+      "background": true
+    },
+    "result": {
+      "output": {
+        "shellID": "sh_27961cc67001dPFOLITSGFgByV",
+        "exitCode": null,
+        "fullOutputPath": "/sandbox/home/.local/share/opencode/shell/61b830c3d4f1ed8d636c3071e2ab29e8c4333592/sh_27961cc67001dPFOLITSGFgByV.out",
+        "pid": 59298,
+        "wallTimeSeconds": 0.002,
+        "output": "Command moved to the background (shell ID: sh_27961cc67001dPFOLITSGFgByV).\nPID: 59298\nOutput is streaming to: /sandbox/home/.local/share/opencode/shell/61b830c3d4f1ed8d636c3071e2ab29e8c4333592/sh_27961cc67001dPFOLITSGFgByV.out"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Command moved to the background (shell ID: sh_27961cc67001dPFOLITSGFgByV).\nPID: 59298\nOutput is streaming to: /sandbox/home/.local/share/opencode/shell/61b830c3d4f1ed8d636c3071e2ab29e8c4333592/sh_27961cc67001dPFOLITSGFgByV.out"
+        },
+        {
+          "type": "text",
+          "text": "You will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes."
+        }
+      ],
+      "metadata": {
+        "status": "running",
+        "truncated": false,
+        "shellID": "sh_27961cc67001dPFOLITSGFgByV",
+        "pid": 59298
+      }
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "result"
+    ]
+  },
+  "afterEditCompleted": {
+    "kind": "execute.after",
+    "tool": "edit",
+    "sessionID": "ses_d869e906bffetSUqQBEuoGx6gz",
+    "id": "call_11",
+    "status": "completed",
+    "input": {
+      "path": "/sandbox/work/target.txt",
+      "oldString": "hello",
+      "newString": "hello2"
+    },
+    "result": {
+      "output": "Edited target.txt (1 replacement)",
+      "content": [
+        {
+          "type": "text",
+          "text": "Edited target.txt (1 replacement)"
+        }
+      ],
+      "metadata": {
+        "files": [
+          {
+            "file": "target.txt",
+            "patch": "Index: target.txt\n===================================================================\n--- target.txt\n+++ target.txt\n@@ -1,1 +1,1 @@\n-hello\n+hello2\n",
+            "status": "modified",
+            "additions": 1,
+            "deletions": 1
+          }
+        ]
+      }
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "result"
+    ]
+  },
+  "afterEditMismatchError": {
+    "kind": "execute.after",
+    "tool": "edit",
+    "sessionID": "ses_d869eebe1ffed8iUQRWy3VXlbW",
+    "id": "call_5",
+    "status": "error",
+    "input": {
+      "path": "/sandbox/work/target.txt",
+      "oldString": "NOPE-NOT-THERE",
+      "newString": "x"
+    },
+    "error": {
+      "message": "Could not find oldString in /sandbox/work/target.txt. It must match exactly, including whitespace and indentation.",
+      "_tag": "Tool.Error",
+      "name": "Tool.Error",
+      "keys": ["_tag"],
+      "str": "Tool.Error: Could not find oldString in /sandbox/work/target.txt. It must match exactly, including whitespace and indentation."
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "error"
+    ]
+  },
+  "afterEditPermissionDenied": {
+    "kind": "execute.after",
+    "tool": "edit",
+    "sessionID": "ses_d869ac6e3ffelAvYlA91KIARLd",
+    "id": "call_2",
+    "status": "error",
+    "input": {
+      "path": "/sandbox/abssib/f.txt",
+      "oldString": "hello",
+      "newString": "hello2"
+    },
+    "error": {
+      "message": "Permission denied: edit",
+      "_tag": "Tool.Error",
+      "name": "Tool.Error",
+      "keys": ["_tag", "error"],
+      "str": "Tool.Error: Permission denied: edit"
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "error"
+    ]
+  },
+  "afterSubagent": {
+    "kind": "execute.after",
+    "tool": "subagent",
+    "sessionID": "ses_d869dba8cffevexL36yMkdjld3",
+    "id": "call_20",
+    "status": "completed",
+    "input": {
+      "description": "probe child",
+      "prompt": "child: say hi",
+      "agent": "general"
+    },
+    "result": {
+      "output": {
+        "sessionID": "ses_d869dba45ffetR7LFTxIrH4qhC",
+        "status": "running",
+        "output": "The subagent is working in the background (sessionID: ses_d869dba45ffetR7LFTxIrH4qhC). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "The subagent is working in the background (sessionID: ses_d869dba45ffetR7LFTxIrH4qhC). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
+        }
+      ],
+      "metadata": {
+        "sessionID": "ses_d869dba45ffetR7LFTxIrH4qhC",
+        "status": "running"
+      }
+    },
+    "keys": [
+      "tool",
+      "info",
+      "codemode",
+      "sessionID",
+      "agent",
+      "messageID",
+      "id",
+      "input",
+      "status",
+      "result"
+    ]
+  }
+}

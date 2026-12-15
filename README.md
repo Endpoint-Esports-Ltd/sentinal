@@ -42,6 +42,8 @@ sentinal install both       # Both
 | **Claude Code** | Full support | `sentinal install claude`   |
 | **OpenCode**    | Full support | `sentinal install opencode` |
 
+OpenCode **2.x is the primary OpenCode target**; OpenCode 1.x is deprecated but still supported from the same install. See [OpenCode 2](#opencode-2).
+
 Both assistants can be used simultaneously — Sentinal detects which environment is running. Running `sentinal install` with no argument looks for the `claude` and `opencode` CLIs on your `PATH`: if it finds one, it installs for that assistant; if it finds both, it asks which to install for; if it finds neither, it exits with an error.
 
 ## Features
@@ -58,7 +60,7 @@ Both assistants can be used simultaneously — Sentinal detects which environmen
 - **Compact Resilience** — Preserves active plan state across context window compaction
 - **Persistent Semantic Memory** — Vector-based knowledge storage with automatic capture/restore and hybrid keyword+semantic search
 - **MCP Servers** — sentinal (49 tools across 8 domains), plus context7 (library docs), web-search, grep-mcp (GitHub code search), and web-fetch. See [MCP Servers](#mcp-servers) for where each target configures them.
-- **LSP Integration** — TypeScript language server for go-to-definition, references, and hover (`vtsls` for Claude Code, `typescript-language-server` for OpenCode)
+- **LSP Integration** — TypeScript language server for go-to-definition, references, and hover (`vtsls` for Claude Code, `typescript-language-server` for OpenCode 1; OpenCode 2 runs no language servers)
 - **Long-Running Sidecar** — Background process holding a warm DB + embeddings; hooks connect via Unix socket for sub-15ms response times
 
 ## Requirements
@@ -88,6 +90,7 @@ sentinal install --bundled   # OpenCode: bundled plugin (plugins/sentinal.mjs) i
 sentinal uninstall [target]  # Uninstall (--local, --remove-binary to also remove binary)
 sentinal update              # Self-update binary from GitHub Releases
 sentinal update --check      # Check for updates without installing
+sentinal doctor              # OpenCode version, installed plugin artifacts + baked versions, sidecar version
 
 # ─── Sidecar ───────────────────────────────────────────────────────────────
 sentinal sidecar start       # Start sidecar (-d for background, --http-only, --port <n>)
@@ -191,7 +194,7 @@ sentinal install opencode
 The installer:
 
 1. Checks that `opencode` and `node` are installed (and `bun` too, in npm mode only)
-2. Copies the bundled plugin (`plugins/sentinal.mjs`), commands, rules, agents, and skills to `~/.config/opencode/`
+2. Copies both plugin artifacts (`plugins/sentinal.mjs` for OpenCode 1, `plugins/sentinal/` for OpenCode 2 — see [OpenCode 2](#opencode-2)), commands, rules, agents, and skills to `~/.config/opencode/`, and reports the detected OpenCode version
 3. Creates or merges `opencode.json` with the plugin, MCP servers, permissions and agents (see [Settings → OpenCode](#opencode-1))
 4. Writes the global `~/.config/opencode/AGENTS.md` with rule references. **This overwrites any existing global `AGENTS.md`.**
 5. Provisions semantic search dependencies (`sentinal memory setup`)
@@ -204,7 +207,38 @@ sentinal install opencode --local
 
 This installs into `<project>/.opencode/` and `<project>/opencode.json`, and appends to `<project>/AGENTS.md` (or creates it). Then run `/sync` in an OpenCode session within your project.
 
-> **npm mode.** When Sentinal runs from source or the npm package instead of the compiled binary, the OpenCode installer installs `@endpoint/sentinal` globally and loads the plugin as `@endpoint/sentinal/opencode-plugin`. This needs `@endpoint:registry=https://npm.cloud.endpoint.gg/` in `~/.npmrc`. `--bundled` forces the bundled-plugin layout described above.
+> **npm mode.** When Sentinal runs from source or the npm package instead of the compiled binary, the OpenCode installer installs `@endpoint/sentinal` globally and loads the plugin as `@endpoint/sentinal/opencode-plugin`. This needs `@endpoint:registry=https://npm.cloud.endpoint.gg/` in `~/.npmrc`. `--bundled` forces the bundled-plugin layout described above. OpenCode 2 cannot load Sentinal as an npm package plugin, so npm mode **also** extracts the self-contained `plugins/sentinal/` directory.
+
+### OpenCode 2
+
+OpenCode **2.x is the primary target**; **1.x is deprecated but still supported**. One install serves both: the installer always writes two plugin artifacts, so upgrading OpenCode from 1 to 2 needs no reinstall.
+
+| Artifact (under `~/.config/opencode/`)          | Loaded by  | How                                                         |
+| ----------------------------------------------- | ---------- | ----------------------------------------------------------- |
+| `plugins/sentinal.mjs` (binary mode)            | OpenCode 1 | The `plugin` entry in `opencode.json`                       |
+| `plugins/sentinal/index.js` + `package.json`    | OpenCode 2 | Auto-discovered as a plugin directory                       |
+| `@endpoint/sentinal/opencode-plugin` (npm mode) | OpenCode 1 | The `plugin` entry in `opencode.json` (instead of the .mjs) |
+
+Two artifacts because neither major can load the other's: OpenCode 2 skips a configured single-file plugin path (it only warns) and loads plugin directories, while OpenCode 1 only picks up `plugins/*.{ts,js}` files and never sees a directory. Config, agents, commands and skills stay in the OpenCode 1 shape, which OpenCode 2 normalizes in memory.
+
+`sentinal uninstall opencode` removes both. It deletes `plugins/sentinal/` only when the directory holds nothing but `index.js` and `package.json`; anything else there is kept and reported.
+
+**Check what is installed and loaded** with `sentinal doctor`:
+
+```bash
+sentinal doctor
+```
+
+It prints the binary version, the `opencode --version` and its major, both artifacts with the version baked into each, which artifact the detected OpenCode loads, and the running sidecar's version. It exits 1 when the artifact the detected major loads is missing, has no baked version, or does not match the binary — fix with `sentinal install opencode`. A missing OpenCode or a stopped sidecar is reported, never a failure.
+
+**Differences on OpenCode 2:**
+
+- **Enforcing stop-guard.** When a session would stop with its `/spec` plan unfinished, Sentinal sends the model a reminder that continues the turn (OpenCode 1 only logs a warning). At most 3 reminders per plan state — any progress resets the count — after which it raises one dashboard warning and lets the session stop. Never for subagent sessions or while background work is running.
+- **MCP Code Mode is disabled for `sentinal`.** OpenCode 2 hides MCP tools behind Code Mode by default, which breaks skills that call `sentinal_*` tools directly. The plugin sets `codemode: false` on the `sentinal` MCP server only, in memory; your `opencode.json` and other MCP servers are untouched.
+- **No LSP.** OpenCode 2 accepts the `lsp` config but runs no language servers.
+- **`external_directory` defaults to allow** (OpenCode 1: ask).
+- **One plugin instance per project location**, serving every session there; Sentinal keeps per-session state for each.
+- **Tool names differ** (`shell`, `subagent`; file tools take `path`). Sentinal maps them to the OpenCode 1 names (`bash`, `task`, `filePath`) internally, so rules and checks behave the same.
 
 ### Both Assistants
 
@@ -325,7 +359,7 @@ sentinal/
 │   ├── hooks/                        # Claude Code lifecycle hooks (stdin/stdout JSON I/O)
 │   ├── mcp/                          # MCP server factory — registers 49 tools across 8 domains
 │   ├── memory/                       # SQLite + sqlite-vec vector store + embeddings + MCP tools
-│   ├── opencode/                     # OpenCode-specific helpers (workspace adaptor, compaction)
+│   ├── opencode/                     # OpenCode helpers; engine/ (shared by both plugins), v2/ (OpenCode 2 adapter)
 │   ├── orca/                         # Orca orchestration adapter + orca_* MCP tools
 │   ├── project/                      # project_context MCP tool
 │   ├── runtime/                      # .sentinal/runtime.json contract + runtime_* MCP tools
@@ -348,8 +382,10 @@ sentinal/
 │   │   └── .lsp.json                 # Language server configuration (vtsls)
 │   │
 │   └── opencode/                     # Shipped to OpenCode users
-│       ├── plugins/sentinal.ts       # Plugin source (bundled for install)
-│       ├── dist/sentinal.mjs         # Bundled plugin (build output, installed as plugins/sentinal.mjs)
+│       ├── plugins/sentinal.ts       # OpenCode 1 plugin source (bundled for install)
+│       ├── plugins/sentinal-v2.ts    # OpenCode 2 plugin source (`{ id, setup }`)
+│       ├── dist/sentinal.mjs         # OpenCode 1 bundle (installed as plugins/sentinal.mjs)
+│       ├── dist/sentinal-v2/         # OpenCode 2 bundle (installed as plugins/sentinal/)
 │       ├── opencode.json             # Config template (plugin, MCP, LSP, permissions, agents)
 │       ├── AGENTS.md                 # AGENTS.md template copied into user config
 │       ├── commands/                 # /spec, /sync, /learn, /quick, /pause
@@ -424,7 +460,9 @@ Every hook runs inside the installed `sentinal` binary: `hooks.json` invokes `se
 
 ### OpenCode: Plugin Events
 
-OpenCode uses a TypeScript plugin (source: `targets/opencode/plugins/sentinal.ts`). The installer deploys it bundled as `plugins/sentinal.mjs`, or, in npm mode, references `@endpoint/sentinal/opencode-plugin`. The plugin avoids Bun-only APIs; all database access goes through the sidecar.
+OpenCode uses a TypeScript plugin. Both majors share one engine (`src/opencode/engine/`) behind a thin adapter each: OpenCode 1 — `targets/opencode/plugins/sentinal.ts`, deployed bundled as `plugins/sentinal.mjs` or, in npm mode, referenced as `@endpoint/sentinal/opencode-plugin`; OpenCode 2 — `targets/opencode/plugins/sentinal-v2.ts`, deployed as the `plugins/sentinal/` directory. The plugins avoid Bun-only APIs; all database access goes through the sidecar.
+
+The table below lists the OpenCode 1 hooks. On OpenCode 2 the same work runs on `tool.hook("execute.before"/"execute.after")` (thrown tools arrive there too), `session.hook("context")` (system prompt), `session.hook("compaction")`, `session.hook("experimental.idle")` (the enforcing stop-guard), `session.created`/`session.deleted` events, and `ctx.tool.transform` for `sentinal_tdd_status`.
 
 | Hook / event                         | What It Does                                                                                                                                         |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

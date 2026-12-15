@@ -3,8 +3,16 @@
 /**
  * OpenCode Plugin Build Script
  *
- * Bundles targets/opencode/plugins/sentinal.ts into a single self-contained
- * ESM file with the given version baked in via `--define __SENTINAL_VERSION__`.
+ * Bundles the two OpenCode plugin entries into self-contained ESM files with
+ * the given version baked in via `--define __SENTINAL_VERSION__`:
+ *
+ *   - V1 (OpenCode 1.x, legacy hooks): targets/opencode/plugins/sentinal.ts
+ *     → targets/opencode/dist/sentinal.mjs
+ *   - V2 (OpenCode 2.x, `{id, setup}`): targets/opencode/plugins/sentinal-v2.ts
+ *     → targets/opencode/dist/sentinal-v2/index.js + a sibling package.json
+ *     ({"name":"sentinal","type":"module"}, no exports). That directory is
+ *     installed as ~/.config/opencode/plugins/sentinal/ — the layout verified
+ *     to load on OpenCode 2.5.1 (spike F1).
  *
  * The version is a REQUIRED argument, never read from package.json here:
  * semantic-release runs release-build.mjs (the @semantic-release/exec prepare
@@ -14,13 +22,20 @@
  * (`bun run build:opencode`).
  *
  * Usage: node scripts/build-opencode.mjs <version> [outfile]
+ *   Without an outfile both bundles are built; with one, only V1 (to outfile).
  *
  * Also exports the helpers release-build.mjs / pre-release.mjs use to verify
  * the version actually landed in every shipped copy of the plugin.
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,18 +43,25 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const ENTRY = "targets/opencode/plugins/sentinal.ts";
 export const DEFAULT_OUTFILE = "targets/opencode/dist/sentinal.mjs";
+export const ENTRY_V2 = "targets/opencode/plugins/sentinal-v2.ts";
+export const DEFAULT_OUTFILE_V2 = "targets/opencode/dist/sentinal-v2/index.js";
 export const EMBEDDED_ASSETS = "src/cli/embedded-assets.ts";
+
+/**
+ * The plugin directory's manifest. No `exports`: OpenCode 2 then loads
+ * `server` else `index` from the directory (verified layout — spike F1).
+ * embed-assets.mjs embeds this file as EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON.
+ */
+export const V2_PACKAGE_JSON = `${JSON.stringify({ name: "sentinal", type: "module" })}\n`;
 
 // Native / runtime-provided modules only. Everything else (zod included) MUST
 // be bundled — see the self-contained guard in src/cli/target-assets.test.ts.
 const EXTERNALS = ["bun:sqlite", "@xenova/transformers", "sqlite-vec"];
 
-/** Build the plugin bundle for `version` into `outfile` (repo-relative or absolute). */
-export function buildOpencode(version, outfile = DEFAULT_OUTFILE) {
-  if (!version) throw new Error("buildOpencode: version is required");
+function bunBuild(entry, version, outfile) {
   const args = [
     "build",
-    ENTRY,
+    entry,
     "--outfile",
     resolve(REPO_ROOT, outfile),
     "--target",
@@ -51,6 +73,24 @@ export function buildOpencode(version, outfile = DEFAULT_OUTFILE) {
     `__SENTINAL_VERSION__=${JSON.stringify(version)}`,
   ];
   execFileSync("bun", args, { cwd: REPO_ROOT, stdio: "inherit" });
+}
+
+/** Build the V1 plugin bundle for `version` into `outfile` (repo-relative or absolute). */
+export function buildOpencode(version, outfile = DEFAULT_OUTFILE) {
+  if (!version) throw new Error("buildOpencode: version is required");
+  bunBuild(ENTRY, version, outfile);
+}
+
+/**
+ * Build the V2 plugin bundle for `version` into `outfile` and write the
+ * plugin-directory package.json beside it.
+ */
+export function buildOpencodeV2(version, outfile = DEFAULT_OUTFILE_V2) {
+  if (!version) throw new Error("buildOpencodeV2: version is required");
+  const out = resolve(REPO_ROOT, outfile);
+  mkdirSync(dirname(out), { recursive: true });
+  bunBuild(ENTRY_V2, version, out);
+  writeFileSync(join(dirname(out), "package.json"), V2_PACKAGE_JSON);
 }
 
 // `bun build` with the define applied emits
@@ -92,9 +132,16 @@ export function verifyBakedVersion(version, paths) {
   return problems;
 }
 
-/** The files that ship the plugin: the npm/dist bundle and the binaries' embedded copy. */
+/**
+ * The files that ship the plugin: the V1 and V2 dist bundles and the
+ * binaries' embedded copy (which carries both bundles).
+ */
 export function shippedPluginPaths() {
-  return [join(REPO_ROOT, DEFAULT_OUTFILE), join(REPO_ROOT, EMBEDDED_ASSETS)];
+  return [
+    join(REPO_ROOT, DEFAULT_OUTFILE),
+    join(REPO_ROOT, DEFAULT_OUTFILE_V2),
+    join(REPO_ROOT, EMBEDDED_ASSETS),
+  ];
 }
 
 function isMain() {
@@ -116,4 +163,5 @@ if (isMain()) {
     process.exit(1);
   }
   buildOpencode(version, outfile);
+  if (!outfile) buildOpencodeV2(version);
 }

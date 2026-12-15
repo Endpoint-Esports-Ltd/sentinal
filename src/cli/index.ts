@@ -38,6 +38,7 @@ import { registerHookCommand } from "./commands/hook.js";
 import { registerSidecarCommand } from "./commands/sidecar.js";
 import { registerStatuslineCommand } from "./commands/statusline.js";
 import { registerUsageCommand } from "./commands/usage.js";
+import { registerDoctorCommand } from "./commands/doctor.js";
 
 // ─── Version ─────────────────────────────────────────────────────────────────
 
@@ -161,6 +162,10 @@ registerStatuslineCommand(program);
 // ─── usage ─────────────────────────────────────────────────────────────────
 
 registerUsageCommand(program);
+
+// ─── doctor ────────────────────────────────────────────────────────────────
+
+registerDoctorCommand(program);
 
 // ─── Update check (non-blocking) ────────────────────────────────────────────
 

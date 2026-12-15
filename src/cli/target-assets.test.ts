@@ -305,6 +305,47 @@ describe("target asset namespace parity", () => {
       }
       expect(offenders).toEqual([]);
     });
+
+    // The OpenCode 2 bundle (plugins/sentinal/index.js) is loaded from a
+    // plugin DIRECTORY with no node_modules of its own, so the same rule
+    // applies — plus `@opencode/*`: the V2 adapter uses `@opencode/plugin`
+    // for TYPES only (`Plugin.define` is the identity function). A runtime
+    // import would fail to resolve from ~/.config/opencode/plugins/sentinal/.
+    it("EMBEDDED_OPENCODE_PLUGIN_V2 contains no bare imports of zod, @opencode/* or native externals", async () => {
+      const { EMBEDDED_OPENCODE_PLUGIN_V2 } =
+        await import("./embedded-assets.js");
+      expect(EMBEDDED_OPENCODE_PLUGIN_V2.length).toBeGreaterThan(0);
+      const offenders: string[] = [];
+      const exact = FORBIDDEN_SPECIFIERS.map((s) =>
+        s.replace(/[/@:]/g, (c) => `\\${c}`),
+      );
+      // Prefix match: any `@opencode/<pkg>` subpath is forbidden.
+      const specs = [
+        ...exact.map((e) => `${e}["']`),
+        `\\@opencode\\/[^"']*["']`,
+      ];
+      for (const spec of specs) {
+        const patterns = [
+          new RegExp(`from\\s*["']${spec}`),
+          new RegExp(`require\\(\\s*["']${spec}\\s*\\)`),
+          new RegExp(`import\\(\\s*["']${spec}\\s*\\)`),
+        ];
+        for (const re of patterns) {
+          const m = EMBEDDED_OPENCODE_PLUGIN_V2.match(re);
+          if (m) offenders.push(m[0]);
+        }
+      }
+      expect(offenders).toEqual([]);
+    });
+
+    it("EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON is the verified plugin-directory manifest (no exports)", async () => {
+      const { EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON } =
+        await import("./embedded-assets.js");
+      expect(JSON.parse(EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON)).toEqual({
+        name: "sentinal",
+        type: "module",
+      });
+    });
   });
 
   // ── Version identity in the OpenCode bundle (issue #9) ──────────────────
@@ -383,6 +424,44 @@ describe("target asset namespace parity", () => {
       }
     }, 60_000);
 
+    it("a V2 build for version 9.9.9-test bakes exactly 9.9.9-test and writes the plugin-directory package.json", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sentinal-oc2-version-"));
+      try {
+        const outfile = join(dir, "sentinal-v2", "index.js");
+        const { buildOpencodeV2, readBakedVersion } = (await import(
+          BUILD_SCRIPT
+        )) as {
+          buildOpencodeV2: (version: string, outfile: string) => void;
+          readBakedVersion: (text: string) => string | null;
+        };
+        buildOpencodeV2("9.9.9-test", outfile);
+        const bundle = readFileSync(outfile, "utf-8");
+        expect(readBakedVersion(bundle)).toBe("9.9.9-test");
+        expect(bundle).not.toMatch(/from\s+["']zod["']/);
+        expect(bundle).not.toMatch(/from\s*["']@opencode\//);
+        const manifest = JSON.parse(
+          readFileSync(join(dir, "sentinal-v2", "package.json"), "utf-8"),
+        );
+        expect(manifest).toEqual({ name: "sentinal", type: "module" });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }, 60_000);
+
+    it("shippedPluginPaths() lists the V1 bundle, the V2 bundle and the embedded copy", async () => {
+      const { shippedPluginPaths } = (await import(BUILD_SCRIPT)) as {
+        shippedPluginPaths: () => string[];
+      };
+      const paths = shippedPluginPaths();
+      expect(paths).toContain(
+        join(REPO_ROOT, "targets/opencode/dist/sentinal.mjs"),
+      );
+      expect(paths).toContain(
+        join(REPO_ROOT, "targets/opencode/dist/sentinal-v2/index.js"),
+      );
+      expect(paths).toContain(join(REPO_ROOT, "src/cli/embedded-assets.ts"));
+    });
+
     it("build-opencode.mjs refuses to build without an explicit version", () => {
       const run = Bun.spawnSync([process.execPath, BUILD_SCRIPT], {
         cwd: REPO_ROOT,
@@ -401,6 +480,11 @@ describe("target asset namespace parity", () => {
         expect(src).toContain("./build-opencode.mjs");
         expect(src).toMatch(/buildOpencode\(\s*version/);
         expect(src).toMatch(/verifyBakedVersion\(\s*version/);
+        // The OpenCode 2 bundle is built with the same explicit version,
+        // before embedding (embed-assets.mjs requires it).
+        const v2 = src.search(/buildOpencodeV2\(\s*version/);
+        expect(v2).toBeGreaterThan(-1);
+        expect(v2).toBeLessThan(src.search(/scripts\/embed-assets\.mjs/));
       }
     });
 

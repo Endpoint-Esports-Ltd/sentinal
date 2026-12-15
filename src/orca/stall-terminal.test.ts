@@ -210,6 +210,22 @@ describe("terminal-read fixtures (pre-warm readiness signal)", () => {
     expect(showsHomeScreen(wide)).toBe(true);
   });
 
+  it("recognises the OpenCode 2.5.1 home screen with the unchanged signature (spike F13)", () => {
+    const tail = tailOf("terminal-read-home-v2.json");
+    expect(tail.at(-1)).toContain("2.5.1");
+    expect(showsHomeScreen(tail)).toBe(true);
+  });
+
+  it("does not take a V2 tail that merely quotes the placeholder mid-line for the home screen", () => {
+    const tail = tailOf("terminal-read-home-v2.json");
+    const quoting = tail.map((line) =>
+      line.includes("Ask anything…")
+        ? `  The placeholder reads ┃  Ask anything… "Fix broken tests"`
+        : line,
+    );
+    expect(showsHomeScreen(quoting)).toBe(false);
+  });
+
   it("does not see the home screen once a conversation is on screen", () => {
     expect(showsHomeScreen(tailOf("terminal-read-conversation.json"))).toBe(
       false,

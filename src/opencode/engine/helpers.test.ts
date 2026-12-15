@@ -10,13 +10,14 @@ import {
   getFetchHint,
   transitionTddState,
   resolveProjectRoot,
-} from "./sentinal-helpers.js";
-import { MemoryStore } from "../../../src/memory/store.js";
-import { SidecarClient } from "../../../src/sidecar/client.js";
-import { startSidecar, stopSidecar } from "../../../src/sidecar/server.js";
-import { makeTmpDir } from "../../../src/test-helpers.js";
-import * as fileLogModule from "../../../src/utils/file-log.js";
-import { PLUGIN_LOG_FILE, readLastLines } from "../../../src/utils/file-log.js";
+} from "./helpers.js";
+// Via the barrel: this directory must not name the SQLite store module.
+import { MemoryStore } from "../../index.js";
+import { SidecarClient } from "../../sidecar/client.js";
+import { startSidecar, stopSidecar } from "../../sidecar/server.js";
+import { makeTmpDir } from "../../test-helpers.js";
+import * as fileLogModule from "../../utils/file-log.js";
+import { PLUGIN_LOG_FILE, readLastLines } from "../../utils/file-log.js";
 
 describe("getGrepHint", () => {
   it("should return hint for vague grep patterns", () => {
@@ -385,13 +386,13 @@ describe("resolveProjectRoot", () => {
 describe("processInstructionsLoaded — OC parity", () => {
   it("should be importable from src/hooks/instructions-loaded", async () => {
     const { processInstructionsLoaded } =
-      await import("../../../src/hooks/instructions-loaded.js");
+      await import("../../hooks/instructions-loaded.js");
     expect(typeof processInstructionsLoaded).toBe("function");
   });
 
   it("should not throw for compact load_reason (skip path)", async () => {
     const { processInstructionsLoaded } =
-      await import("../../../src/hooks/instructions-loaded.js");
+      await import("../../hooks/instructions-loaded.js");
     await expect(
       processInstructionsLoaded({
         session_id: "s1",
@@ -409,14 +410,12 @@ describe("processInstructionsLoaded — OC parity", () => {
 
 describe("processPostCompact — OC parity", () => {
   it("should be importable from src/hooks/post-compact", async () => {
-    const { processPostCompact } =
-      await import("../../../src/hooks/post-compact.js");
+    const { processPostCompact } = await import("../../hooks/post-compact.js");
     expect(typeof processPostCompact).toBe("function");
   });
 
   it("should return a message string when compact-state.json is missing", async () => {
-    const { processPostCompact } =
-      await import("../../../src/hooks/post-compact.js");
+    const { processPostCompact } = await import("../../hooks/post-compact.js");
     const result = await processPostCompact({
       session_id: "s1",
       transcript_path: "/tmp/t.jsonl",
@@ -431,14 +430,12 @@ describe("processPostCompact — OC parity", () => {
 
 describe("processTaskCreated — OC parity", () => {
   it("should be importable from src/hooks/task-created", async () => {
-    const { processTaskCreated } =
-      await import("../../../src/hooks/task-created.js");
+    const { processTaskCreated } = await import("../../hooks/task-created.js");
     expect(typeof processTaskCreated).toBe("function");
   });
 
   it("should be callable as an async function", async () => {
-    const { processTaskCreated } =
-      await import("../../../src/hooks/task-created.js");
+    const { processTaskCreated } = await import("../../hooks/task-created.js");
     // The function is async and returns void — just verify it's callable
     expect(typeof processTaskCreated).toBe("function");
     // Verify it returns a Promise (async function)
@@ -462,11 +459,8 @@ describe("processTaskCreated — OC parity", () => {
 
 // ─── Cross-project scope (Phase 1) ───────────────────────────────────────────
 
-import {
-  tddGuardLookup,
-  transitionTddStateByProject,
-} from "./sentinal-helpers.js";
-import type { FileProject } from "../../../src/project/file-project.js";
+import { tddGuardLookup, transitionTddStateByProject } from "./helpers.js";
+import type { FileProject } from "../../project/file-project.js";
 
 describe("tddGuardLookup — either-project rule", () => {
   const session = { identity: "/a", workspace: "/a" };

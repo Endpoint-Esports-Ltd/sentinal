@@ -1,0 +1,213 @@
+{
+  "_provenance": "Recorded live 2026-12-15 against @opencode/cli 2.5.1 (macOS arm64, `opencode serve` in an env -i sandbox HOME) by the Task 1 spike probe plugin (docs/plans/2026-12-15-opencode-2-support-spike.md). Paths: /sandbox = the sandbox root (realpath), /sandbox/work = the location directory.",
+  "prompt": {
+    "inst": "z84vqh",
+    "e": {
+      "sessionID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+      "messageID": "msg_2795f2716001WFuLkCcF0FMnSW",
+      "prompt": {
+        "text": "hello PROBE_PLAIN"
+      },
+      "delivery": "steer"
+    }
+  },
+  "context": {
+    "inst": "z84vqh",
+    "sessionID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+    "agent": "build",
+    "model": {
+      "id": "probe",
+      "providerID": "fake"
+    },
+    "system": [
+      {
+        "type": "text",
+        "text": "You are an AI agent running in OpenCode, a coding agent harness. Help the user accomplish their goals using the tools you have available.\n\n# Harness\n- Responses are rendered as GitHub-flavored Markdow …[truncated]"
+      },
+      {
+        "type": "text",
+        "text": "# Your Model\n- Name: Probe\n- Provider ID: fake\n- Model ID: probe"
+      },
+      {
+        "type": "text",
+        "text": "# Code Mode\n\nThe tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool. Every other tool you have is a normal tool call: call it directly, …[truncated]",
+        "metadata": {
+          "experimental": {
+            "instructions": [
+              {
+                "key": "core/codemode",
+                "text": "# Code Mode\n\nThe tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool. Every other tool you have is a normal tool call: call it directly, never inside `execute`.\n\nThe catalog is partial. Before calling a tool that is not listed below, find it with the global `search(...)` function. Do not guess tool names. Each result's `path` is the complete call expression: write it out as code, for example `await tools.ns.tool_name({ ... })`. Do not use it as a key such as `tools[path]`.\n\n- search(query: string | {\n  query?: string,\n  namespace?: string,\n  /** @integer @exclusiveMinimum 0 */\n  limit?: number,\n  /** @integer @minimum 0 */\n  offset?: number,\n}): {\n  items: Array<{\n      path: string,\n      description: string,\n      signature: string,\n    }>,\n  /** @integer @minimum 0 */\n  remaining: number,\n  next: {\n      /** @integer @minimum 0 */\n      offset: number,\n    } | null,\n}\n\n## Code Mode tools (call only inside `execute`)\n\n- automation (5 tools, none shown) // Schedule recurring or one-off jobs (cron jobs, timers, reminders). Each one runs a prompt or Code Mode action at a time, every interval, on a cron or when a connected MCP server pushes an event. Use these when the user asks you to schedule, remind, repeat or check back on something, instead of waiting, sleeping or polling.\n- classify (1 tool, none shown)\n- generate_image (1 tool, none shown)\n- generate_video (1 tool, none shown)\n- opencode (10 tools, 4 shown) // Tools for managing OpenCode itself, such as working with sessions and worktrees, searching the available models, and reading MCP resources.\n  - tools.opencode.session.move({\n  /** Omit to move the current session. @pattern ^ses */\n  sessionID?: string,\n  /** Destination directory, relative to the target session's directory or absolute. Supports ~. @minLength 1 */\n  directory: string,\n}): Promise<{\n  /** @pattern ^ses */\n  sessionID: string,\n  directory: string,\n}> // Move a session to another directory, or omit sessionID to move the current session. The current session moves at the next safe boundary; do not run destination-dependent tools in the same execute call.\n  - tools.opencode.worktree_create({\n  name: string,\n}): Promise<{\n  directory: string,\n}> // Create a named worktree. Returns its directory.\n  - tools.opencode.worktree_list(): Promise<{\n  worktrees: Array<{\n      directory: string,\n      strategy?: string,\n    }>,\n}> // List a repository's worktrees.\n  - tools.opencode.worktree_remove({\n  /** Absolute path of the worktree to remove. @minLength 1 */\n  directory: string,\n  /** Discard modified and untracked files. Only set this when the user has confirmed forced removal. */\n  force?: boolean,\n}): Promise<{\n  directory: string,\n  removed: boolean,\n}> // Remove a worktree. The repository location selects configuration; directory identifies the worktree to remove.\n- sentinal (49 tools, none shown)"
+              },
+              {
+                "key": "core/skill-guidance",
+                "text": "Skills provide specialized instructions and workflows for specific tasks.\nUse the skill tool to load a skill when a task matches its description.\nThe user may also invoke a skill directly. When that happens, its instructions appear in the conversation as a <skill_content> block, the same shape the skill tool returns. A skill that is already present this way does not need to be invoked again.\n<available_skills>\n  <skill>\n    <id>opencode</id>\n    <name>OpenCode</name>\n    <description>Use this skill for any question about OpenCode itself, including how OpenCode works, using or configuring it, migrating from V1 to V2, troubleshooting it, developing plugins or integrations, using the OpenCode SDK, clients, server, or API, and contributing to the OpenCode codebase. Also use it for OpenCode agents, commands, skills, tools, permissions, MCP servers, providers, models, themes, keybinds, formatters, the CLI, TUI, desktop app, and web app.</description>\n  </skill>\n  <skill>\n    <id>report</id>\n    <name>Report</name>\n    <description>Use when the user wants to report an opencode issue or bug. Collect standard diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI.</description>\n  </skill>\n</available_skills>"
+              },
+              {
+                "key": "core/date",
+                "text": "Today's date: Tue Dec 15 2026"
+              },
+              {
+                "key": "core/environment",
+                "text": "Here is some useful information about the environment you are running in:\n<env>\n  Working directory: /sandbox/work\n  Workspace root folder: /sandbox/work\n  Is directory a git repo: yes\n  Platform: darwin\n  Prefer /private/tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access.\n</env>"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "text",
+        "text": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the wor …[truncated]"
+      }
+    ],
+    "nmsg": 1,
+    "lastMsgs": [
+      {
+        "id": "msg_2795f2716001WFuLkCcF0FMnSW",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "hello PROBE_PLAIN"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      "edit",
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "write",
+      "execute"
+    ]
+  },
+  "compaction": {
+    "inst": "z84vqh",
+    "sessionID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+    "agent": "build",
+    "system": [
+      {
+        "type": "text",
+        "text": "You are an AI agent running in OpenCode, a coding agent harness. Help the user accomplish their goals using the tools you have available.\n\n# Harness\n- Responses are rendered as GitHub-flavored Markdow …[truncated]"
+      },
+      {
+        "type": "text",
+        "text": "# Your Model\n- Name: Probe\n- Provider ID: fake\n- Model ID: probe"
+      },
+      {
+        "type": "text",
+        "text": "# Code Mode\n\nThe tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool. Every other tool you have is a normal tool call: call it directly, …[truncated]",
+        "metadata": {
+          "experimental": {
+            "instructions": [
+              {
+                "key": "core/codemode",
+                "text": "# Code Mode\n\nThe tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool. Every other tool you have is a normal tool call: call it directly, never inside `execute`.\n\nThe catalog is partial. Before calling a tool that is not listed below, find it with the global `search(...)` function. Do not guess tool names. Each result's `path` is the complete call expression: write it out as code, for example `await tools.ns.tool_name({ ... })`. Do not use it as a key such as `tools[path]`.\n\n- search(query: string | {\n  query?: string,\n  namespace?: string,\n  /** @integer @exclusiveMinimum 0 */\n  limit?: number,\n  /** @integer @minimum 0 */\n  offset?: number,\n}): {\n  items: Array<{\n      path: string,\n      description: string,\n      signature: string,\n    }>,\n  /** @integer @minimum 0 */\n  remaining: number,\n  next: {\n      /** @integer @minimum 0 */\n      offset: number,\n    } | null,\n}\n\n## Code Mode tools (call only inside `execute`)\n\n- automation (5 tools, none shown) // Schedule recurring or one-off jobs (cron jobs, timers, reminders). Each one runs a prompt or Code Mode action at a time, every interval, on a cron or when a connected MCP server pushes an event. Use these when the user asks you to schedule, remind, repeat or check back on something, instead of waiting, sleeping or polling.\n- classify (1 tool, none shown)\n- generate_image (1 tool, none shown)\n- generate_video (1 tool, none shown)\n- opencode (10 tools, 4 shown) // Tools for managing OpenCode itself, such as working with sessions and worktrees, searching the available models, and reading MCP resources.\n  - tools.opencode.session.move({\n  /** Omit to move the current session. @pattern ^ses */\n  sessionID?: string,\n  /** Destination directory, relative to the target session's directory or absolute. Supports ~. @minLength 1 */\n  directory: string,\n}): Promise<{\n  /** @pattern ^ses */\n  sessionID: string,\n  directory: string,\n}> // Move a session to another directory, or omit sessionID to move the current session. The current session moves at the next safe boundary; do not run destination-dependent tools in the same execute call.\n  - tools.opencode.worktree_create({\n  name: string,\n}): Promise<{\n  directory: string,\n}> // Create a named worktree. Returns its directory.\n  - tools.opencode.worktree_list(): Promise<{\n  worktrees: Array<{\n      directory: string,\n      strategy?: string,\n    }>,\n}> // List a repository's worktrees.\n  - tools.opencode.worktree_remove({\n  /** Absolute path of the worktree to remove. @minLength 1 */\n  directory: string,\n  /** Discard modified and untracked files. Only set this when the user has confirmed forced removal. */\n  force?: boolean,\n}): Promise<{\n  directory: string,\n  removed: boolean,\n}> // Remove a worktree. The repository location selects configuration; directory identifies the worktree to remove.\n- sentinal (49 tools, none shown)"
+              },
+              {
+                "key": "core/skill-guidance",
+                "text": "Skills provide specialized instructions and workflows for specific tasks.\nUse the skill tool to load a skill when a task matches its description.\nThe user may also invoke a skill directly. When that happens, its instructions appear in the conversation as a <skill_content> block, the same shape the skill tool returns. A skill that is already present this way does not need to be invoked again.\n<available_skills>\n  <skill>\n    <id>opencode</id>\n    <name>OpenCode</name>\n    <description>Use this skill for any question about OpenCode itself, including how OpenCode works, using or configuring it, migrating from V1 to V2, troubleshooting it, developing plugins or integrations, using the OpenCode SDK, clients, server, or API, and contributing to the OpenCode codebase. Also use it for OpenCode agents, commands, skills, tools, permissions, MCP servers, providers, models, themes, keybinds, formatters, the CLI, TUI, desktop app, and web app.</description>\n  </skill>\n  <skill>\n    <id>report</id>\n    <name>Report</name>\n    <description>Use when the user wants to report an opencode issue or bug. Collect standard diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI.</description>\n  </skill>\n</available_skills>"
+              },
+              {
+                "key": "core/date",
+                "text": "Today's date: Tue Dec 15 2026"
+              },
+              {
+                "key": "core/environment",
+                "text": "Here is some useful information about the environment you are running in:\n<env>\n  Working directory: /sandbox/work\n  Workspace root folder: /sandbox/work\n  Is directory a git repo: yes\n  Platform: darwin\n  Prefer /private/tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access.\n</env>"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "text",
+        "text": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the wor …[truncated]"
+      }
+    ],
+    "nmsg": 4,
+    "keys": [
+      "sessionID",
+      "model",
+      "system",
+      "messages",
+      "options",
+      "agent",
+      "tools"
+    ]
+  },
+  "idleNoBackground": {
+    "inst": "z84vqh",
+    "e": {
+      "sessionID": "ses_d869f654bffeOc7RO7u3bvQ1i8",
+      "background": []
+    },
+    "scenario": "hello PROBE_PLAIN"
+  },
+  "idleWithShellBackground": {
+    "inst": "z84vqh",
+    "e": {
+      "sessionID": "ses_d869e33dfffe7bDk00MsQa84BB",
+      "background": [
+        {
+          "kind": "shell",
+          "sessionID": "ses_d869e33dfffe7bDk00MsQa84BB",
+          "shellID": "sh_27961cc67001dPFOLITSGFgByV",
+          "command": "sleep 15; echo bg-done"
+        }
+      ]
+    },
+    "scenario": "run PROBE_BG"
+  },
+  "syntheticResult": {
+    "inst": "z84vqh",
+    "r": {
+      "id": "msg_27961a7b0001Aj2jWratA515MZ",
+      "sessionID": "ses_d869e589fffeHEUFa5sgpgauUl",
+      "time": {
+        "created": 1797332772784
+      },
+      "type": "synthetic",
+      "payload": {
+        "text": "[Sentinal] PROBE NUDGE 1"
+      },
+      "delivery": "steer"
+    }
+  },
+  "idleNudgeSequence": [
+    {
+      "hook": {
+        "sessionID": "ses_d869e589fffeHEUFa5sgpgauUl",
+        "background": []
+      },
+      "scenario": "run PROBE_IDLE3"
+    },
+    {
+      "hook": {
+        "sessionID": "ses_d869e589fffeHEUFa5sgpgauUl",
+        "background": []
+      },
+      "scenario": "run PROBE_IDLE3"
+    },
+    {
+      "hook": {
+        "sessionID": "ses_d869e589fffeHEUFa5sgpgauUl",
+        "background": []
+      },
+      "scenario": "run PROBE_IDLE3"
+    },
+    {
+      "hook": {
+        "sessionID": "ses_d869e589fffeHEUFa5sgpgauUl",
+        "background": []
+      },
+      "scenario": "run PROBE_IDLE3"
+    }
+  ]
+}

@@ -1,0 +1,607 @@
+{
+  "_provenance": "Recorded live 2026-12-15 against @opencode/cli 2.5.1 (macOS arm64, `opencode serve` in an env -i sandbox HOME) by the Task 1 spike probe plugin (docs/plans/2026-12-15-opencode-2-support-spike.md). Paths: /sandbox = the sandbox root (realpath), /sandbox/work = the location directory.",
+  "note": "Every event carries {id, created, type, location?, durable?, data}. Types never observed: session.idle (use session.execution.succeeded/failed or the experimental.idle hook). The event stream is SERVER-WIDE: an instance for location A also receives location B's events.",
+  "eventsObservedTypes": [
+    "agent.updated",
+    "artifact.updated",
+    "command.updated",
+    "experimental.job.updated",
+    "integration.updated",
+    "location.shutdown",
+    "mcp.resources.changed",
+    "mcp.status.changed",
+    "model.updated",
+    "plugin.updated",
+    "project.updated",
+    "provider.updated",
+    "reference.updated",
+    "session.compaction.delta",
+    "session.compaction.ended",
+    "session.compaction.failed",
+    "session.compaction.started",
+    "session.created",
+    "session.deleted",
+    "session.execution.failed",
+    "session.execution.started",
+    "session.execution.succeeded",
+    "session.inbox.delivered",
+    "session.inbox.enqueued",
+    "session.instructions.updated",
+    "session.reasoning.ended",
+    "session.reasoning.started",
+    "session.retry.scheduled",
+    "session.step.ended",
+    "session.step.failed",
+    "session.step.first-token",
+    "session.step.started",
+    "session.step.streamed",
+    "session.text.delta",
+    "session.text.ended",
+    "session.text.started",
+    "session.tool.called",
+    "session.tool.failed",
+    "session.tool.input.ended",
+    "session.tool.input.started",
+    "session.tool.progress",
+    "session.tool.success",
+    "session.usage.updated",
+    "shell.created",
+    "shell.exited",
+    "skill.updated",
+    "vcs.branch.updated",
+    "websearch.updated",
+    "worktree.resolved"
+  ],
+  "events": {
+    "session.created": {
+      "id": "evt_2795f027d001cBJZX16224fBJE",
+      "created": 1797332599421,
+      "type": "session.created",
+      "durable": {
+        "aggregateID": "ses_d86a0fd85ffeYmRqlbbXZ1lbDo",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d86a0fd85ffeYmRqlbbXZ1lbDo",
+        "projectID": "61b830c3d4f1ed8d636c3071e2ab29e8c4333592",
+        "location": {
+          "directory": "/sandbox/work"
+        },
+        "subpath": "",
+        "slug": "glowing-lagoon",
+        "title": "probe-plain",
+        "version": "2.5.1"
+      }
+    },
+    "session.deleted": {
+      "id": "evt_27963b7ef001516IUZEhd2kzky",
+      "created": 1797332908015,
+      "type": "session.deleted",
+      "durable": {
+        "aggregateID": "ses_d869dba8cffevexL36yMkdjld3",
+        "seq": 28,
+        "version": 2
+      },
+      "data": {
+        "sessionID": "ses_d869dba8cffevexL36yMkdjld3"
+      }
+    },
+    "session.execution.started": {
+      "id": "evt_2795f271c001gnraACTu2hu9a4",
+      "created": 1797332608796,
+      "type": "session.execution.started",
+      "durable": {
+        "aggregateID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "seq": 2,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_d86a0d90dffe7STIKo3dGKjh8I"
+      }
+    },
+    "session.execution.succeeded": {
+      "id": "evt_279609b0e001v9Xd6EdpD6wR17",
+      "created": 1797332704014,
+      "type": "session.execution.succeeded",
+      "durable": {
+        "aggregateID": "ses_d869f654bffeOc7RO7u3bvQ1i8",
+        "seq": 11,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_d869f654bffeOc7RO7u3bvQ1i8"
+      }
+    },
+    "session.execution.failed": {
+      "id": "evt_27960628c001ekaNOIyB98CUdV",
+      "created": 1797332689548,
+      "type": "session.execution.failed",
+      "durable": {
+        "aggregateID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "seq": 27,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "error": {
+          "type": "provider.transport",
+          "message": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+        }
+      }
+    },
+    "session.step.ended": {
+      "id": "evt_279609b09001Iy6wAww6j03j5P",
+      "created": 1797332704009,
+      "type": "session.step.ended",
+      "durable": {
+        "aggregateID": "ses_d869f654bffeOc7RO7u3bvQ1i8",
+        "seq": 10,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869f654bffeOc7RO7u3bvQ1i8",
+        "assistantMessageID": "msg_279609ae9001nZ5OH9KeBWRMxp",
+        "finish": "stop",
+        "rawFinish": "stop",
+        "cost": 0,
+        "tokens": {
+          "input": 100,
+          "output": 10,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "snapshot": "bedf1eccf95bf93fd307770bce37fc805ca1ab7f",
+        "files": []
+      }
+    },
+    "session.tool.called": {
+      "id": "evt_279610417001ejZ1TEAgYA7Uhs",
+      "created": 1797332730903,
+      "type": "session.tool.called",
+      "durable": {
+        "aggregateID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+        "seq": 9,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+        "assistantMessageID": "msg_2796103fc001u7IDKC3zDrpPYr",
+        "id": "call_1",
+        "input": {
+          "path": "/sandbox/work/blocked-by-probe.txt"
+        },
+        "executed": false
+      }
+    },
+    "session.tool.success": {
+      "id": "evt_27961608e002gQQCY5tABupmOS",
+      "created": 1797332754574,
+      "type": "session.tool.success",
+      "durable": {
+        "aggregateID": "ses_d869ea0d2ffeFNDWcGhK0XdEQJ",
+        "seq": 11,
+        "version": 2
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869ea0d2ffeFNDWcGhK0XdEQJ",
+        "assistantMessageID": "msg_279615f6b001IwyNU6WjEl00J0",
+        "id": "call_7",
+        "content": [
+          {
+            "type": "text",
+            "text": "probe-out\nprobe-err\n"
+          },
+          {
+            "type": "text",
+            "text": "Exit code: 3"
+          }
+        ],
+        "metadata": {
+          "status": "completed",
+          "truncated": false,
+          "exit": 3
+        },
+        "executed": false
+      }
+    },
+    "session.tool.failed": {
+      "id": "evt_279610419001xhBKEsPm2Spvys",
+      "created": 1797332730905,
+      "type": "session.tool.failed",
+      "durable": {
+        "aggregateID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+        "seq": 11,
+        "version": 2
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+        "assistantMessageID": "msg_2796103fc001u7IDKC3zDrpPYr",
+        "id": "call_1",
+        "error": {
+          "type": "unknown",
+          "message": "[Probe Block] denied by probe plugin"
+        },
+        "executed": false
+      }
+    },
+    "session.compaction.started": {
+      "id": "evt_2796288db00245RolkWzee4IpV",
+      "created": 1797332830427,
+      "type": "session.compaction.started",
+      "durable": {
+        "aggregateID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+        "seq": 23,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+        "reason": "manual",
+        "inputID": "msg_2796288d6001VcatyzZvFKES2V"
+      }
+    },
+    "session.compaction.ended": {
+      "id": "evt_27962e5a3001EmGvP3LxZGl00C",
+      "created": 1797332854179,
+      "type": "session.compaction.ended",
+      "durable": {
+        "aggregateID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+        "seq": 33,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+        "reason": "manual",
+        "model": {
+          "id": "probe",
+          "providerID": "fake"
+        },
+        "text": "## Objective\n- probe\n\n## Requirements\n- (none)\n\n## Decisions …[truncated]",
+        "cost": 0,
+        "tokens": {
+          "input": 100,
+          "output": 10,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      }
+    },
+    "session.compaction.failed": {
+      "id": "evt_2796288f1002R7Os0SvTBgYAgh",
+      "created": 1797332830449,
+      "type": "session.compaction.failed",
+      "durable": {
+        "aggregateID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+        "seq": 26,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869e989effeD6s5GV3SdvVvxJ",
+        "reason": "manual",
+        "error": {
+          "type": "compaction.failed",
+          "message": "Compaction summary did not match the required template"
+        },
+        "inputID": "msg_2796288d6001VcatyzZvFKES2V",
+        "cost": 0,
+        "tokens": {
+          "input": 200,
+          "output": 20,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      }
+    },
+    "session.inbox.enqueued": {
+      "id": "evt_2795f27180015zJyuRsjlaIllN",
+      "created": 1797332608793,
+      "type": "session.inbox.enqueued",
+      "durable": {
+        "aggregateID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "seq": 1,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "inboxID": "msg_2795f2716001WFuLkCcF0FMnSW",
+        "item": {
+          "type": "user",
+          "payload": {
+            "text": "hello PROBE_PLAIN"
+          },
+          "delivery": "steer"
+        }
+      }
+    },
+    "experimental.job.updated": {
+      "id": "evt_27961608e001qoesKxWY9zdr5C",
+      "created": 1797332754574,
+      "type": "experimental.job.updated",
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "info": {
+          "kind": "shell",
+          "id": "sh_279615f94001tXd5VRkQoeclJr",
+          "sessionID": "ses_d869ea0d2ffeFNDWcGhK0XdEQJ",
+          "status": "completed",
+          "title": "echo probe-out; echo probe-err >&2; exit 3",
+          "time": {
+            "started": 1797332754563,
+            "completed": 1797332754573
+          },
+          "shellID": "sh_279615f94001tXd5VRkQoeclJr",
+          "command": "echo probe-out; echo probe-err >&2; exit 3"
+        }
+      }
+    },
+    "shell.created": {
+      "id": "evt_279616082001H2byG3ANfNeL7v",
+      "created": 1797332754562,
+      "type": "shell.created",
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "info": {
+          "id": "sh_279615f94001tXd5VRkQoeclJr",
+          "status": "running",
+          "command": "echo probe-out; echo probe-err >&2; exit 3",
+          "cwd": "/sandbox/work",
+          "shell": "/bin/zsh",
+          "file": "/sandbox/home/.local/share/opencode/shell/61b830c3d4f1ed8d636c3071e2ab29e8c4333592/sh_279615f94001tXd5VRkQoeclJr.out",
+          "pid": 59098,
+          "metadata": {
+            "sessionID": "ses_d869ea0d2ffeFNDWcGhK0XdEQJ",
+            "callID": "call_7"
+          },
+          "time": {
+            "started": 1797332754561
+          }
+        }
+      }
+    },
+    "shell.exited": {
+      "id": "evt_27961608c001C2e2rI20O0ihYa",
+      "created": 1797332754572,
+      "type": "shell.exited",
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "id": "sh_279615f94001tXd5VRkQoeclJr",
+        "exit": 3,
+        "status": "exited"
+      }
+    },
+    "session.retry.scheduled": {
+      "id": "evt_2795f278a001l6aJK0Fe47Smq7",
+      "created": 1797332608906,
+      "type": "session.retry.scheduled",
+      "durable": {
+        "aggregateID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "seq": 6,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d86a0d90dffe7STIKo3dGKjh8I",
+        "assistantMessageID": "msg_2795f2734001Qp0tCpfi6YyBt2",
+        "attempt": 2,
+        "at": 1797332611082,
+        "error": {
+          "type": "provider.transport",
+          "message": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+        }
+      }
+    },
+    "mcp.status.changed": {
+      "id": "evt_2795eb8cf001UFPKh0wJN0Z4M3",
+      "created": 1797332580559,
+      "type": "mcp.status.changed",
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "server": "sentinal"
+      }
+    },
+    "session.created(child)": {
+      "id": "evt_2796245bb001XQr8xFPmIPHqkz",
+      "created": 1797332813243,
+      "type": "session.created",
+      "durable": {
+        "aggregateID": "ses_d869dba45ffetR7LFTxIrH4qhC",
+        "seq": 0,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869dba45ffetR7LFTxIrH4qhC",
+        "projectID": "61b830c3d4f1ed8d636c3071e2ab29e8c4333592",
+        "location": {
+          "directory": "/sandbox/work"
+        },
+        "subpath": "",
+        "parentID": "ses_d869dba8cffevexL36yMkdjld3",
+        "slug": "calm-wizard",
+        "title": "probe child",
+        "agent": "general",
+        "version": "2.5.1"
+      }
+    },
+    "session.compaction.ended(auto)": {
+      "id": "evt_279632519001Y0NJwyzZ2zrKFx",
+      "created": 1797332870425,
+      "metadata": {
+        "keepID": "msg_2796311750017NK5UCUTiKM1J3"
+      },
+      "type": "session.compaction.ended",
+      "durable": {
+        "aggregateID": "ses_d869cef0cfferw0Gi5jkQaLSLn",
+        "seq": 25,
+        "version": 1
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869cef0cfferw0Gi5jkQaLSLn",
+        "reason": "auto",
+        "model": {
+          "id": "probe",
+          "providerID": "fake"
+        },
+        "text": "## Objective\n- probe\n\n## Requirements\n- (none)\n\n## Decisions …[truncated]",
+        "cost": 0,
+        "tokens": {
+          "input": 100,
+          "output": 10,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      }
+    },
+    "session.inbox.enqueued(synthetic-nudge)": {
+      "id": "evt_27961a7b0002WoLZeoA4s4RuOk",
+      "created": 1797332772784,
+      "type": "session.inbox.enqueued",
+      "durable": {
+        "aggregateID": "ses_d869e589fffeHEUFa5sgpgauUl",
+        "seq": 11,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_d869e589fffeHEUFa5sgpgauUl",
+        "inboxID": "msg_27961a7b0001Aj2jWratA515MZ",
+        "item": {
+          "type": "synthetic",
+          "payload": {
+            "text": "[Sentinal] PROBE NUDGE 1"
+          },
+          "delivery": "steer"
+        }
+      }
+    },
+    "session.inbox.enqueued(background-shell-result)": {
+      "id": "evt_279620720001IIdguuU2Xe5KJj",
+      "created": 1797332797216,
+      "type": "session.inbox.enqueued",
+      "durable": {
+        "aggregateID": "ses_d869e33dfffe7bDk00MsQa84BB",
+        "seq": 20,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_d869e33dfffe7bDk00MsQa84BB",
+        "inboxID": "msg_27961cc6a003h45cwRzspcvi5E",
+        "item": {
+          "type": "synthetic",
+          "payload": {
+            "text": "<background-result kind=\"shell\" id=\"sh_27961cc67001dPFOLITSGFgByV\" state=\"completed\" command=\"sleep 15; echo bg-done\">\nbg-done\n\n</background-result>",
+            "description": "sleep 15; echo bg-done",
+            "metadata": {
+              "source": "shell",
+              "shellID": "sh_27961cc67001dPFOLITSGFgByV",
+              "jobID": "sh_27961cc67001dPFOLITSGFgByV",
+              "state": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "delivery": "steer"
+        }
+      }
+    },
+    "session.tool.failed(before-hook-throw)": {
+      "id": "evt_279610419001xhBKEsPm2Spvys",
+      "created": 1797332730905,
+      "type": "session.tool.failed",
+      "durable": {
+        "aggregateID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+        "seq": 11,
+        "version": 2
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869efc48ffegMkO0Tp0lt3Sq7",
+        "assistantMessageID": "msg_2796103fc001u7IDKC3zDrpPYr",
+        "id": "call_1",
+        "error": {
+          "type": "unknown",
+          "message": "[Probe Block] denied by probe plugin"
+        },
+        "executed": false
+      }
+    },
+    "session.tool.failed(permission)": {
+      "id": "evt_27965399a001d5QKZ70T1oBcPo",
+      "created": 1797333006746,
+      "type": "session.tool.failed",
+      "durable": {
+        "aggregateID": "ses_d869ac6e3ffelAvYlA91KIARLd",
+        "seq": 11,
+        "version": 2
+      },
+      "location": {
+        "directory": "/sandbox/work"
+      },
+      "data": {
+        "sessionID": "ses_d869ac6e3ffelAvYlA91KIARLd",
+        "assistantMessageID": "msg_2796539670010yRuWd9m4HGbwT",
+        "id": "call_2",
+        "error": {
+          "type": "permission.rejected",
+          "message": "Permission denied: edit"
+        },
+        "executed": false
+      }
+    }
+  }
+}

@@ -21,6 +21,11 @@ import { join } from "node:path";
 const OPENCODE_DIR = "targets/opencode";
 const CLAUDE_DIR = "targets/claude-code";
 const PLUGIN_BUNDLE = join(OPENCODE_DIR, "dist", "sentinal.mjs");
+// OpenCode 2 plugin directory (index.js + package.json), built by
+// scripts/build-opencode.mjs (buildOpencodeV2).
+const PLUGIN_V2_DIR = join(OPENCODE_DIR, "dist", "sentinal-v2");
+const PLUGIN_V2_BUNDLE = join(PLUGIN_V2_DIR, "index.js");
+const PLUGIN_V2_PACKAGE_JSON = join(PLUGIN_V2_DIR, "package.json");
 const OUTPUT = "src/cli/embedded-assets.ts";
 
 // ── Helpers ──
@@ -72,13 +77,21 @@ function emitString(lines, varName, content) {
 
 // ── Read OpenCode assets ──
 
-if (!existsSync(PLUGIN_BUNDLE)) {
-  console.error(`Plugin bundle not found: ${PLUGIN_BUNDLE}`);
-  console.error("Run 'bun run build:opencode' first.");
-  process.exit(1);
+for (const bundle of [
+  PLUGIN_BUNDLE,
+  PLUGIN_V2_BUNDLE,
+  PLUGIN_V2_PACKAGE_JSON,
+]) {
+  if (!existsSync(bundle)) {
+    console.error(`Plugin bundle not found: ${bundle}`);
+    console.error("Run 'bun run build:opencode' first.");
+    process.exit(1);
+  }
 }
 
 const pluginContent = readFileSync(PLUGIN_BUNDLE, "utf-8");
+const pluginV2Content = readFileSync(PLUGIN_V2_BUNDLE, "utf-8");
+const pluginV2PackageJson = readFileSync(PLUGIN_V2_PACKAGE_JSON, "utf-8");
 const ocCommands = readDir(join(OPENCODE_DIR, "commands"));
 const ocRules = readDir(join(OPENCODE_DIR, "rules"));
 const ocAgents = readDir(join(OPENCODE_DIR, "agents"));
@@ -87,6 +100,9 @@ const ocConfigJson = readFile(join(OPENCODE_DIR, "opencode.json"));
 
 console.log("── OpenCode ──");
 console.log(`  Plugin bundle: ${(pluginContent.length / 1024).toFixed(1)} KB`);
+console.log(
+  `  Plugin bundle (V2): ${(pluginV2Content.length / 1024).toFixed(1)} KB`,
+);
 console.log(`  Commands: ${ocCommands.map((c) => c.name).join(", ")}`);
 console.log(`  Rules: ${ocRules.map((r) => r.name).join(", ")}`);
 console.log(`  Agents: ${ocAgents.map((a) => a.name).join(", ") || "(none)"}`);
@@ -159,6 +175,17 @@ const lines = [
 ];
 
 emitString(lines, "EMBEDDED_OPENCODE_PLUGIN", pluginContent);
+
+lines.push(
+  "// ─── Plugin bundle (OpenCode 2: plugins/sentinal/index.js + package.json) ───",
+);
+lines.push("");
+emitString(lines, "EMBEDDED_OPENCODE_PLUGIN_V2", pluginV2Content);
+emitString(
+  lines,
+  "EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON",
+  pluginV2PackageJson,
+);
 
 lines.push(
   "// ─── OpenCode Commands ───────────────────────────────────────────────────────",

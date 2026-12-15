@@ -2,7 +2,8 @@
  * OpenCode installer for `sentinal install opencode`.
  *
  * Installs the plugin (embedded `.mjs` in binary mode, the global npm package
- * otherwise), the flat asset directories (commands / rules / agents), the
+ * otherwise — plus, in BOTH modes, the OpenCode 2 `plugins/sentinal/`
+ * directory from the embedded V2 bundle), the flat asset directories (commands / rules / agents), the
  * nested `skills/<name>/SKILL.md` tree, `AGENTS.md`, and finally the
  * `opencode.json` merge (see `install-opencode-config.ts`).
  *
@@ -43,7 +44,14 @@ import {
 } from "./install-shared.js";
 import { writeOpenCodeConfig } from "./install-opencode-config.js";
 import {
+  writeOpenCodePluginArtifacts,
+  V2_PLUGIN_DIR,
+} from "./opencode-plugin-artifacts.js";
+import { detectOpenCodeVersion, majorOf } from "./opencode-version.js";
+import {
   EMBEDDED_OPENCODE_PLUGIN,
+  EMBEDDED_OPENCODE_PLUGIN_V2,
+  EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON,
   EMBEDDED_COMMANDS,
   EMBEDDED_RULES,
   EMBEDDED_OC_AGENTS,
@@ -72,6 +80,7 @@ export async function installOpenCode(
     process.exit(1);
   }
   ok("  OpenCode found");
+  reportOpenCodeMajor();
 
   if (!binary) {
     if (!commandExists("bun")) {
@@ -108,7 +117,7 @@ export async function installOpenCode(
 
   // ── Install plugin ──
 
-  installOpenCodePlugin(binary, pluginsDir);
+  const pluginArtifacts = installOpenCodePlugin(binary, pluginsDir);
 
   // ── Install flat asset dirs (commands, rules, agents) ──
 
@@ -157,8 +166,12 @@ export async function installOpenCode(
   console.log(`${colors.green}${"=".repeat(60)}${colors.nc}`);
   note("Installed:");
   console.log(
-    `  Plugin:   ${pluginPath}${binary ? " (embedded)" : " (npm package)"}`,
+    `  Plugin:   ${pluginPath}${binary ? " (embedded)" : " (npm package)"} — OpenCode 1`,
   );
+  console.log(
+    `  Plugin:   ./plugins/${V2_PLUGIN_DIR}/ (embedded) — OpenCode 2`,
+  );
+  console.log(`  Files:    ${pluginArtifacts.join(", ")}`);
   console.log(`  Commands: ${commandsDir}/*.md`);
   console.log(`  Rules:    ${rulesDir}/*.md`);
   console.log(`  Agents:   ${agentsDir}/*.md`);
@@ -171,20 +184,59 @@ export async function installOpenCode(
 
 // ─── Plugin payload ─────────────────────────────────────────────────────────
 
+/** Print the detected OpenCode version and which plugin artifact it loads. */
+function reportOpenCodeMajor(): void {
+  const version = detectOpenCodeVersion();
+  const major = majorOf(version);
+  if (major === 2) {
+    ok(`  OpenCode ${version} detected — loads plugins/${V2_PLUGIN_DIR}/ (V2)`);
+  } else if (major === 1) {
+    ok(`  OpenCode ${version} detected — loads plugins/sentinal.mjs (V1)`);
+  } else {
+    info(
+      `  ! OpenCode version not recognised (${version ?? "unknown"}) — installing both plugin artifacts`,
+    );
+  }
+}
+
 /**
- * Binary mode extracts the embedded `.mjs`; npm mode installs the global
- * package and lets the plugin load by package reference.
+ * Binary mode extracts the embedded V1 `.mjs`; npm mode installs the global
+ * package and lets V1 load it by package reference. BOTH modes extract the
+ * OpenCode 2 `plugins/sentinal/` directory from the embedded (self-contained)
+ * V2 bundle — npm mode on OpenCode 2 would otherwise have no plugin at all.
+ * Both bundles are always written, so a 1 → 2 upgrade needs no reinstall.
+ *
+ * Returns the written artifact paths (relative to the config dir).
  */
-function installOpenCodePlugin(binary: boolean, pluginsDir: string): void {
+export function installOpenCodePlugin(
+  binary: boolean,
+  pluginsDir: string,
+): string[] {
+  const v2 = {
+    v2Index: EMBEDDED_OPENCODE_PLUGIN_V2,
+    v2PackageJson: EMBEDDED_OPENCODE_PLUGIN_V2_PACKAGE_JSON,
+  };
   if (binary) {
-    // Binary mode: extract embedded plugin from compiled binary
+    // Binary mode: extract embedded plugins from compiled binary
     info("Extracting embedded plugin...");
-    mkdirp(pluginsDir);
-    writeFileSync(join(pluginsDir, "sentinal.mjs"), EMBEDDED_OPENCODE_PLUGIN);
-    ok("  Plugin extracted to plugins/sentinal.mjs");
-    return;
+    const written = writeOpenCodePluginArtifacts(pluginsDir, {
+      v1: EMBEDDED_OPENCODE_PLUGIN,
+      ...v2,
+    });
+    ok("  Plugin extracted to plugins/sentinal.mjs (OpenCode 1)");
+    ok(`  Plugin extracted to plugins/${V2_PLUGIN_DIR}/ (OpenCode 2)`);
+    return written;
   }
 
+  installNpmPackage();
+  info("Extracting embedded OpenCode 2 plugin...");
+  const written = writeOpenCodePluginArtifacts(pluginsDir, v2);
+  ok(`  Plugin extracted to plugins/${V2_PLUGIN_DIR}/ (OpenCode 2)`);
+  return written;
+}
+
+/** npm mode: install `@endpoint/sentinal` globally (V1 loads it by reference). */
+function installNpmPackage(): void {
   // NPM mode: install package globally, plugin loads via package reference
   info("Installing @endpoint/sentinal globally...");
   const npmrcPath = join(homedir(), ".npmrc");

@@ -5,12 +5,13 @@
  * Uses tmpdir-based paths to avoid touching real installations.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { join } from "node:path";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { makeTmpDir } from "../../test-helpers.js";
 import { detectInstalledTargets, cleanupOpenCodeConfig } from "./uninstall.js";
 import { MCP_SERVERS_OPENCODE } from "./install-constants.js";
+import { uninstallOpenCode } from "./uninstall-opencode.js";
 
 describe("detectInstalledTargets", () => {
   let tmpDir: string;
@@ -336,5 +337,76 @@ describe("cleanupOpenCodeConfig — roundtrip with deepMergeAdditive", () => {
       explore: "allow",
       general: "allow",
     });
+  });
+});
+
+// ─── OpenCode 2 plugin directory (Task 8) ───────────────────────────────────
+
+describe("uninstallOpenCode — V1 + V2 plugin artifacts", () => {
+  let tmpDir: string;
+  const ORIGINAL_XDG = process.env.XDG_CONFIG_HOME;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    process.env.XDG_CONFIG_HOME = tmpDir;
+  });
+
+  afterEach(() => {
+    if (ORIGINAL_XDG === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = ORIGINAL_XDG;
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function seed(extra?: string): string {
+    const pluginsDir = join(tmpDir, "opencode", "plugins");
+    mkdirSync(join(pluginsDir, "sentinal"), { recursive: true });
+    writeFileSync(join(pluginsDir, "sentinal.mjs"), "// v1");
+    writeFileSync(join(pluginsDir, "sentinal", "index.js"), "// v2");
+    writeFileSync(
+      join(pluginsDir, "sentinal", "package.json"),
+      '{"name":"sentinal","type":"module"}',
+    );
+    if (extra) writeFileSync(join(pluginsDir, "sentinal", extra), "user");
+    return pluginsDir;
+  }
+
+  it("detects OpenCode from the V2 plugin directory alone", () => {
+    const pluginsDir = join(tmpDir, "opencode", "plugins", "sentinal");
+    mkdirSync(pluginsDir, { recursive: true });
+    writeFileSync(join(pluginsDir, "index.js"), "// v2");
+    const result = detectInstalledTargets({
+      marketplaceDir: join(tmpDir, "no-such-dir"),
+      xdgConfig: tmpDir,
+    });
+    expect(result.opencode).toBe(true);
+  });
+
+  it("removes both the .mjs and the plugins/sentinal/ directory", async () => {
+    const pluginsDir = seed();
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await uninstallOpenCode({ preserveBinary: true });
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(existsSync(join(pluginsDir, "sentinal.mjs"))).toBe(false);
+    expect(existsSync(join(pluginsDir, "sentinal"))).toBe(false);
+  });
+
+  it("refuses to delete a plugins/sentinal/ directory with unexpected files", async () => {
+    const pluginsDir = seed("mine.js");
+    const lines: string[] = [];
+    const logSpy = spyOn(console, "log").mockImplementation((...a) => {
+      lines.push(a.join(" "));
+    });
+    try {
+      await uninstallOpenCode({ preserveBinary: true });
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(existsSync(join(pluginsDir, "sentinal.mjs"))).toBe(false);
+    expect(existsSync(join(pluginsDir, "sentinal", "index.js"))).toBe(true);
+    expect(existsSync(join(pluginsDir, "sentinal", "mine.js"))).toBe(true);
+    expect(lines.join("\n")).toContain("mine.js");
   });
 });

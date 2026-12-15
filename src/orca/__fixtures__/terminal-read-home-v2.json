@@ -1,0 +1,62 @@
+{
+  "_provenance": "Derived from src/opencode/__fixtures__/v2/tui-home.json (Recorded live 2026-12-15 against @opencode/cli 2.5.1; opencode --standalone 2.5.1 home screen, spike F13), wrapped in the `orca terminal read --screen` shape of terminal-read-home.json.",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "ok": true,
+  "result": {
+    "terminal": {
+      "handle": "term_00000000-0000-4000-8000-000000000002",
+      "status": "running",
+      "tail": [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "                                                                          ▄",
+        "                                         █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+        "                                         █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+        "                                         ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+        "",
+        "",
+        "                       ┃",
+        "                       ┃  Ask anything… \"Fix broken tests\"",
+        "                       ┃",
+        "                       ┃  Build · Probe Fake",
+        "                       ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+        "                       /…/sandbox/work:main  shift+tab agents  ctrl+p commands",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "  ⊙ 1 MCP /mcps                                                                                                  2.5.1"
+      ],
+      "truncated": false,
+      "limited": false,
+      "oldestCursor": "0",
+      "nextCursor": "2",
+      "latestCursor": "2",
+      "returnedLineCount": 39,
+      "source": "screen"
+    }
+  },
+  "_meta": {
+    "runtimeId": "00000000-0000-4000-8000-000000000002"
+  }
+}

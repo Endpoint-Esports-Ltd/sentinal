@@ -10,7 +10,7 @@ description: |
   (5) the user asks "is the new version running?", (6) `/health` reports an
   older version than `sentinal --version`.
 author: Claude Code
-version: 1.1.0
+version: 1.2.0
 ---
 
 # Live-Path Smoke Verification
@@ -50,12 +50,19 @@ grep -E "plugins/sentinal.*(loading|failed)" "$(ls -t ~/.local/share/opencode/lo
 grep -E "workspace adaptor registered|Connected to sidecar" ~/.sentinal/plugin.debug.log | tail -2
 ```
 
+On **OpenCode 2** the plugin is the `plugins/sentinal/` directory, one instance per
+location. `GET /api/plugin` on the server lists `{"id":"sentinal", "state":{"status":"active"}}`
+once it has loaded (`ctx.plugin.list()` is empty during `setup`); registration
+failures are logged as `v2: registering … failed` / `v2 setup failed` in
+`~/.sentinal/plugin.debug.log`. See `.sentinal/rules/sentinal-opencode-v2.md`.
+
 Then one behavioral probe: attempt an Edit on a guarded impl file with no
 RED state — the TDD guard MUST block it. If the edit goes through, the
 plugin is not live (revert the probe edit).
 
 Permanent coverage: `targets/opencode/plugins/sentinal.test.ts` invokes
-`SentinalPlugin(mockContext)` — catches any init-time throw.
+`SentinalPlugin(mockContext)` and `sentinal-v2.test.ts` runs the V2 `setup` —
+both catch any init-time throw.
 
 ### 3. Binary / asset staleness
 
@@ -66,8 +73,19 @@ Permanent coverage: `targets/opencode/plugins/sentinal.test.ts` invokes
 ```
 
 It compares the binary, the sidecar's `/health`, the version baked into
-the deployed OpenCode plugin, and the installed Claude Code `plugin.json`
-(tested by `src/cli/check-versions-script.test.ts`). Known facts behind the answers:
+**both** deployed OpenCode plugin artifacts — `plugins/sentinal.mjs` (OpenCode 1)
+and `plugins/sentinal/index.js` (OpenCode 2), under `${XDG_CONFIG_HOME:-~/.config}/opencode/`
+— and the installed Claude Code `plugin.json` (tested by
+`src/cli/check-versions-script.test.ts`). It prints `opencode --version` and its
+major and marks which artifact that major loads: only that one fails the script;
+the other (both are always installed) and a missing/unknown OpenCode are
+informational.
+
+**User-facing equivalent: `sentinal doctor`** (`src/cli/commands/doctor.ts`) —
+same OpenCode/artifact/sidecar report, shipped in the binary, exit 1 when the
+artifact the detected major loads is missing or mismatched. Ask users to run it.
+
+Known facts behind the answers:
 
 - **`sentinal update` never restarts the sidecar.** A running sidecar only
   retires itself once no session is active, so during an open session it stays
@@ -91,7 +109,9 @@ Manual equivalents:
 ```bash
 sentinal --version                              # matches latest release?
 ls -la ~/.sentinal/bin/sentinal                 # build date sane?
-grep -c "<feature-marker-string>" ~/.config/opencode/plugins/sentinal.mjs   # new feature string present?
+sentinal doctor                                 # OpenCode major + both artifacts + sidecar
+grep -c "<feature-marker-string>" ~/.config/opencode/plugins/sentinal.mjs          # OpenCode 1
+grep -c "<feature-marker-string>" ~/.config/opencode/plugins/sentinal/index.js     # OpenCode 2
 ps -p $(cat ~/.sentinal/sidecar.pid) -o command # sidecar runs WHICH binary?
 ```
 

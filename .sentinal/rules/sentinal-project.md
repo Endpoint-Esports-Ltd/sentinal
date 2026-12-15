@@ -45,12 +45,13 @@ src/                       # Shared TypeScript (consumed by BOTH targets)
 ├── spec/                  # Spec workflow engine + MCP tools (spec_*)
 ├── tdd/                   # TDD cycle state + MCP tools
 ├── utils/                 # hook-output, file-length, tdd, git, shell
+├── opencode/              # OpenCode helpers; engine/ (host-neutral, both plugins), v2/ (OpenCode 2 adapter)
 ├── orca/                  # Orca CLI adapter, dispatch engine, orca_* MCP tools
 └── worktree/              # Git worktree management (create/adopt/ownership) + MCP tools
 
 targets/                   # Target-specific wrappers (SHIPPED TO USERS — see sentinal-targets-vs-src.md)
 ├── claude-code/           # Compiled hooks, rules, commands, agents, .mcp.json
-└── opencode/              # Native TS plugin, rules, commands, opencode.json
+└── opencode/              # V1 + V2 plugin adapters, rules, commands, opencode.json
 
 templates/                 # Command templates with {{placeholders}} — generated into targets/
 scripts/                   # generate-commands.js, install.sh, release-build.mjs, embed-assets.mjs
@@ -65,7 +66,10 @@ bin/sentinal.sh            # CLI shim
 - `src/mcp/server.ts` — MCP server factory (`createSentinalServer`)
 - `src/sidecar/client.ts` — `SidecarClient.connect()` (Unix socket + HTTP fallback)
 - `targets/claude-code/hooks/hooks.json` — Claude Code hook pipeline definition
-- `targets/opencode/plugins/sentinal.ts` — OpenCode plugin entry point
+- `targets/opencode/plugins/sentinal.ts` — OpenCode 1 plugin entry point (thin adapter)
+- `targets/opencode/plugins/sentinal-v2.ts` — OpenCode 2 plugin entry point (`{id, setup}`)
+- `src/opencode/engine/` — host-neutral OpenCode engine both adapters share
+- `src/cli/commands/doctor.ts` — `sentinal doctor` (OpenCode major, plugin artifacts, sidecar)
 - `targets/opencode/opencode.json` — OpenCode config template (MCP, LSP, permissions)
 - `bunfig.toml` — Test preload for sqlite-vec (`src/memory/test-preload.ts`)
 
@@ -90,6 +94,9 @@ bin/sentinal.sh            # CLI shim
 ## Architecture Notes
 
 - **Dual-target architecture** — shared `src/`, with target-specific wrappers in `targets/claude-code/` and `targets/opencode/`. Most changes need to land in both. See `sentinal-dual-target.md`.
+- **OpenCode 1 and 2** — one engine (`src/opencode/engine/`), two adapters, two bundles
+  (`plugins/sentinal.mjs` for V1, `plugins/sentinal/` for V2, both always installed). OpenCode 2 is
+  primary, 1 deprecated. See `sentinal-opencode-v2.md`.
 - **Sidecar pattern** — `src/sidecar/server.ts` runs a long-lived HTTP server (Unix socket preferred). Hooks, the MCP server, and the OpenCode plugin all connect via `SidecarClient` to avoid per-invocation SQLite cold starts. See `sentinal-sidecar.md`.
 - **Hook I/O protocol** — Claude Code hooks read JSON from stdin, write JSON to stdout. Exit code 2 with stderr = block. See `sentinal-hooks-development.md`.
 - **MCP server** — single `sentinal` server exposing 28 tools across 6 domains (memory, spec, tdd, worktree, analysis, project). See `sentinal-mcp-servers.md`.

@@ -26,6 +26,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   buildOpencode,
+  buildOpencodeV2,
   shippedPluginPaths,
   verifyBakedVersion,
 } from "./build-opencode.mjs";
@@ -78,6 +79,7 @@ function buildCurrentPlatform() {
   // leaves no diff.
   bakePluginVersion(CC_PLUGIN_JSON, version);
   buildOpencode(version);
+  buildOpencodeV2(version);
   execSync("node scripts/embed-assets.mjs", {
     cwd: REPO_ROOT,
     stdio: "inherit",

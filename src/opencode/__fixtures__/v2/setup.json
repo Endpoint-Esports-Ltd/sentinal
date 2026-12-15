@@ -1,0 +1,422 @@
+{
+  "_provenance": "Recorded live 2026-12-15 against @opencode/cli 2.5.1 (macOS arm64, `opencode serve` in an env -i sandbox HOME) by the Task 1 spike probe plugin (docs/plans/2026-12-15-opencode-2-support-spike.md). Paths: /sandbox = the sandbox root (realpath), /sandbox/work = the location directory.",
+  "setup": {
+    "app": {
+      "name": "cli",
+      "version": "2.5.1",
+      "channel": "latest"
+    },
+    "location": {
+      "directory": "/sandbox/work",
+      "project": {
+        "id": "61b830c3d4f1ed8d636c3071e2ab29e8c4333592",
+        "directory": "/sandbox/work",
+        "canonical": "/sandbox/work"
+      }
+    },
+    "options": {},
+    "cwd": "/sandbox/work",
+    "ctxKeys": [
+      "app",
+      "location",
+      "options",
+      "agent",
+      "aisdk",
+      "command",
+      "credential",
+      "event",
+      "experimental",
+      "generate",
+      "model",
+      "provider",
+      "integration",
+      "mcp",
+      "permission",
+      "plugin",
+      "reference",
+      "rpc",
+      "skill",
+      "storage",
+      "tool",
+      "vcs",
+      "websearch",
+      "worktree",
+      "session",
+      "shell"
+    ],
+    "sessionKeys": [
+      "hook",
+      "list",
+      "create",
+      "get",
+      "remove",
+      "switchAgent",
+      "switchModel",
+      "prompt",
+      "generate",
+      "command",
+      "compact",
+      "synthetic",
+      "interrupt",
+      "update",
+      "move",
+      "wait",
+      "context",
+      "form",
+      "instructions"
+    ],
+    "versions": {
+      "node": "26.3.0",
+      "bun": "1.4.4",
+      "v8": "14.6.202.34-node.20"
+    },
+    "execPath": "/sandbox/oc2/node_modules/@opencode/cli/bin/opencode.exe",
+    "argv": [
+      "bun",
+      "/$bunfs/root/opencode",
+      "serve",
+      "--port",
+      "47812",
+      "--hostname",
+      "127.0.0.1",
+      "--print-logs",
+      "--log-level",
+      "info"
+    ]
+  },
+  "setupPerLocation": [
+    {
+      "count": 1,
+      "location": "/sandbox/work",
+      "cwd": "/sandbox/work"
+    },
+    {
+      "count": 2,
+      "location": "/sandbox/work2",
+      "cwd": "/sandbox/work"
+    },
+    {
+      "count": 1,
+      "location": "/sandbox/work",
+      "cwd": "/sandbox/work"
+    },
+    {
+      "count": 1,
+      "location": "/sandbox/work",
+      "cwd": "/sandbox/work"
+    },
+    {
+      "count": 1,
+      "location": "/sandbox/work",
+      "cwd": "/sandbox/work"
+    }
+  ],
+  "pluginListDuringSetup": {
+    "location": {
+      "directory": "/sandbox/work"
+    },
+    "data": []
+  },
+  "apiPluginListSentinalWithPackageJson": [
+    {
+      "id": "sentinal",
+      "source": {
+        "type": "local",
+        "path": "/sandbox/home/.config/opencode/plugins/sentinal"
+      },
+      "features": {
+        "server": true
+      },
+      "state": {
+        "status": "active"
+      }
+    }
+  ],
+  "apiPluginListSentinalWithoutPackageJson": [
+    {
+      "id": "sentinal",
+      "source": {
+        "type": "local",
+        "path": "/sandbox/home/.config/opencode/plugins/sentinal"
+      },
+      "features": {
+        "server": true
+      },
+      "state": {
+        "status": "active"
+      }
+    }
+  ],
+  "serverLogV1PluginEntry": "level=WARN message=\"configured plugin path must be a directory\" target=/sandbox/home/.config/opencode/plugins/sentinal.mjs",
+  "toolList": [
+    {
+      "id": "patch",
+      "name": "patch",
+      "options": {
+        "codemode": false,
+        "permission": "edit"
+      }
+    },
+    {
+      "id": "edit",
+      "name": "edit",
+      "options": {
+        "codemode": false,
+        "permission": "edit"
+      }
+    },
+    {
+      "id": "glob",
+      "name": "glob",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "grep",
+      "name": "grep",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "generate_image",
+      "name": "generate_image",
+      "options": {
+        "codemode": true
+      }
+    },
+    {
+      "id": "generate_video",
+      "name": "generate_video",
+      "options": {
+        "codemode": true
+      }
+    },
+    {
+      "id": "classify",
+      "name": "classify",
+      "options": {
+        "codemode": true
+      }
+    },
+    {
+      "id": "opencode_session_rename",
+      "name": "rename",
+      "options": {
+        "namespace": "opencode.session",
+        "codemode": true
+      }
+    },
+    {
+      "id": "opencode_session_move",
+      "name": "move",
+      "options": {
+        "namespace": "opencode.session",
+        "codemode": {
+          "pinned": true
+        }
+      }
+    },
+    {
+      "id": "opencode_worktree_create",
+      "name": "worktree_create",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "pinned": true
+        }
+      }
+    },
+    {
+      "id": "opencode_worktree_list",
+      "name": "worktree_list",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "pinned": true,
+          "idempotent": true
+        }
+      }
+    },
+    {
+      "id": "opencode_worktree_remove",
+      "name": "worktree_remove",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "pinned": true
+        },
+        "permission": "edit"
+      }
+    },
+    {
+      "id": "opencode_models",
+      "name": "models",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "idempotent": true
+        }
+      }
+    },
+    {
+      "id": "opencode_list_mcp_events",
+      "name": "list_mcp_events",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "idempotent": true
+        }
+      }
+    },
+    {
+      "id": "opencode_list_mcp_resources",
+      "name": "list_mcp_resources",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "idempotent": true
+        }
+      }
+    },
+    {
+      "id": "opencode_read_mcp_resource",
+      "name": "read_mcp_resource",
+      "options": {
+        "namespace": "opencode",
+        "codemode": {
+          "idempotent": true
+        }
+      }
+    },
+    {
+      "id": "question",
+      "name": "question",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "read",
+      "name": "read",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "automation_create",
+      "name": "create",
+      "options": {
+        "namespace": "automation",
+        "codemode": true
+      }
+    },
+    {
+      "id": "automation_list",
+      "name": "list",
+      "options": {
+        "namespace": "automation",
+        "codemode": {
+          "idempotent": true
+        }
+      }
+    },
+    {
+      "id": "automation_pause",
+      "name": "pause",
+      "options": {
+        "namespace": "automation",
+        "codemode": true
+      }
+    },
+    {
+      "id": "automation_resume",
+      "name": "resume",
+      "options": {
+        "namespace": "automation",
+        "codemode": true
+      }
+    },
+    {
+      "id": "automation_delete",
+      "name": "delete",
+      "options": {
+        "namespace": "automation",
+        "codemode": true
+      }
+    },
+    {
+      "id": "opencode_session_interrupt",
+      "name": "interrupt",
+      "options": {
+        "namespace": "opencode.session",
+        "codemode": true
+      }
+    },
+    {
+      "id": "shell",
+      "name": "shell",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "skill",
+      "name": "skill",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "subagent",
+      "name": "subagent",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "webfetch",
+      "name": "webfetch",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "websearch",
+      "name": "websearch",
+      "options": {
+        "codemode": false
+      }
+    },
+    {
+      "id": "write",
+      "name": "write",
+      "options": {
+        "codemode": false,
+        "permission": "edit"
+      }
+    }
+  ],
+  "spawnSentinalVersion": {
+    "inst": "z84vqh",
+    "status": 0,
+    "stdout": "1.47.2\n",
+    "stderr": ""
+  },
+  "sidecarHealthOverUnixSocket": [
+    {
+      "inst": "z84vqh",
+      "tag": "setup",
+      "e": "TypeError: ENOENT: Was there a typo in the url or port?",
+      "exists": false
+    },
+    {
+      "inst": "z84vqh",
+      "tag": "t+15s",
+      "status": 200,
+      "body": "{\"ok\":true,\"data\":{\"status\":\"running\",\"pid\":57952,\"httpPort\":52094,\"version\":\"1.47.2\"}}",
+      "exists": true
+    }
+  ]
+}
