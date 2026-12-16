@@ -1,0 +1,70 @@
+{
+  "pass_summary": "The implementation follows the Spike Decisions closely: syncs run at the prompt hook and in execute.after (in a finally), never in the context hook; hints and resume go through the planned lifecycle; entry.list reconciles on first sync; NotFound only forgets the session; the one-shot producers run once per sync, and V1 keeps a byte-identical systemBlocks. One real gap: the failed-cleanup rule (never push a block whose stale entry still exists; the plan line gets the supersedes suffix) is enforced only for the turn of the fallback switch. Every later turn pushes the full systemBlocks, so stale-entry blocks go out both ways.",
+  "compliance_score": "high",
+  "quality_score": "medium",
+  "goal_score": "partial",
+  "truths_verified": 5,
+  "truths_total": 6,
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "risk_mitigation",
+      "title": "Failed-cleanup rule only applies to the switch turn; later fallback turns duplicate stale entries",
+      "description": "src/opencode/v2/entries.ts records keys whose cleanup remove failed in `s.stale`. Only `fallbackTexts` (entries.ts:164-171) uses that set, and it runs only when EntrySync.sync/put is called. In fallback mode, ContextSync.runSync returns early (context-sync.ts:135), and contextTexts (context-sync.ts:174-176) produces with `engine.systemBlocks(id)` with no stale filter. From the second fallback turn on, a block whose entry is still stored (e.g. notifications, rules, routing) is sent as an entry AND as a context-hook part. The plan line also goes out without PLAN_SUPERSEDES_SUFFIX, so the stale entry and the fresh line conflict. This breaks Task 3's rule and Truth 4 ('never sends a block both ways') for the put-fails + remove-fails case. The unit test (entries.test.ts:271) checks only the result of the switching call.",
+      "suggested_fix": "Expose the stale filter, e.g. `EntrySync.fallbackTexts(sessionID, entries: EntryBlock[]): string[]` (or keep `pending` routing through EntrySync). In ContextSync.contextTexts, for fallback sessions call `engine.systemEntries(id)` and pass the result through that filter instead of `engine.systemBlocks(id)`. Add a context-sync/register test: rejected put + rejected cleanup remove, then two more turns; every later turn has no stale-key text and the plan line has the suffix."
+    },
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "LRU eviction quietly undoes the 'sticky' per-session fallback",
+      "description": "Both EntrySync (entries.ts:149-153, MAX_TRACKED_SESSIONS=256) and ContextSync (context-sync.ts:114-118) evict the oldest session without a forget hook. A session that switched to fallback and is later evicted starts again as 'entries' (`mode()` defaults to 'entries', entries.ts:296). Its `stale` set is lost too, so a later re-sync can deliver blocks through both channels, or start alternating channels. That contradicts 'fallback … forever' (Task 3). The risk is low: it needs more than 256 concurrently active sessions on one instance.",
+      "suggested_fix": "Keep a small bounded `Set` of session ids that fell back (or store the fallback flag in the engine's SessionRegistry and evict both maps together through `forget`). Add a test that evicts a fallback session and re-syncs it."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "A pending fallback text left over from a switch can be delivered stale on the next turn",
+      "description": "context-sync.ts:130-132/169-172: if a sync switches the session to fallback in the last execute.after of a turn (no further step, so no context hook), `s.pending` holds that turn's texts. On the next turn the prompt sync returns early (fallback), and contextTexts returns the old pending instead of a fresh systemBlocks. For that one step the model sees an outdated plan/progress line, and the new turn's queued hints and fresh state are delayed one step.",
+      "suggested_fix": "Clear `s.pending` at a `prompt` sync, or tag it with the turn and discard it when a new prompt arrives. Only drop the hints part if it was already drained, or keep the hints and re-produce the rest."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "compactionEnded depends on the compaction hook's serialized task having already run",
+      "description": "context-sync.ts:185-187 sets `resumeHandled = true` inside a serialized task. compactionEnded (context-sync.ts:208-215) reads it synchronously from the event loop. If the session's chain is still busy (e.g. a slow execute.after sync) when `session.compaction.ended` is handled, it returns false. events.ts then runs `engine.autocontinue` a second time and queues takeContext, while the hook later still puts `sentinal-resume`: the resume is delivered both ways. This is unlikely, since OpenCode awaits the compaction hook first, but nothing in the code guarantees the order.",
+      "suggested_fix": "Set `s.resumeHandled = true` synchronously in `compaction()` before serializing (when `entries.mode(id) !== 'fallback'`), and reset it if the put rejects. Alternatively, have compactionEnded await `s.chain` (make it async) before deciding."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "1. entries.ts calls instructions.entry.put and instructions.entry.remove",
+      "status": "verified",
+      "evidence": "entries.ts:257 api.put({sessionID,key,value}); :267, :191, :305 api.remove; :207 api.list (reconcile)."
+    },
+    {
+      "truth": "2. E2E: plan line inside <context key=\"sentinal-plan\"> block, exactly once, not a separate system part",
+      "status": "verified",
+      "evidence": "tests/e2e/opencode-v2.e2e.ts:116 asserts '<context key=\"sentinal-plan\">\\n[Sentinal] Active plan: ', :314 count === 1; reported 9 pass vs OpenCode 2.5.1 (not re-run per constraints)."
+    },
+    {
+      "truth": "3. Progress change → supersedes notice; VERIFIED → 'no longer applies' notice",
+      "status": "verified",
+      "evidence": "opencode-v2.e2e.ts:118 and :120 carry the exact Spike Decision 8 texts."
+    },
+    {
+      "truth": "4. A rejected put switches the session to e.system.push for that and every later turn and never sends a block both ways",
+      "status": "failed",
+      "evidence": "The switch and stickiness are tested (entries.test.ts:252, :271). But when cleanup also fails, later turns push unfiltered systemBlocks while the stale entries persist, so blocks go both ways (see the must_fix issue)."
+    },
+    {
+      "truth": "5. Opt-in Claude Agent E2E shows the plan line in Claude Code's input, skipping with a reason otherwise",
+      "status": "verified",
+      "evidence": "opencode-v2-claude-agent.e2e.ts:63-64 opt-in skip reason, version gate 2.1.348, :345 plan-entry assertion, :365 update notice; reported 2 pass with a real login."
+    },
+    {
+      "truth": "6. V1 sentinal.test.ts and engine context.test.ts pass unchanged",
+      "status": "verified",
+      "evidence": "systemBlocks is now contextParts().flatMap(p => p.blocks). Hints keep one block each, foreign rules come before hints, and buildForeignContext gives the same output through buildKeyed. The diff shows no edits to those V1 assertions; 400 unit tests reported passing."
+    }
+  ]
+}

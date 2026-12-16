@@ -21,8 +21,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertEnvContained, type Sandbox } from "./sandbox.ts";
+import { MIN_OPENCODE_V2 } from "../../../src/cli/commands/opencode-version.ts";
 
-export const OPENCODE_V2_VERSION = process.env.OPENCODE_V2_VERSION ?? "2.5.1";
+/** Defaults to the oldest supported 2.x — only the latest 2.x is supported. */
+export const OPENCODE_V2_VERSION =
+  process.env.OPENCODE_V2_VERSION ?? MIN_OPENCODE_V2;
 
 // ── CLI install (cached) ─────────────────────────────────────────────────────
 

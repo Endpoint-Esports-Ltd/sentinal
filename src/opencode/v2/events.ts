@@ -8,7 +8,9 @@
  *     to THIS instance's `ctx.location.directory`; the id is then OWNED;
  *   • `session.deleted` / `session.compaction.ended` only for owned ids;
  *   • `compaction.ended` queues `autocontinue`'s context for the next
- *     `context` hook of that session (V2 resumes by itself — F8).
+ *     `context` hook of that session (V2 resumes by itself — F8) — unless
+ *     the session's resume is already an instruction entry (`hooks`);
+ *   • `session.step.started` (owned) arms one-shot entry removals.
  *
  * The loop runs in the background, logs errors and ends on abort.
  * ⛔ No runtime `@opencode/*` import; nothing reaching the SQLite store.
@@ -23,6 +25,7 @@ export const LIFECYCLE_EVENT_TYPES = [
   "session.created",
   "session.deleted",
   "session.compaction.ended",
+  "session.step.started",
 ] as const;
 
 /** How long `stop()` waits for the loop to end after aborting. */
@@ -46,9 +49,18 @@ export interface LifecycleLoop {
   stop(): Promise<void>;
 }
 
+/** Callbacks into the instruction-entry sync (`context-sync.ts`). */
+export interface LifecycleHooks {
+  onStepStarted?(sessionID: string): void;
+  /** true = resume handled as an entry; skip the `takeContext` queue. */
+  onCompactionEnded?(sessionID: string): boolean;
+  onDeleted?(sessionID: string): void;
+}
+
 export function startLifecycleLoop(
   ctx: V2Ctx,
   engine: SentinalEngine,
+  hooks: LifecycleHooks = {},
 ): LifecycleLoop {
   const owned = new Set<string>();
   const pending = new Map<string, string[]>();
@@ -73,8 +85,12 @@ export function startLifecycleLoop(
     if (ev.type === "session.deleted") {
       owned.delete(id);
       pending.delete(id);
+      hooks.onDeleted?.(id);
       await engine.sessionDeleted(id);
+    } else if (ev.type === "session.step.started") {
+      hooks.onStepStarted?.(id);
     } else if (ev.type === "session.compaction.ended") {
+      if (hooks.onCompactionEnded?.(id)) return;
       const result = await engine.autocontinue(id);
       if (result.context.length > 0) pending.set(id, result.context);
     }

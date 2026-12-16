@@ -1,7 +1,7 @@
 # OpenCode 2 Instruction Entries Implementation Plan
 
 Created: 2026-12-16
-Status: IN_PROGRESS
+Status: VERIFIED
 Approved: Yes
 Iterations: 1
 Worktree: No
@@ -199,13 +199,13 @@ declared type only (`{key, text}[]`, defined in Task 3's own file). No shared fi
 ## Progress Tracking
 
 - [x] Task 1: Spike the instruction-entry lifecycle on OpenCode 2.5.1 + Claude Agent (Wave 1)
-- [ ] Task 2: Engine keyed context entries (Wave 2)
-- [ ] Task 3: V2 EntrySync with per-session fallback (Wave 2)
-- [ ] Task 4: Wire entries into the V2 adapter (Wave 3)
-- [ ] Task 5: E2E — fake model + opt-in Claude Agent (Wave 4)
-- [ ] Task 6: Docs, rules and opencode-setup README (Wave 4)
+- [x] Task 2: Engine keyed context entries (Wave 2)
+- [x] Task 3: V2 EntrySync with per-session fallback (Wave 2)
+- [x] Task 4: Wire entries into the V2 adapter (Wave 3)
+- [x] Task 5: E2E — fake model + opt-in Claude Agent (Wave 4)
+- [x] Task 6: Docs, rules and opencode-setup README (Wave 4)
 
-**Total Tasks:** 6 | **Completed:** 1 | **Remaining:** 5
+**Total Tasks:** 6 | **Completed:** 6 | **Remaining:** 0
 
 ## Spike Decisions (Task 1 — binding for Tasks 3–5)
 
@@ -491,3 +491,19 @@ the per-session fallback, and cleans entries up.
 **Verify:**
 
 - `bunx prettier --check .sentinal/rules/sentinal-opencode-v2.md README.md`
+
+## Verification (2026-12-16)
+
+- spec-reviewer: 1 must_fix (fixed: a fallback session with stale entries kept the stale-entry rule
+  only on the switch turn — `contextTexts` now applies `entries.fallbackTexts` every turn via
+  `entries.hasStale`; test runs two later turns), 1 should_fix (fixed: fallback is sticky across LRU
+  eviction — `evictedFallback` in `entries.ts`; test), 2 suggestions (fixed: `compaction.ended`
+  arriving while the resume put is queued — claimed synchronously, `endedEarly` arms removal; test.
+  Not fixed: after a fallback switch in a turn's last tool call, the leftover texts arrive one step
+  later — self-corrects on the next turn).
+- Gates: typecheck, typecheck:plugin, lint, format:check clean; `bun test` 5058 pass / 0 fail;
+  `bun test ./tests/e2e/opencode-v2.e2e.ts` 9 pass (real OpenCode 2.5.1); opt-in Claude Agent E2E
+  2 pass with a real login (Claude Code 2.1.348).
+- Truths 1–6 verified.
+- Not verified: OpenCode 2.x versions other than 2.5.1; a long real session's token growth from
+  update notices (by design only on real change).

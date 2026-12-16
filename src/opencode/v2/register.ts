@@ -9,7 +9,10 @@
  *     exit code (F5d), a block APPENDED to the result content — never thrown,
  *     a throw would discard the result of a call that already ran (F5b);
  *     `error`: `captureToolFailure`, keyed by the call id;
- *   • `session.hook("context" | "compaction")` → system text parts;
+ *   • standing context → instruction entries (`context-sync.ts`): synced at
+ *     `session.hook("prompt")` and `execute.after`; `session.hook("context")`
+ *     pushes only the per-session fallback texts; `compaction` pushes
+ *     `compactionContext` and puts the resume entry;
  *   • `session.hook("experimental.idle")` → the enforcing stop-guard;
  *   • `event.subscribe` → lifecycle for sessions of THIS location (F4);
  *   • `tool.transform` → `sentinal_tdd_status`; `mcp.transform` → Code Mode
@@ -23,6 +26,12 @@
 import type { SentinalEngine } from "../engine/engine.js";
 import { debugLog, errorMessage } from "../engine/host.js";
 import { createTddStatusTool } from "../native-tdd-status.js";
+import {
+  createContextSync,
+  entrySyncCtx,
+  type ContextSync,
+} from "./context-sync.js";
+import { createEntrySync } from "./entries.js";
 import { startLifecycleLoop, type LifecycleLoop } from "./events.js";
 import {
   normalizeInput,
@@ -96,6 +105,28 @@ export async function registerSentinal(
   const toolHook = tool?.hook;
   const sessionHook = session?.hook;
 
+  // Entries need the prompt hook: a session's first sync (and the first
+  // request's entries) must happen there (Spike Decision 1). Without it,
+  // every session uses the context-hook fallback, as before.
+  let promptHooked = false;
+  let contextSync: ContextSync | null = null;
+  await register(
+    "session.hook(prompt)",
+    sessionHook &&
+      (async () => {
+        const reg = await sessionHook("prompt", async (e) => {
+          await contextSync?.sync(e.sessionID, "prompt");
+        });
+        promptHooked = true;
+        return reg;
+      }),
+  );
+  const cs = createContextSync({
+    entries: createEntrySync(promptHooked ? entrySyncCtx(ctx) : {}),
+    engine,
+  });
+  contextSync = cs;
+
   await register(
     "tool.hook(execute.before)",
     toolHook &&
@@ -123,44 +154,49 @@ export async function registerSentinal(
       (() =>
         toolHook("execute.after", async (e) => {
           try {
-            const toolName = normalizeToolName(e.tool);
-            const args = normalizeInput(e.input);
-            if (e.status === "error") {
-              // V2 reports the user's permission decisions as tool errors
-              // (spike F5c: "Permission denied: edit") — choices, not
-              // failures; never remember them (V1 parity).
-              const message = e.error?.message ?? String(e.error);
-              if (/^\s*Permission denied:/.test(message)) return;
-              await engine.captureToolFailure({
-                tool: toolName,
-                sessionID: e.sessionID,
-                partID: e.id,
-                error: e.error?.message ?? String(e.error),
-                input: args,
-                interrupted: false,
-              });
-              return;
-            }
-            const exitCode = resultExitCode(e.result);
-            const metadata = (e.result?.metadata ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const result = await engine.afterTool({
-              tool: toolName,
-              sessionID: e.sessionID,
-              callID: e.id,
-              args,
-              output: resultText(e.result),
-              metadata,
-              ...(exitCode !== undefined ? { exitCode } : {}),
-            });
-            if (result.block) appendBlock(e, result.block); // F5b: never throw
-          } catch (err) {
-            debugLog(`v2 execute.after failed: ${errorMessage(err)}`);
+            await afterToolWork(e);
+          } finally {
+            await cs.sync(e.sessionID, "after"); // never rejects
           }
         })),
   );
+
+  async function afterToolWork(e: ToolAfterEvent): Promise<void> {
+    try {
+      const toolName = normalizeToolName(e.tool);
+      const args = normalizeInput(e.input);
+      if (e.status === "error") {
+        // V2 reports the user's permission decisions as tool errors
+        // (spike F5c: "Permission denied: edit") — choices, not
+        // failures; never remember them (V1 parity).
+        const message = e.error?.message ?? String(e.error);
+        if (/^\s*Permission denied:/.test(message)) return;
+        await engine.captureToolFailure({
+          tool: toolName,
+          sessionID: e.sessionID,
+          partID: e.id,
+          error: e.error?.message ?? String(e.error),
+          input: args,
+          interrupted: false,
+        });
+        return;
+      }
+      const exitCode = resultExitCode(e.result);
+      const metadata = (e.result?.metadata ?? {}) as Record<string, unknown>;
+      const result = await engine.afterTool({
+        tool: toolName,
+        sessionID: e.sessionID,
+        callID: e.id,
+        args,
+        output: resultText(e.result),
+        metadata,
+        ...(exitCode !== undefined ? { exitCode } : {}),
+      });
+      if (result.block) appendBlock(e, result.block); // F5b: never throw
+    } catch (err) {
+      debugLog(`v2 execute.after failed: ${errorMessage(err)}`);
+    }
+  }
 
   await register(
     "session.hook(context)",
@@ -168,7 +204,7 @@ export async function registerSentinal(
       (() =>
         sessionHook("context", async (e) => {
           try {
-            const blocks = await engine.systemBlocks(e.sessionID);
+            const blocks = await cs.contextTexts(e.sessionID);
             const queued = loop?.takeContext(e.sessionID) ?? [];
             for (const b of [...blocks, ...queued]) e.system.push(text(b));
           } catch (err) {
@@ -185,6 +221,7 @@ export async function registerSentinal(
           try {
             for (const b of await engine.compactionContext(e.sessionID))
               e.system.push(text(b));
+            await cs.compaction(e.sessionID); // puts sentinal-resume
           } catch (err) {
             debugLog(`v2 compaction hook failed: ${errorMessage(err)}`);
           }
@@ -243,7 +280,11 @@ export async function registerSentinal(
   );
 
   try {
-    loop = startLifecycleLoop(ctx, engine);
+    loop = startLifecycleLoop(ctx, engine, {
+      onStepStarted: (id) => cs.stepStarted(id),
+      onCompactionEnded: (id) => cs.compactionEnded(id),
+      onDeleted: (id) => cs.deleted(id),
+    });
   } catch (e) {
     debugLog(`v2: event loop failed to start: ${errorMessage(e)}`);
   }
@@ -255,6 +296,7 @@ export async function registerSentinal(
   return async () => {
     const owned = [...(loop?.owned ?? [])];
     await loop?.stop().catch(() => {});
+    await cs.unload(owned).catch(() => {}); // bounded
     for (const id of owned) {
       try {
         await engine.deps.sidecar?.endSession(id, { notification: false });

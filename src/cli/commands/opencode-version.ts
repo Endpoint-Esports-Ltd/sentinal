@@ -8,6 +8,7 @@
  */
 
 import { run, type RunResult } from "../../utils/shell.js";
+import { V2_PLUGIN_DIR } from "./opencode-plugin-artifacts.js";
 
 /** Runs a command synchronously. May throw when the binary does not exist. */
 export type VersionRunner = (cmd: string[]) => RunResult;
@@ -47,4 +48,91 @@ export function detectOpenCodeMajor(
   runner: VersionRunner = run,
 ): OpenCodeMajor | null {
   return majorOf(detectOpenCodeVersion(runner));
+}
+
+// ─── Supported versions ─────────────────────────────────────────────────────
+// Only the LATEST OpenCode 2.x is supported (2.5.1, the version every V2 spike
+// and E2E ran against). OpenCode 1.x stays supported (deprecated).
+
+/** The oldest supported OpenCode 2 release. */
+export const MIN_OPENCODE_V2 = "2.5.1";
+
+/**
+ * The oldest Claude Code the built-in Claude Agent provider works with in
+ * practice: 2.1.287 does not report its version in the SDK handshake, so
+ * OpenCode 2.5.1 fails every request (spike 2026-12-16).
+ */
+export const MIN_CLAUDE_CODE = "2.1.348";
+
+/** -1 / 0 / 1 comparing the numeric `x.y.z` parts (suffixes ignored). */
+export function compareVersions(a: string, b: string): -1 | 0 | 1 {
+  const parts = (v: string) =>
+    v
+      .split(/[-+]/)[0]!
+      .split(".")
+      .map((n) => Number(n) || 0);
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+/** OpenCode 1.x, or 2.x at or above MIN_OPENCODE_V2. */
+export function isSupportedOpenCode(version: string | null): boolean {
+  const major = majorOf(version);
+  if (major === 1) return true;
+  return major === 2 && compareVersions(version!, MIN_OPENCODE_V2) >= 0;
+}
+
+/** The installed Claude Code version (`claude --version`), or null. */
+export function detectClaudeCodeVersion(
+  runner: VersionRunner = run,
+): string | null {
+  try {
+    const res = runner(["claude", "--version"]);
+    if (!res.ok) return null;
+    return parseOpenCodeVersion(`${res.stdout}\n${res.stderr}`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What the installer says about the detected OpenCode: the artifact it loads,
+ * and a warning for an OpenCode 2 below the supported floor. Pure (tested).
+ */
+export function openCodeInstallNotes(
+  version: string | null,
+): { level: "ok" | "warn"; text: string }[] {
+  const major = majorOf(version);
+  if (major === 2) {
+    const notes: { level: "ok" | "warn"; text: string }[] = [
+      {
+        level: "ok",
+        text: `OpenCode ${version} detected — loads plugins/${V2_PLUGIN_DIR}/ (V2)`,
+      },
+    ];
+    if (!isSupportedOpenCode(version))
+      notes.push({
+        level: "warn",
+        text: `! OpenCode ${version} is older than the supported ${MIN_OPENCODE_V2} — upgrade OpenCode (only the latest 2.x is supported)`,
+      });
+    return notes;
+  }
+  if (major === 1)
+    return [
+      {
+        level: "ok",
+        text: `OpenCode ${version} detected — loads plugins/sentinal.mjs (V1)`,
+      },
+    ];
+  return [
+    {
+      level: "warn",
+      text: `! OpenCode version not recognised (${version ?? "unknown"}) — installing both plugin artifacts`,
+    },
+  ];
 }

@@ -219,4 +219,20 @@ describe("createSentinalEngine", () => {
     expect(engine.currentSessionID()).toBe("ses_real");
     expect(engine.deps.registry.has("ses_real")).toBe(true);
   });
+
+  it("should expose keyed systemEntries matching systemBlocks", async () => {
+    const engine = createSentinalEngine({
+      directory: dir,
+      worktree: dir,
+      host: fakeHost(),
+      sessionMode: "v2-real",
+      autoStart: false,
+    });
+    engine.deps.registry.get("s1").foreignContext.queueHint("[hint] a");
+    const entries = await engine.systemEntries("s1");
+    expect(entries).toEqual([{ key: "sentinal-hints", text: "[hint] a" }]);
+    expect(await engine.systemEntries("s1")).toEqual([]);
+    engine.deps.registry.get("s1").foreignContext.queueHint("[hint] b");
+    expect(await engine.systemBlocks("s1")).toEqual(["[hint] b"]);
+  });
 });

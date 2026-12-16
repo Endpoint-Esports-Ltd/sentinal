@@ -211,7 +211,7 @@ This installs into `<project>/.opencode/` and `<project>/opencode.json`, and app
 
 ### OpenCode 2
 
-OpenCode **2.x is the primary target**; **1.x is deprecated but still supported**. One install serves both: the installer always writes two plugin artifacts, so upgrading OpenCode from 1 to 2 needs no reinstall.
+OpenCode **2.x is the primary target — only the latest 2.x is supported (currently ≥ 2.5.1)**; **1.x is deprecated but still supported**. `sentinal doctor` fails on an older OpenCode 2 and `sentinal install` warns. The built-in Claude Agent provider additionally needs **Claude Code ≥ 2.1.348** (older versions fail every request with "did not report its version"); `sentinal doctor` warns about it. One install serves both: the installer always writes two plugin artifacts, so upgrading OpenCode from 1 to 2 needs no reinstall.
 
 | Artifact (under `~/.config/opencode/`)          | Loaded by  | How                                                         |
 | ----------------------------------------------- | ---------- | ----------------------------------------------------------- |
@@ -234,6 +234,7 @@ It prints the binary version, the `opencode --version` and its major, both artif
 **Differences on OpenCode 2:**
 
 - **Enforcing stop-guard.** When a session would stop with its `/spec` plan unfinished, Sentinal sends the model a reminder that continues the turn (OpenCode 1 only logs a warning). At most 3 reminders per plan state — any progress resets the count — after which it raises one dashboard warning and lets the session stop. Never for subagent sessions or while background work is running.
+- **Per-turn context is delivered as session instruction entries.** The active plan line, foreign-project rules, pre-edit hints, the notification digest, model routing and the post-compaction resume context are kept as OpenCode 2 instruction entries instead of being appended to the system prompt each turn. They survive compaction, leave the prompt cache intact, and reach the built-in **Claude Agent** provider (which drops plugin system-prompt text) — this requires **Claude Code ≥ 2.1.348**. If the entry API is unavailable or rejects a value, that session falls back to the system-prompt hook.
 - **MCP Code Mode is disabled for `sentinal`.** OpenCode 2 hides MCP tools behind Code Mode by default, which breaks skills that call `sentinal_*` tools directly. The plugin sets `codemode: false` on the `sentinal` MCP server only, in memory; your `opencode.json` and other MCP servers are untouched.
 - **No LSP.** OpenCode 2 accepts the `lsp` config but runs no language servers.
 - **`external_directory` defaults to allow** (OpenCode 1: ask).
@@ -462,7 +463,7 @@ Every hook runs inside the installed `sentinal` binary: `hooks.json` invokes `se
 
 OpenCode uses a TypeScript plugin. Both majors share one engine (`src/opencode/engine/`) behind a thin adapter each: OpenCode 1 — `targets/opencode/plugins/sentinal.ts`, deployed bundled as `plugins/sentinal.mjs` or, in npm mode, referenced as `@endpoint/sentinal/opencode-plugin`; OpenCode 2 — `targets/opencode/plugins/sentinal-v2.ts`, deployed as the `plugins/sentinal/` directory. The plugins avoid Bun-only APIs; all database access goes through the sidecar.
 
-The table below lists the OpenCode 1 hooks. On OpenCode 2 the same work runs on `tool.hook("execute.before"/"execute.after")` (thrown tools arrive there too), `session.hook("context")` (system prompt), `session.hook("compaction")`, `session.hook("experimental.idle")` (the enforcing stop-guard), `session.created`/`session.deleted` events, and `ctx.tool.transform` for `sentinal_tdd_status`.
+The table below lists the OpenCode 1 hooks. On OpenCode 2 the same work runs on `tool.hook("execute.before"/"execute.after")` (thrown tools arrive there too), session instruction entries synced from `session.hook("prompt")` and `execute.after` (standing context; `session.hook("context")` only as a per-session fallback), `session.hook("compaction")`, `session.hook("experimental.idle")` (the enforcing stop-guard), `session.created`/`session.deleted` events, and `ctx.tool.transform` for `sentinal_tdd_status`.
 
 | Hook / event                         | What It Does                                                                                                                                         |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

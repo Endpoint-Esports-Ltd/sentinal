@@ -149,4 +149,42 @@ describe("createForeignContext", () => {
     fc.queueHint("");
     expect(fc.systemBlocks()).toEqual([]);
   });
+
+  it("rulesBlocks should return one stable block per foreign project, keyed by identity", () => {
+    const fc = createForeignContext();
+    fc.noteEdit(foreignB(), join(b, "src", "x.ts"));
+    fc.queueHint("h1");
+    const r1 = fc.rulesBlocks();
+    const r2 = fc.rulesBlocks();
+    expect(r1).toHaveLength(1);
+    expect(r1[0]!.identity).toBe(b);
+    expect(r1[0]!.text).toContain("rule for all of B");
+    expect(r2).toEqual(r1);
+    // rulesBlocks never drains the hint queue
+    expect(fc.takeHints()).toEqual(["h1"]);
+  });
+
+  it("rulesBlocks should skip projects without applied rules", () => {
+    const fc = createForeignContext();
+    fc.noteEdit(
+      { identity: "/c", workspace: join(root, "c"), foreign: true },
+      join(root, "c", "x.ts"),
+    );
+    expect(fc.rulesBlocks()).toEqual([]);
+  });
+
+  it("takeHints should drain once, newest first", () => {
+    const fc = createForeignContext();
+    for (const h of ["h1", "h2"]) fc.queueHint(h);
+    expect(fc.takeHints()).toEqual(["h2", "h1"]);
+    expect(fc.takeHints()).toEqual([]);
+  });
+
+  it("systemBlocks should equal rulesBlocks texts then drained hints", () => {
+    const fc = createForeignContext();
+    fc.noteEdit(foreignB(), join(b, "src", "x.ts"));
+    const rules = fc.rulesBlocks().map((r) => r.text);
+    fc.queueHint("h1");
+    expect(fc.systemBlocks()).toEqual([...rules, "h1"]);
+  });
 });

@@ -562,3 +562,21 @@ describe("installOpenCodePlugin", () => {
     }
   });
 });
+
+describe("openCodeInstallNotes (latest 2.x only)", () => {
+  it("warns for an OpenCode 2 below 2.5.1, not for 2.5.1+ or 1.x", async () => {
+    const { openCodeInstallNotes } = await import("./install-opencode.js");
+    const warns = (v: string | null) =>
+      openCodeInstallNotes(v).filter((n) => n.level === "warn");
+    expect(warns("2.4.6").map((n) => n.text)).toEqual([
+      "! OpenCode 2.4.6 is older than the supported 2.5.1 — upgrade OpenCode (only the latest 2.x is supported)",
+    ]);
+    expect(warns("2.5.1")).toEqual([]);
+    expect(warns("2.6.0")).toEqual([]);
+    expect(warns("1.19.6")).toEqual([]);
+    expect(openCodeInstallNotes("2.5.1")[0]!.text).toContain(
+      "loads plugins/sentinal/ (V2)",
+    );
+    expect(warns(null)).toHaveLength(1);
+  });
+});

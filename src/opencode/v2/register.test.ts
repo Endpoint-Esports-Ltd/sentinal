@@ -90,7 +90,16 @@ interface FakeCtxOpts {
   sessionHookThrows?: boolean;
   sessions?: Record<string, { parentID?: string }>;
   mcpServers?: Record<string, Record<string, unknown>>;
+  /** Expose a recording `session.instructions.entry` API. */
+  entries?: { failPut?: boolean; hangRemove?: boolean };
 }
+
+type EntryCall = {
+  op: string;
+  sessionID?: string;
+  key?: string;
+  value?: unknown;
+};
 
 function fakeCtx(dir: string, o: FakeCtxOpts = {}) {
   const hooks = new Map<string, Fn>();
@@ -100,6 +109,29 @@ function fakeCtx(dir: string, o: FakeCtxOpts = {}) {
   const stream = eventStream();
   const mcp = o.mcpServers ?? {};
   const reg = { dispose: async () => {} };
+  const entryCalls: EntryCall[] = [];
+  const instructions = o.entries
+    ? {
+        entry: {
+          put: async (i: {
+            sessionID: string;
+            key: string;
+            value: unknown;
+          }) => {
+            entryCalls.push({ op: "put", ...i });
+            if (o.entries?.failPut) throw new Error("SchemaError");
+          },
+          remove: async (i: { sessionID: string; key: string }) => {
+            entryCalls.push({ op: "remove", ...i });
+            if (o.entries?.hangRemove) await new Promise(() => {});
+          },
+          list: async (i: { sessionID: string }) => {
+            entryCalls.push({ op: "list", ...i });
+            return [];
+          },
+        },
+      }
+    : undefined;
   const ctx = {
     location: { directory: dir },
     tool: {
@@ -128,6 +160,7 @@ function fakeCtx(dir: string, o: FakeCtxOpts = {}) {
       },
       list: async () => ({ data: [], cursor: {} }),
       context: async () => [],
+      ...(instructions ? { instructions } : {}),
     },
     event: { subscribe: stream.subscribe },
     mcp: {
@@ -156,6 +189,7 @@ function fakeCtx(dir: string, o: FakeCtxOpts = {}) {
     tools,
     stream,
     mcp,
+    entryCalls,
   };
 }
 
@@ -413,6 +447,193 @@ describe("context / compaction hooks", () => {
   });
 });
 
+// ─── Instruction entries ─────────────────────────────────────────────────────
+
+describe("instruction entries (with the API)", () => {
+  const ops = (calls: EntryCall[]) =>
+    calls.filter((c) => c.op !== "list").map((c) => `${c.op}:${c.key}`);
+
+  function ownSession(b: Awaited<ReturnType<typeof boot>>): string {
+    const created = clone(events.events["session.created"]);
+    created.location.directory = tmp;
+    created.data.location.directory = tmp;
+    b.stream.push(created);
+    return created.data.sessionID;
+  }
+
+  it("the prompt hook puts sentinal-plan; the context hook pushes no Sentinal parts", async () => {
+    writePlan();
+    const b = await boot(fakeSidecar(), { entries: {} });
+    let blocks = 0;
+    b.engine.systemBlocks = async () => {
+      blocks++;
+      return ["X"];
+    };
+    await b.fire("session:prompt", { sessionID: "ses_1" });
+    expect(ops(b.entryCalls)).toEqual(["put:sentinal-plan"]);
+    expect(String(b.entryCalls.at(-1)!.value)).toStartWith(
+      "[Sentinal] Active plan: ",
+    );
+    const e = { sessionID: "ses_1", system: [{ type: "text", text: "x" }] };
+    await b.fire("session:context", e);
+    expect(e.system).toEqual([{ type: "text", text: "x" }]);
+    expect(blocks).toBe(0);
+  });
+
+  it("execute.after syncs (completed and error)", async () => {
+    const b = await boot(fakeSidecar(), { entries: {} });
+    const e = clone(toolHooks.afterEditCompleted);
+    b.engine.afterTool = async () => ({ pending: Promise.resolve() });
+    b.engine.captureToolFailure = async () => true;
+    let n = 0;
+    b.engine.systemEntries = async () => {
+      n++;
+      return [{ key: "sentinal-plan", text: `P${n}` }];
+    };
+    await b.fire("tool:execute.after", e);
+    await b.fire("tool:execute.after", clone(toolHooks.afterEditMismatchError));
+    expect(ops(b.entryCalls)).toEqual([
+      "put:sentinal-plan",
+      "put:sentinal-plan",
+    ]);
+  });
+
+  it("a rejected put moves that session to the context hook, never both channels", async () => {
+    const b = await boot(fakeSidecar(), { entries: { failPut: true } });
+    b.engine.systemEntries = async () => [{ key: "sentinal-plan", text: "P" }];
+    let blocks = 0;
+    b.engine.systemBlocks = async () => {
+      blocks++;
+      return ["P"];
+    };
+    await b.fire("session:prompt", { sessionID: "ses_1" });
+    const e1 = { sessionID: "ses_1", system: [] as unknown[] };
+    await b.fire("session:context", e1);
+    expect(e1.system).toEqual([{ type: "text", text: "P" }]);
+    expect(blocks).toBe(0);
+    // Next turn: no entry calls, the hook pushes once.
+    b.entryCalls.length = 0;
+    await b.fire("session:prompt", { sessionID: "ses_1" });
+    const e2 = { sessionID: "ses_1", system: [] as unknown[] };
+    await b.fire("session:context", e2);
+    expect(b.entryCalls).toEqual([]);
+    expect(e2.system).toEqual([{ type: "text", text: "P" }]);
+    expect(blocks).toBe(1);
+  });
+
+  it("hints: put at execute.after, removed at the next sync after step.started", async () => {
+    const b = await boot(fakeSidecar(), { entries: {} });
+    const id = ownSession(b);
+    await settle();
+    b.engine.afterTool = async () => ({ pending: Promise.resolve() });
+    let hints: string[] = ["HINT"];
+    b.engine.systemEntries = async () => {
+      const h = hints;
+      hints = [];
+      return h.length ? [{ key: "sentinal-hints", text: h.join("\n\n") }] : [];
+    };
+    const after = () => {
+      const e = clone(toolHooks.afterEditCompleted);
+      e.sessionID = id;
+      return b.fire("tool:execute.after", e);
+    };
+    await after();
+    expect(ops(b.entryCalls)).toEqual(["put:sentinal-hints"]);
+    const c = { sessionID: id, system: [] as unknown[] };
+    await b.fire("session:context", c);
+    expect(c.system).toEqual([]);
+    b.entryCalls.length = 0;
+    await after(); // same step — not yet sent
+    expect(ops(b.entryCalls)).toEqual([]);
+    b.stream.push({ type: "session.step.started", data: { sessionID: id } });
+    await settle();
+    await after();
+    expect(ops(b.entryCalls)).toEqual(["remove:sentinal-hints"]);
+  });
+
+  it("compaction puts sentinal-resume; removed at the first sync after the next step.started", async () => {
+    const b = await boot(fakeSidecar(), { entries: {} });
+    const id = ownSession(b);
+    await settle();
+    b.engine.systemEntries = async () => [];
+    b.engine.compactionContext = async () => ["C"];
+    let auto = 0;
+    b.engine.autocontinue = async () => {
+      auto++;
+      return { shouldContinue: true, context: ["RESUME"] };
+    };
+    const c = { sessionID: id, system: [] as unknown[] };
+    await b.fire("session:compaction", c);
+    expect(c.system).toEqual([{ type: "text", text: "C" }]);
+    expect(ops(b.entryCalls)).toEqual(["put:sentinal-resume"]);
+    expect(b.entryCalls.at(-1)!.value).toBe("RESUME");
+    const ended = clone(events.events["session.compaction.ended"]);
+    ended.data.sessionID = id;
+    b.stream.push(ended);
+    await settle();
+    // Not queued for the hook too.
+    const ctx1 = { sessionID: id, system: [] as unknown[] };
+    await b.fire("session:context", ctx1);
+    expect(ctx1.system).toEqual([]);
+    expect(auto).toBe(1);
+    b.entryCalls.length = 0;
+    await b.fire("session:prompt", { sessionID: id });
+    expect(ops(b.entryCalls)).toEqual([]);
+    b.stream.push({ type: "session.step.started", data: { sessionID: id } });
+    await settle();
+    await b.fire("session:prompt", { sessionID: id });
+    expect(ops(b.entryCalls)).toEqual(["remove:sentinal-resume"]);
+  });
+
+  it("session.deleted forgets the session (next sync reconciles again)", async () => {
+    const b = await boot(fakeSidecar(), { entries: {} });
+    const id = ownSession(b);
+    await settle();
+    b.engine.systemEntries = async () => [{ key: "sentinal-plan", text: "P" }];
+    await b.fire("session:prompt", { sessionID: id });
+    b.stream.push({ type: "session.deleted", data: { sessionID: id } });
+    await settle();
+    b.entryCalls.length = 0;
+    await b.fire("session:prompt", { sessionID: id });
+    expect(b.entryCalls.map((c) => c.op)).toEqual(["list", "put"]);
+  });
+
+  it("unload removes owned sessions' entries, bounded", async () => {
+    const b = await boot(fakeSidecar(), { entries: { hangRemove: true } });
+    const id = ownSession(b);
+    await settle();
+    b.engine.systemEntries = async () => [{ key: "sentinal-plan", text: "P" }];
+    await b.fire("session:prompt", { sessionID: id });
+    const start = Date.now();
+    await b.cleanup();
+    expect(Date.now() - start).toBeLessThan(4000);
+    expect(ops(b.entryCalls)).toContain("remove:sentinal-plan");
+  });
+});
+
+describe("without the API", () => {
+  it("pushes the blocks in the context hook exactly once per turn", async () => {
+    const b = await boot();
+    let blocks = 0;
+    b.engine.systemBlocks = async () => {
+      blocks++;
+      return ["A"];
+    };
+    let entriesCalls = 0;
+    b.engine.systemEntries = async () => {
+      entriesCalls++;
+      return [];
+    };
+    await b.fire("session:prompt", { sessionID: "ses_1" });
+    await b.fire("tool:execute.after", clone(toolHooks.afterEditMismatchError));
+    const e = { sessionID: "ses_1", system: [] as unknown[] };
+    await b.fire("session:context", e);
+    expect(e.system).toEqual([{ type: "text", text: "A" }]);
+    expect(blocks).toBe(1);
+    expect(entriesCalls).toBe(0);
+  });
+});
+
 // ─── Enforcing stop-guard ────────────────────────────────────────────────────
 
 describe("experimental.idle stop-guard", () => {
@@ -537,6 +758,7 @@ describe("event subscription", () => {
       "session.created",
       "session.deleted",
       "session.compaction.ended",
+      "session.step.started",
     ]);
   });
 

@@ -104,6 +104,20 @@ const systemText = (r: RecordedRequest) =>
     .filter((m) => m.role === "system")
     .map(textOf)
     .join("\n");
+/** Text of EVERY user-role message (notices may merge into another message). */
+const userText = (r: RecordedRequest) =>
+  (r.body.messages ?? [])
+    .filter((m) => m.role === "user")
+    .map(textOf)
+    .join("\n");
+const count = (hay: string, needle: string) => hay.split(needle).length - 1;
+// Exact renderings (spike Decision 8, docs/plans/2026-12-16-opencode-v2-instruction-entries-spike.md).
+const PLAN_ENTRY_OPEN =
+  '<context key="sentinal-plan">\n[Sentinal] Active plan: ';
+const PLAN_CHANGED =
+  'The context under "sentinal-plan" changed and supersedes the previous value:\n&lt;context key="sentinal-plan"&gt;\n[Sentinal] Active plan: ';
+const PLAN_REMOVED =
+  'The context under "sentinal-plan" no longer applies. Disregard it.';
 const toolNames = (r: RecordedRequest) =>
   (r.body.tools ?? []).map((t) => t.function?.name ?? "");
 
@@ -285,15 +299,20 @@ describe(`OpenCode ${OPENCODE_V2_VERSION} — installed V2 plugin`, () => {
   );
 
   let firstTurn: RecordedRequest | undefined;
+  let entrySession = "";
 
   it.skipIf(SKIP)(
-    "context hook: the model's system text carries `[Sentinal] Active plan:`",
+    "instruction entry: the first request's system text carries `sentinal-plan` once (Truth 2)",
     async () => {
-      const { requests } = await runPrompt("E2E_PLAIN hello");
+      const { sessionID, requests } = await runPrompt("E2E_PLAIN hello");
+      entrySession = sessionID;
       firstTurn = turns(requests)[0];
       expect(firstTurn).toBeDefined();
-      expect(systemText(firstTurn!)).toContain("[Sentinal] Active plan:");
-      expect(systemText(firstTurn!)).toContain(PLAN_SLUG);
+      const sys = systemText(firstTurn!);
+      expect(count(sys, PLAN_ENTRY_OPEN)).toBe(1);
+      // Not ALSO pushed as a separate plugin system part.
+      expect(count(sys, "[Sentinal] Active plan:")).toBe(1);
+      expect(sys).toContain(PLAN_SLUG);
     },
     TIMEOUT,
   );
@@ -385,6 +404,40 @@ describe(`OpenCode ${OPENCODE_V2_VERSION} — installed V2 plugin`, () => {
       expect(nudges.length).toBe(3);
       expect(agentTurns.length).toBe(4);
       expect(textOf(lastMessage(nudges[0]!))).toContain("[Sentinal]");
+    },
+    TIMEOUT,
+  );
+
+  // Truth 3 runs AFTER the stop-guard scenario: that one needs the plan IN_PROGRESS.
+  it.skipIf(SKIP)(
+    "instruction entry: a progress change is announced in the next turn (Truth 3a)",
+    async () => {
+      expect(entrySession).not.toBe("");
+      const plan = readFileSync(planPath, "utf-8");
+      writeFileSync(planPath, plan.replace("- [ ] Task 1", "- [x] Task 1"));
+      const { requests } = await runPrompt("E2E_PLAIN progress", entrySession);
+      const first = turns(requests)[0];
+      expect(first).toBeDefined();
+      const users = userText(first!);
+      expect(users).toContain(PLAN_CHANGED);
+      const notice = users.slice(users.indexOf(PLAN_CHANGED));
+      expect(notice.split("&lt;/context&gt;")[0]).toContain("Progress: 1/1");
+    },
+    TIMEOUT,
+  );
+
+  it.skipIf(SKIP)(
+    "instruction entry: a VERIFIED plan's entry is removed with a notice (Truth 3b)",
+    async () => {
+      const plan = readFileSync(planPath, "utf-8");
+      writeFileSync(
+        planPath,
+        plan.replace("Status: IN_PROGRESS", "Status: VERIFIED"),
+      );
+      const { requests } = await runPrompt("E2E_PLAIN verified", entrySession);
+      const first = turns(requests)[0];
+      expect(first).toBeDefined();
+      expect(userText(first!)).toContain(PLAN_REMOVED);
     },
     TIMEOUT,
   );
