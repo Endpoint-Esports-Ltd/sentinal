@@ -43,7 +43,23 @@ export function buildForeignContext(
   projects: ForeignProjectBlock[],
   totalChars: number = FOREIGN_RULES_TOTAL_CHARS,
 ): string[] {
-  const out: string[] = [];
+  return buildKeyed(
+    projects.map((p) => ({ ...p, identity: "" })),
+    totalChars,
+  ).map((b) => b.text);
+}
+
+/** A foreign project's rules block, keyed by the project's identity. */
+export interface ForeignRulesBlock {
+  identity: string;
+  text: string;
+}
+
+function buildKeyed(
+  projects: (ForeignProjectBlock & { identity: string })[],
+  totalChars: number = FOREIGN_RULES_TOTAL_CHARS,
+): ForeignRulesBlock[] {
+  const out: ForeignRulesBlock[] = [];
   let remaining = totalChars;
   for (const p of projects) {
     if (p.rules.length === 0) continue;
@@ -54,7 +70,7 @@ export function buildForeignContext(
       maxChars: Math.max(0, Math.min(FOREIGN_RULES_MAX_CHARS, remaining)),
     });
     if (text === "") continue;
-    out.push(text);
+    out.push({ identity: p.identity, text });
     remaining = Math.max(0, remaining - text.length);
   }
   return out;
@@ -76,6 +92,10 @@ export interface ForeignContext {
   noteEdit(file: FileProject, absPath: string): void;
   /** Queue a model-visible hint for the next turn only. */
   queueHint(text: string | null | undefined): void;
+  /** Foreign rules blocks, one per edited foreign project (stable, never drains). */
+  rulesBlocks(): ForeignRulesBlock[];
+  /** Drain the queued hints (newest first); later calls return [] until queued again. */
+  takeHints(): string[];
   /** This turn's system-prompt blocks: foreign rules, then queued hints (drained). */
   systemBlocks(): string[];
   /** Foreign projects edited this session: identity → workspace. */
@@ -118,18 +138,12 @@ export function createForeignContext(
       );
     },
 
+    rulesBlocks,
+    takeHints,
+
     systemBlocks() {
       try {
-        const blocks = buildForeignContext(
-          [...projects.values()].map((p) => ({
-            name: p.name,
-            workspace: p.workspace,
-            rules: p.all.filter((r) => p.applied.has(r.path)),
-          })),
-        );
-        const drained = hints;
-        hints = [];
-        return [...blocks, ...drained];
+        return [...rulesBlocks().map((b) => b.text), ...takeHints()];
       } catch {
         return [];
       }
@@ -139,4 +153,25 @@ export function createForeignContext(
       return new Map([...projects].map(([id, p]) => [id, p.workspace]));
     },
   };
+
+  function rulesBlocks(): ForeignRulesBlock[] {
+    try {
+      return buildKeyed(
+        [...projects].map(([identity, p]) => ({
+          identity,
+          name: p.name,
+          workspace: p.workspace,
+          rules: p.all.filter((r) => p.applied.has(r.path)),
+        })),
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function takeHints(): string[] {
+    const drained = hints;
+    hints = [];
+    return drained;
+  }
 }

@@ -1,0 +1,63 @@
+{
+  "review_summary": "The plan matches the request: the spike comes first, all standing context is in scope, the fallback is per session and sticky, and the hints decision is left to the spike. The cited files and lines exist (register.ts:171-172, context.ts:47-118, foreign-context.ts:80, events.ts:72-80/112, engine.ts:105/276, the e2e assertion at opencode-v2.e2e.ts:295, and instructions.entry.put/remove/list in the @opencode/plugin adapter). The main risks are that entries are persisted on the server while EntrySync's state lives only in memory, that the hybrid case (hints on the context hook, everything else on entries) has no design, and that the resume entry has a timing race with auto-compaction continuing the turn by itself (F8).",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "hidden_dependency",
+      "title": "EntrySync state is in memory but entries are stored on the server, so stale entries are never removed after a restart",
+      "description": "Task 3: 'State per session: Map<key, text> last written'. Instruction entries live in the server and survive compaction (that is why this plan exists). If the OpenCode server or plugin restarts, or a session is resumed in a new instance (F2: setup runs once per location), the map starts empty. A key that should disappear (for example sentinal-plan after VERIFIED, or a rules key) was never tracked in this instance, so the diff never removes it. The model then sees a stale 'Active plan' indefinitely, which breaks Truth 3 in real use. The same applies after Sentinal is uninstalled, or V2 is downgraded to fallback, with entries still present.",
+      "suggested_fix": "In Task 3, seed per-session state lazily on the first sync with `instructions.entry.list({sessionID})` and treat every key with the `sentinal-` prefix (or `api/sentinal-`, depending on spike item 1) as owned. Add a unit test: with a pre-existing 'sentinal-plan' entry and an empty desired set, sync issues one remove. Add spike item 11: does entry.list return entries written by an earlier server process, and in what key format?"
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "The hybrid mode (hints stay on the context hook) is not designed",
+      "description": "Clarification: 'hints: entry only if the spike proves one-shot removal works, else stay on context hook.' The EntrySync API in Task 3 returns a single per-session mode ('entries' | 'fallback'), and Task 4 says 'the context hook pushes no Sentinal system parts' in entries mode. If the spike rejects hint entries, an entries-mode session must still push hint text through e.system. Neither the engine split (systemEntries includes 'sentinal-hints') nor the Task 4 DoD covers this. As written, either hints are lost or the 'exactly one channel per session' test conflicts with them.",
+      "suggested_fix": "Task 2: return hints separately from the standing entries (e.g. `{entries, hints}`), or mark entries `oneShot`. Task 4: state that in entries mode, one-shot blocks go through e.system.push when the spike says no hint entries. Reword the invariant to 'each block uses exactly one channel'. Add a Task 4 DoD test: an entries-mode session with a queued hint pushes only the hint text."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "The resume-entry timing conflicts with auto-compaction continuing the turn by itself, and there is no step event to remove the entry",
+      "description": "Task 4: 'post-compaction resume context becomes the sentinal-resume entry (removed after the next step)'. events.ts runs `engine.autocontinue` asynchronously in the event loop on `session.compaction.ended`, and F8 says auto-compaction continues the turn by itself. A put from that handler can therefore land after the continued request has already been built. Today's queue-to-context-hook path does not have this race. Also, 'removed after the next step' needs a step-boundary event, but LIFECYCLE_EVENT_TYPES only handles created, deleted and compaction.ended (events.ts:61-80). Neither the event subscription nor the 'only once' semantics has a task.",
+      "suggested_fix": "Add a spike item: after an auto compaction, does a put from the compaction.ended handler appear in the continued request? Make Task 4 name the removal trigger explicitly (e.g. add 'session.step.ended' to LIFECYCLE_EVENT_TYPES for owned sessions, or remove on the next context-hook sync). If the spike shows the race, keep the resume path on takeContext and the context hook, since it is one-shot like hints."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Truth 3 ('no Active plan text after VERIFIED') may be impossible if updates and removals are announced in history",
+      "description": "The plan cites release notes saying that 'updates and removals are announced at the next step boundary', and spike items 3 and 4 ask whether old values stay in history. If they do, the next request still contains the earlier '[Sentinal] Active plan:' text inside history or announcement blocks, and Truths 2 and 3 plus the Task 5 E2E fail even though the implementation is correct.",
+      "suggested_fix": "Make Truth 3 depend on the spike verdict: assert that the current `<context key=\"…sentinal-plan\">` block is gone or that a removal notice is present, not that the whole request is free of the text. Have Task 1's DoD rewrite Truths 2-3 to match the observed semantics."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Switching to fallback can leave the context duplicated when the cleanup remove also fails",
+      "description": "Task 3: 'On the switch, best-effort remove of keys already written so the model does not see both.' The switch is usually triggered by a failing API (server error, or an experimental API change). The cleanup remove will then probably fail too, and the entry persists across compaction while the hook also pushes the same text. That breaks the 'never both' gotcha and Truth 4 in exactly the failure case.",
+      "suggested_fix": "Define the behaviour when the cleanup remove fails. Option 1: keep the session in a 'degraded' state where keys whose remove failed are not pushed through the hook, since the entry still delivers them. Option 2: retry the remove on later syncs. Add a unit test where put rejects for key B after key A was written and the remove of A also rejects, and assert that A's text is not pushed twice."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Spike item 7 (subagent inheritance) has no follow-through in Tasks 3/4",
+      "description": "If child sessions inherit the parent's entries, syncing the child (the context hook fires for subagents too) adds the same sentinal-plan entry or system text again, which duplicates it. If they do not inherit, nothing changes. Task 1's DoD only writes the sync point and the hints decision into Tasks 3/4, not the subagent decision.",
+      "suggested_fix": "Add to Task 1's DoD: 'subagent policy written into Task 4' (skip the sync for sessions with a parentID when entries are inherited). Add a matching register.test.ts case."
+    },
+    {
+      "severity": "suggestion",
+      "category": "requirement_coverage",
+      "title": "The notification digest is described as 'once per session' but is re-emitted every turn",
+      "description": "context.ts:56-75 claims the digest once and re-pushes it every turn ('Re-injected every turn: the system prompt is rebuilt each turn'). As an entry it will persist for the whole session, including after compaction. That is fine, but the table row 'Changes: once per session' should say that the key is put once and never removed, so implementers do not add a remove after the first turn.",
+      "suggested_fix": "Change the table row to 'put once, kept for the session' and add a systemEntries test asserting that the digest key is stable across calls."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "The spike depends on throwaway $TMPDIR artifacts that may no longer exist",
+      "description": "Task 1 builds on `$TMPDIR/opencode/plugchk/claude-agent-probe.e2e.ts` and `$TMPDIR/opencode/cc348/...claude`. TMPDIR contents on macOS can be purged, and these files are not in the repo.",
+      "suggested_fix": "Make Task 1's first step: copy the probe into tests/e2e/ (as the Context section already suggests) and record how to reinstall Claude Code 2.1.348 (e.g. `npm i --prefix <dir> @anthropic-ai/claude-code@2.1.348`) in the spike doc."
+    }
+  ]
+}

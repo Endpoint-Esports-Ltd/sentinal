@@ -8,12 +8,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import type { Notification } from "../../memory/types.js";
 import type { EngineHost } from "./host.js";
 import { resolvePluginRoots } from "./helpers.js";
 import { SessionRegistry } from "./state.js";
 import {
+  ENTRY_KEYS,
   systemBlocks,
+  systemEntries,
   type ContextDeps,
   type ContextSidecar,
 } from "./context.js";
@@ -161,5 +164,129 @@ describe("systemBlocks", () => {
       },
     } as unknown as ContextSidecar;
     expect(await systemBlocks(deps(sidecar), "s1")).toEqual([]);
+  });
+});
+
+describe("ENTRY_KEYS / rulesKey", () => {
+  const KEY_RE = /^[a-z0-9][a-z0-9._-]*$/;
+
+  it("all keys are slash-free and match the instruction-entry key pattern", () => {
+    const fixed = [
+      ENTRY_KEYS.plan,
+      ENTRY_KEYS.routing,
+      ENTRY_KEYS.notifications,
+      ENTRY_KEYS.hints,
+      ENTRY_KEYS.resume,
+    ];
+    expect(fixed).toEqual([
+      "sentinal-plan",
+      "sentinal-routing",
+      "sentinal-notifications",
+      "sentinal-hints",
+      "sentinal-resume",
+    ]);
+    for (const k of fixed) expect(k).toMatch(KEY_RE);
+    for (const id of ["/Users/X/Repo B", "C:\\Repo", "", "/a/b"])
+      expect(ENTRY_KEYS.rulesKey(id)).toMatch(KEY_RE);
+  });
+
+  it("rulesKey is sentinal-rules- + first 12 hex of sha1(identity), stable", () => {
+    const id = "/tmp/repo-b";
+    const hex = createHash("sha1").update(id).digest("hex").slice(0, 12);
+    expect(ENTRY_KEYS.rulesKey(id)).toBe(`sentinal-rules-${hex}`);
+    expect(ENTRY_KEYS.rulesKey(id)).toBe(ENTRY_KEYS.rulesKey(id));
+    expect(ENTRY_KEYS.rulesKey("/other")).not.toBe(ENTRY_KEYS.rulesKey(id));
+  });
+});
+
+describe("systemEntries", () => {
+  function writePlan(): void {
+    const plans = join(tmp, "docs", "plans");
+    mkdirSync(plans, { recursive: true });
+    writeFileSync(
+      join(plans, "2026-01-01-x.md"),
+      "# X\nStatus: IN_PROGRESS\nType: Feature\n\n## Progress Tracking\n\n- [x] Task 1: One\n- [ ] Task 2: Two\n",
+    );
+  }
+
+  function foreignRepo(): string {
+    const b = join(tmp, "b");
+    mkdirSync(join(b, ".sentinal", "rules"), { recursive: true });
+    writeFileSync(join(b, ".sentinal", "rules", "all.md"), "# All\nrule B");
+    return b;
+  }
+
+  it("returns stable keys with the same texts and order as systemBlocks", async () => {
+    writePlan();
+    const identity = deps(null).roots.identity;
+    const b = foreignRepo();
+    const build = () => {
+      const registry = new SessionRegistry();
+      const fc = registry.get("s1").foreignContext;
+      fc.noteEdit(
+        { identity: b, workspace: b, foreign: true },
+        join(b, "x.ts"),
+      );
+      fc.queueHint("hint one");
+      fc.queueHint("hint two");
+      const { sidecar } = fakeSidecar({
+        notes: [notification(9, identity)],
+        routing: { ...DEFAULT_ROUTING, planning: "sonnet" },
+      });
+      return deps(sidecar, registry);
+    };
+    const blocks = await systemBlocks(build(), "s1");
+    const entries = await systemEntries(build(), "s1");
+    expect(entries.map((e) => e.key)).toEqual([
+      ENTRY_KEYS.notifications,
+      ENTRY_KEYS.rulesKey(b),
+      ENTRY_KEYS.hints,
+      ENTRY_KEYS.plan,
+      ENTRY_KEYS.routing,
+    ]);
+    // Hints are separate V1 blocks, one joined entry.
+    expect(blocks).toEqual([
+      entries[0]!.text,
+      entries[1]!.text,
+      "hint two",
+      "hint one",
+      entries[3]!.text,
+      entries[4]!.text,
+    ]);
+    expect(entries[2]!.text).toBe("hint two\n\nhint one");
+    expect(entries[3]!.text).toStartWith("[Sentinal] Active plan:");
+    expect(entries[4]!.text).toContain("Model routing");
+  });
+
+  it("returns the digest on every call but hints only once", async () => {
+    const identity = deps(null).roots.identity;
+    const registry = new SessionRegistry();
+    registry.get("s1").foreignContext.queueHint("[hint] once");
+    const { sidecar, calls } = fakeSidecar({
+      notes: [notification(5, identity)],
+    });
+    const d = deps(sidecar, registry);
+    const first = await systemEntries(d, "s1");
+    const second = await systemEntries(d, "s1");
+    const keys1 = first.map((e) => e.key);
+    const keys2 = second.map((e) => e.key);
+    expect(keys1).toEqual([ENTRY_KEYS.notifications, ENTRY_KEYS.hints]);
+    expect(keys2).toEqual([ENTRY_KEYS.notifications]);
+    expect(second[0]!.text).toBe(first[0]!.text);
+    expect(first[1]!.text).toBe("[hint] once");
+    expect(calls.marked).toEqual([5]);
+  });
+
+  it("never throws and returns [] when the sidecar fails", async () => {
+    const sidecar = {
+      listSessionNotifications: async () => {
+        throw new Error("down");
+      },
+      markNotificationRead: async () => {},
+      getModelRouting: async () => {
+        throw new Error("down");
+      },
+    } as unknown as ContextSidecar;
+    expect(await systemEntries(deps(sidecar), "s1")).toEqual([]);
   });
 });

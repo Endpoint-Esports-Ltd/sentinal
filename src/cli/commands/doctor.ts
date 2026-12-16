@@ -25,8 +25,13 @@ import {
   readBakedVersion,
 } from "./opencode-plugin-artifacts.js";
 import {
+  compareVersions,
+  detectClaudeCodeVersion,
   detectOpenCodeVersion,
+  isSupportedOpenCode,
   majorOf,
+  MIN_CLAUDE_CODE,
+  MIN_OPENCODE_V2,
   type OpenCodeMajor,
   type VersionRunner,
 } from "./opencode-version.js";
@@ -73,6 +78,10 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorResult> {
   else if (major === null)
     lines.push(`OpenCode ${ocVersion} (unsupported major)`);
   else lines.push(`OpenCode ${ocVersion} (major ${major})`);
+  if (major === 2 && !isSupportedOpenCode(ocVersion))
+    problems.push(
+      `OpenCode ${ocVersion} is older than the supported ${MIN_OPENCODE_V2} — upgrade OpenCode (only the latest 2.x is supported)`,
+    );
 
   lines.push(`Plugin artifacts (${deps.configDir}):`);
   for (const a of ARTIFACTS) {
@@ -94,6 +103,20 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorResult> {
       );
   }
 
+  // Claude Agent (built-in on V2) runs the local Claude Code — informational.
+  if (major === 2) {
+    const cc = detectClaudeCodeVersion(deps.run);
+    if (cc === null)
+      lines.push(
+        "Claude Code: not installed (only needed for the Claude Agent provider)",
+      );
+    else if (compareVersions(cc, MIN_CLAUDE_CODE) < 0)
+      lines.push(
+        `! Claude Code ${cc} is older than ${MIN_CLAUDE_CODE} — Claude Agent requests fail; run \`claude update\``,
+      );
+    else lines.push(`Claude Code ${cc} (Claude Agent: ok)`);
+  }
+
   const sidecar = await probeSidecar(deps.sidecarVersion);
   lines.push(`Sidecar: ${sidecar ?? "not running"}`);
 
@@ -103,7 +126,11 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorResult> {
   if (problems.length > 0) {
     lines.push("Problems:");
     for (const p of problems) lines.push(`  - ${p}`);
-    lines.push("Fix: run `sentinal install opencode`.");
+    lines.push(
+      problems.some((p) => p.startsWith("OpenCode "))
+        ? "Fix: upgrade OpenCode (curl -fsSL https://opencode.ai/v2/install | bash), then run `sentinal install opencode`."
+        : "Fix: run `sentinal install opencode`.",
+    );
     return { lines, exitCode: 1 };
   }
   lines.push("OK");

@@ -1,7 +1,12 @@
 import { describe, it, expect } from "bun:test";
 import {
+  compareVersions,
+  detectClaudeCodeVersion,
   detectOpenCodeMajor,
   detectOpenCodeVersion,
+  isSupportedOpenCode,
+  MIN_CLAUDE_CODE,
+  MIN_OPENCODE_V2,
   parseOpenCodeVersion,
   type VersionRunner,
 } from "./opencode-version.js";
@@ -62,5 +67,43 @@ describe("detectOpenCodeMajor", () => {
     expect(detectOpenCodeMajor(runner("garbage"))).toBeNull();
     expect(detectOpenCodeMajor(runner("0.9.0"))).toBeNull();
     expect(detectOpenCodeMajor(runner("3.0.0"))).toBeNull();
+  });
+});
+
+describe("version floor (latest 2.x only)", () => {
+  it("pins the minimums", () => {
+    expect(MIN_OPENCODE_V2).toBe("2.5.1");
+    expect(MIN_CLAUDE_CODE).toBe("2.1.348");
+  });
+  it("compares numerically, ignoring prerelease/build suffixes", () => {
+    expect(compareVersions("2.5.1", "2.5.1")).toBe(0);
+    expect(compareVersions("2.10.0", "2.5.1")).toBe(1);
+    expect(compareVersions("2.4.6", "2.5.1")).toBe(-1);
+    expect(compareVersions("2.1.287", "2.1.348")).toBe(-1);
+    expect(compareVersions("2.5.1-beta.1", "2.5.1")).toBe(0);
+  });
+  it("supports OpenCode 1.x (deprecated) and 2.x >= 2.5.1 only", () => {
+    expect(isSupportedOpenCode("1.19.6")).toBe(true);
+    expect(isSupportedOpenCode("2.5.1")).toBe(true);
+    expect(isSupportedOpenCode("2.6.0")).toBe(true);
+    expect(isSupportedOpenCode("2.4.6")).toBe(false);
+    expect(isSupportedOpenCode("2.0.0")).toBe(false);
+    expect(isSupportedOpenCode("3.0.0")).toBe(false);
+    expect(isSupportedOpenCode(null)).toBe(false);
+  });
+  it("detects the Claude Code version via `claude --version`", () => {
+    let argv: string[] = [];
+    const r: VersionRunner = (cmd) => {
+      argv = cmd;
+      return {
+        ok: true,
+        stdout: "2.1.348 (Claude Code)",
+        stderr: "",
+        exitCode: 0,
+      };
+    };
+    expect(detectClaudeCodeVersion(r)).toBe("2.1.348");
+    expect(argv).toEqual(["claude", "--version"]);
+    expect(detectClaudeCodeVersion(missing)).toBeNull();
   });
 });

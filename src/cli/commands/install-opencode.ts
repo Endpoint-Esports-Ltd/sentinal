@@ -47,7 +47,10 @@ import {
   writeOpenCodePluginArtifacts,
   V2_PLUGIN_DIR,
 } from "./opencode-plugin-artifacts.js";
-import { detectOpenCodeVersion, majorOf } from "./opencode-version.js";
+import {
+  detectOpenCodeVersion,
+  openCodeInstallNotes,
+} from "./opencode-version.js";
 import {
   EMBEDDED_OPENCODE_PLUGIN,
   EMBEDDED_OPENCODE_PLUGIN_V2,
@@ -185,18 +188,11 @@ export async function installOpenCode(
 // ─── Plugin payload ─────────────────────────────────────────────────────────
 
 /** Print the detected OpenCode version and which plugin artifact it loads. */
+export { openCodeInstallNotes };
+
 function reportOpenCodeMajor(): void {
-  const version = detectOpenCodeVersion();
-  const major = majorOf(version);
-  if (major === 2) {
-    ok(`  OpenCode ${version} detected — loads plugins/${V2_PLUGIN_DIR}/ (V2)`);
-  } else if (major === 1) {
-    ok(`  OpenCode ${version} detected — loads plugins/sentinal.mjs (V1)`);
-  } else {
-    info(
-      `  ! OpenCode version not recognised (${version ?? "unknown"}) — installing both plugin artifacts`,
-    );
-  }
+  for (const n of openCodeInstallNotes(detectOpenCodeVersion()))
+    (n.level === "ok" ? ok : info)(`  ${n.text}`);
 }
 
 /**

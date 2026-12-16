@@ -1,0 +1,713 @@
+{
+  "_provenance": "Recorded live 2026-12-16 against @opencode/cli 2.5.1 (macOS arm64, `opencode serve` in a sandbox HOME) by the Task 1 spike of docs/plans/2026-12-16-opencode-v2-instruction-entries.md (verdict: docs/plans/2026-12-16-opencode-v2-instruction-entries-spike.md). Fake OpenAI-compatible model (request bodies) and claude-agent/haiku via Claude Code 2.1.348 (stdin of the claude process). Paths: /sandbox = the sandbox root. Values ZQ-* are probe tokens; keys are what the probe plugin put via ctx.session.instructions.entry.put. Long texts truncated with …",
+  "keyRule": "^[a-z0-9][a-z0-9._-]*$ (validated client-side: SchemaError, no HTTP call)",
+  "firstRequest_putInPrompt_and_REST_beforePrompt": {
+    "id": 1,
+    "tag": "SPIKE-A1#1",
+    "systemEntries": "<context key=\"pa\">\nZQ-pA-v1\n</context>\n\n<context key=\"pre\">\nZQ-pre-v1\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "SPIKE-A1 TOOLS3 hello"
+      }
+    ]
+  },
+  "secondStep_putInContextHookOfStep1": {
+    "id": 2,
+    "tag": "SPIKE-A1#2",
+    "systemEntries": "<context key=\"pa\">\nZQ-pA-v1\n</context>\n\n<context key=\"pre\">\nZQ-pre-v1\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "SPIKE-A1 TOOLS3 hello"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step1\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\n&lt;context key=\"ca\"&gt;\nZQ-cA-v1\n&lt;/context&gt;\n</system-update>"
+      }
+    ]
+  },
+  "fourthStep_updateAndRemovals": {
+    "id": 4,
+    "tag": "SPIKE-A1#final",
+    "systemEntries": "<context key=\"pa\">\nZQ-pA-v1\n</context>\n\n<context key=\"pre\">\nZQ-pre-v1\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "SPIKE-A1 TOOLS3 hello"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step1\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\n&lt;context key=\"ca\"&gt;\nZQ-cA-v1\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step2\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\n&lt;context key=\"hint-ctx\"&gt;\nZQ-hintCtx-1\n&lt;/context&gt;\n\n&lt;context key=\"hint-ev\"&gt;\nZQ-hintEv-1\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step3\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\nThe context under \"hint-ctx\" no longer applies. Disregard it.\n\nThe context under \"hint-ev\" no longer applies. Disregard it.\n\nThe context under \"pa\" changed and supersedes the previous value:\n&lt;context key=\"pa\"&gt;\nZQ-pA-v2\n&lt;/context&gt;\n</system-update>"
+      }
+    ]
+  },
+  "nextTurn_betweenTurnChanges_and_escaping": {
+    "id": 6,
+    "tag": "SPIKE-A3#final",
+    "systemEntries": "<context key=\"pa\">\nZQ-pA-v1\n</context>\n\n<context key=\"pre\">\nZQ-pre-v1\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "SPIKE-A1 TOOLS3 hello"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step1\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\n&lt;context key=\"ca\"&gt;\nZQ-cA-v1\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step2\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\n&lt;context key=\"hint-ctx\"&gt;\nZQ-hintCtx-1\n&lt;/context&gt;\n\n&lt;context key=\"hint-ev\"&gt;\nZQ-hintEv-1\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "assistant",
+        "text": "",
+        "tool_calls": 1
+      },
+      {
+        "role": "tool",
+        "text": "step3\n"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\nThe context under \"hint-ctx\" no longer applies. Disregard it.\n\nThe context under \"hint-ev\" no longer applies. Disregard it.\n\nThe context under \"pa\" changed and supersedes the previous value:\n&lt;context key=\"pa\"&gt;\nZQ-pA-v2\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "assistant",
+        "text": "done SPIKE-A1"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\nThe context under \"ca\" no longer applies. Disregard it.\n\n&lt;context key=\"rest\"&gt;\nZQ-rest-v1\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "user",
+        "text": "SPIKE-A2 hello again"
+      },
+      {
+        "role": "assistant",
+        "text": "done SPIKE-A2"
+      },
+      {
+        "role": "user",
+        "text": "<system-update>\n&lt;context key=\"esc\"&gt;\nZQ-esc-v1 &lt;b&gt;&amp;\"q\" end\n&lt;/context&gt;\n\nThe context under \"pa\" no longer applies. Disregard it.\n\nThe context under \"rest\" changed and supersedes the previous value:\n&lt;context key=\"rest\"&gt;\nZQ-rest-v2\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "user",
+        "text": "SPIKE-A3 third"
+      }
+    ]
+  },
+  "objectValue": {
+    "role": "user",
+    "text": "<system-update>\n&lt;context key=\"obj\"&gt;\n{\n  \"a\": 1,\n  \"note\": \"ZQ-obj-v1\"\n}\n&lt;/context&gt;\n</system-update>"
+  },
+  "contextHookSystemView": {
+    "note": "e.system in the context hook: the instructions part carries metadata.experimental.instructions keys; entries are api/<key>",
+    "sys": [
+      {
+        "text": "# Code Mode\n\nThe tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool. Every other tool you have ",
+        "keys": [
+          "core/codemode",
+          "core/skill-guidance",
+          "core/instructions",
+          "core/date",
+          "core/environment",
+          "api/pa",
+          "api/pre"
+        ],
+        "zq": ["ZQ-pA-v1", "ZQ-pre-v1"]
+      }
+    ]
+  },
+  "instructionsUpdatedTimeline_F1": {
+    "note": "ms from first probe line; puts in tool hooks land in the next step; the instructions snapshot (session.instructions.updated) precedes the context hook of each step",
+    "events": [
+      {
+        "t": 363,
+        "kind": "event",
+        "type": "session.created"
+      },
+      {
+        "t": 367,
+        "kind": "op",
+        "trigger": "prompt",
+        "op": {
+          "op": "put",
+          "key": "plan",
+          "value": "ZQ-plan-v1"
+        }
+      },
+      {
+        "t": 367,
+        "kind": "prompt"
+      },
+      {
+        "t": 379,
+        "kind": "event",
+        "type": "session.execution.started"
+      },
+      {
+        "t": 381,
+        "kind": "event",
+        "type": "session.instructions.updated",
+        "data": {
+          "sessionID": "ses_d80bc5961ffeHtLab3sKHNwn29",
+          "delta": {
+            "core/codemode": "975c73335055e459ace5fd2f2faf62654db20869b46e33ff8f9e2d6774b38a78",
+            "core/skill-guidance": "fe7fd88263c783805a3b740df835c246d8d04670b5d36ce043d5a948ff8e49f7",
+            "core/instructions": "b48bcc6cabafcddba55e6d7bf7daeb52fcb3f802dd968b76c1732894d34d5620",
+            "core/date": "9ecbb98ae960c1693fb889265ca6bcd6f232e73d1871f7f1c941601fb38acafa",
+            "core/environment": "d5c77f1648d3a273b975530278934fddfed1cf0d51163ef61e4fb3f2b3c75a4a",
+            "api/plan": "dc958e945b66d6006b7d253eee5dc8f5378363b05420db0f80f5f0d7a89e129a"
+          }
+        }
+      },
+      {
+        "t": 441,
+        "kind": "event",
+        "type": "session.step.started"
+      },
+      {
+        "t": 442,
+        "kind": "before"
+      },
+      {
+        "t": 732,
+        "kind": "op",
+        "trigger": "after",
+        "op": {
+          "op": "put",
+          "key": "after1",
+          "value": "ZQ-after1"
+        }
+      },
+      {
+        "t": 732,
+        "kind": "after"
+      },
+      {
+        "t": 765,
+        "kind": "event",
+        "type": "session.step.ended"
+      },
+      {
+        "t": 766,
+        "kind": "event",
+        "type": "session.instructions.updated",
+        "data": {
+          "sessionID": "ses_d80bc5961ffeHtLab3sKHNwn29",
+          "delta": {
+            "api/after1": "de71ff25ee83714f68264f8585e605fdc7b4bc6b4e013b1ccc7aba3cacf0e38a"
+          },
+          "text": "<context key=\"after1\">\nZQ-after1\n</context>"
+        }
+      },
+      {
+        "t": 784,
+        "kind": "event",
+        "type": "session.step.started"
+      },
+      {
+        "t": 785,
+        "kind": "op",
+        "trigger": "before",
+        "op": {
+          "op": "put",
+          "key": "before2",
+          "value": "ZQ-before2"
+        }
+      },
+      {
+        "t": 785,
+        "kind": "before"
+      },
+      {
+        "t": 794,
+        "kind": "after"
+      },
+      {
+        "t": 814,
+        "kind": "event",
+        "type": "session.step.ended"
+      },
+      {
+        "t": 814,
+        "kind": "event",
+        "type": "session.instructions.updated",
+        "data": {
+          "sessionID": "ses_d80bc5961ffeHtLab3sKHNwn29",
+          "delta": {
+            "api/before2": "9187764fef9493736ab6ad7da6188f15de37a232ec6d2b745725c35ae43cdd97"
+          },
+          "text": "<context key=\"before2\">\nZQ-before2\n</context>"
+        }
+      },
+      {
+        "t": 847,
+        "kind": "event",
+        "type": "session.step.started"
+      },
+      {
+        "t": 862,
+        "kind": "event",
+        "type": "session.step.ended"
+      },
+      {
+        "t": 863,
+        "kind": "idle"
+      },
+      {
+        "t": 866,
+        "kind": "event",
+        "type": "session.execution.succeeded"
+      },
+      {
+        "t": 3883,
+        "kind": "op",
+        "trigger": "prompt",
+        "op": {
+          "op": "put",
+          "key": "plan",
+          "value": "ZQ-plan-v2"
+        }
+      },
+      {
+        "t": 3884,
+        "kind": "op",
+        "trigger": "prompt",
+        "op": {
+          "op": "put",
+          "key": "p2",
+          "value": "ZQ-p2-v1"
+        }
+      },
+      {
+        "t": 3884,
+        "kind": "prompt"
+      }
+    ]
+  },
+  "toolHookPuts": {
+    "afterHook": {
+      "role": "user",
+      "text": "<system-update>\n&lt;context key=\"after1\"&gt;\nZQ-after1\n&lt;/context&gt;\n</system-update>"
+    },
+    "beforeHook": {
+      "role": "user",
+      "text": "<system-update>\n&lt;context key=\"before2\"&gt;\nZQ-before2\n&lt;/context&gt;\n</system-update>"
+    }
+  },
+  "promptHookPutOnTurn2": [
+    {
+      "role": "user",
+      "text": "<system-update>\n&lt;context key=\"p2\"&gt;\nZQ-p2-v1\n&lt;/context&gt;\n\nThe context under \"plan\" changed and supersedes the previous value:\n&lt;context key=\"plan\"&gt;\nZQ-plan-v2\n&lt;/context&gt;\n</system-update>"
+    },
+    {
+      "role": "user",
+      "text": "SPIKE-F2 second"
+    }
+  ],
+  "manualCompaction_nextTurn": {
+    "id": 6,
+    "tag": "SPIKE-F3#final",
+    "systemEntries": "<context key=\"after1\">\nZQ-after1\n</context>\n\n<context key=\"before2\">\nZQ-before2\n</context>\n\n<context key=\"p2\">\nZQ-p2-v1\n</context>\n\n<context key=\"plan\">\nZQ-plan-v2\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "…<system-update>\nThe context under \"after1\" no longer applies. Disregard it.\n\n&lt;context key=\"cmp\"&gt;\nZQ-cmp-manual\n&lt;/context&gt;\n\n&lt;context key=\"late\"&gt;\nZQ-late-v1\n&lt;/context&gt;\n</system-update>"
+      },
+      {
+        "role": "user",
+        "text": "SPIKE-F3 after manual"
+      }
+    ]
+  },
+  "autoCompaction_firstContinuedRequest_putInCompactionHook": {
+    "id": 9,
+    "tag": "SPIKE-F4#1",
+    "systemEntries": "<context key=\"before2\">\nZQ-before2\n</context>\n\n<context key=\"cmp\">\nZQ-cmp-manual\n</context>\n\n<context key=\"late\">\nZQ-late-v1\n</context>\n\n<context key=\"p2\">\nZQ-p2-v1\n</context>\n\n<context key=\"plan\">\nZQ-plan-v2\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "…<system-update>\n&lt;context key=\"resume-hk\"&gt;\nZQ-resume-hk\n&lt;/context&gt;\n</system-update>"
+      }
+    ]
+  },
+  "autoCompaction_secondStep_putOnCompactionEndedEvent": {
+    "role": "user",
+    "text": "<system-update>\n&lt;context key=\"resume-ev\"&gt;\nZQ-resume-ev\n&lt;/context&gt;\n</system-update>"
+  },
+  "postCompactionPromptPut_mergedIntoCheckpoint": "…</conversation-checkpoint>\n<system-update>\nThe context under \"plan\" changed and supersedes the previous value:\n&lt;context key=\"plan\"&gt;\nZQ-plan-v2\n&lt;/context&gt;\n</system-update>",
+  "removalInCompactionHook": {
+    "id": 9,
+    "tag": "SPIKE-G5#1",
+    "systemEntries": "<context key=\"gone\">\nZQ-gone\n</context>\n\n<context key=\"plan\">\nZQ-plan-v3\n</context>",
+    "messages": [
+      {
+        "role": "user",
+        "text": "…<system-update>\nThe context under \"gone\" no longer applies. Disregard it.\n</system-update>"
+      }
+    ]
+  },
+  "subagentChildFirstRequest": {
+    "systemEntries": null,
+    "childEntryList": {
+      "data": []
+    }
+  },
+  "restart": {
+    "listBefore": {
+      "data": [
+        {
+          "key": "esc",
+          "value": "ZQ-esc-v1 <b>&\"q\" end"
+        },
+        {
+          "key": "obj",
+          "value": {
+            "a": 1,
+            "note": "ZQ-obj-v1"
+          }
+        },
+        {
+          "key": "pre",
+          "value": "ZQ-pre-v1"
+        },
+        {
+          "key": "rest",
+          "value": "ZQ-rest-v2"
+        }
+      ]
+    },
+    "listAfter": {
+      "data": [
+        {
+          "key": "esc",
+          "value": "ZQ-esc-v1 <b>&\"q\" end"
+        },
+        {
+          "key": "obj",
+          "value": {
+            "a": 1,
+            "note": "ZQ-obj-v1"
+          }
+        },
+        {
+          "key": "pre",
+          "value": "ZQ-pre-v1"
+        },
+        {
+          "key": "rest",
+          "value": "ZQ-rest-v2"
+        }
+      ]
+    },
+    "firstRequestAfterRestart_lastMessages": [
+      {
+        "role": "user",
+        "text": "SPIKE-A4 fourth"
+      },
+      {
+        "role": "assistant",
+        "text": "done SPIKE-A4"
+      },
+      {
+        "role": "user",
+        "text": "SPIKE-A5 after restart"
+      }
+    ]
+  },
+  "errors": {
+    "plugin": [
+      {
+        "name": "oversize",
+        "ok": false,
+        "err": {
+          "name": "InstructionEntryValueTooLargeError",
+          "ctor": "Xie",
+          "tag": "InstructionEntryValueTooLargeError",
+          "message": "Instruction entry value is 262156 bytes; the limit is 262144 bytes",
+          "keys": ["_tag", "actualBytes", "maxBytes"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "exact-limit-string",
+        "ok": true,
+        "r": "undefined"
+      },
+      {
+        "name": "slash-key",
+        "ok": false,
+        "err": {
+          "name": "SchemaError",
+          "ctor": "bl",
+          "tag": "SchemaError",
+          "message": "Expected a string matching the RegExp ^[a-z0-9][a-z0-9._-]*$\n  at [\"key\"]",
+          "keys": ["issue", "_tag", "~effect/Schema/SchemaError"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "empty-key",
+        "ok": false,
+        "err": {
+          "name": "SchemaError",
+          "ctor": "bl",
+          "tag": "SchemaError",
+          "message": "Expected a string matching the RegExp ^[a-z0-9][a-z0-9._-]*$\n  at [\"key\"]",
+          "keys": ["issue", "_tag", "~effect/Schema/SchemaError"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "remove-missing",
+        "ok": true,
+        "r": "undefined"
+      },
+      {
+        "name": "put-unknown-session",
+        "ok": false,
+        "err": {
+          "name": "Session.NotFoundError",
+          "ctor": "rN",
+          "tag": "Session.NotFoundError",
+          "message": "",
+          "keys": ["_tag", "sessionID"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "list-unknown-session",
+        "ok": false,
+        "err": {
+          "name": "Session.NotFoundError",
+          "ctor": "rN",
+          "tag": "Session.NotFoundError",
+          "message": "",
+          "keys": ["_tag", "sessionID"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "put-deleted-session",
+        "ok": false,
+        "err": {
+          "name": "Session.NotFoundError",
+          "ctor": "rN",
+          "tag": "Session.NotFoundError",
+          "message": "",
+          "keys": ["_tag", "sessionID"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "list-deleted-session",
+        "ok": false,
+        "err": {
+          "name": "Session.NotFoundError",
+          "ctor": "rN",
+          "tag": "Session.NotFoundError",
+          "message": "",
+          "keys": ["_tag", "sessionID"],
+          "body": "null"
+        }
+      },
+      {
+        "name": "remove-deleted-session",
+        "ok": false,
+        "err": {
+          "name": "Session.NotFoundError",
+          "ctor": "rN",
+          "tag": "Session.NotFoundError",
+          "message": "",
+          "keys": ["_tag", "sessionID"],
+          "body": "null"
+        }
+      }
+    ],
+    "rest": {
+      "slashKey": {
+        "status": 400,
+        "json": {
+          "_tag": "InvalidRequestError",
+          "message": "Expected a string matching the RegExp ^[a-z0-9][a-z0-9._-]*$\n  at [\"key\"]",
+          "kind": "Params"
+        }
+      },
+      "oversize": {
+        "status": 413,
+        "json": {
+          "_tag": "InstructionEntryValueTooLargeError",
+          "actualBytes": 262156,
+          "maxBytes": 262144,
+          "message": "Instruction entry value is 262156 bytes; the limit is 262144 bytes"
+        }
+      },
+      "removeMissing": {
+        "status": 204,
+        "json": null
+      },
+      "deletedSession": {
+        "list": {
+          "status": 404,
+          "json": {
+            "_tag": "SessionNotFoundError",
+            "sessionID": "ses_d80bdac01fferLgTMy1wrb9qKY",
+            "message": "Session not found: ses_d80bdac01fferLgTMy1wrb9qKY"
+          }
+        },
+        "put": {
+          "status": 404,
+          "json": {
+            "_tag": "SessionNotFoundError",
+            "sessionID": "ses_d80bdac01fferLgTMy1wrb9qKY",
+            "message": "Session not found: ses_d80bdac01fferLgTMy1wrb9qKY"
+          }
+        }
+      }
+    }
+  },
+  "claudeAgent": {
+    "note": "claude-agent/haiku. Spawn 1 = one claude process serving 3 turns; spawn 2 = compaction; spawn 3 = first turn after manual compaction (re-initialised with the current entries).",
+    "spawnArgs": "--output-format stream-json --verbose --input-format stream-json --model=haiku --allowedTools=mcp__opencode__* --tools= --setting-sources= --strict-mcp-config --permission-mode=dontAsk --include-partial-messages --session-id=<uuid> …",
+    "turnsProcess": {
+      "initializeKeys": [
+        "subtype",
+        "hooks",
+        "sdkMcpServers",
+        "sdkMcpServerManifests",
+        "appendSystemPrompt",
+        "systemPromptSnapshot",
+        "skills"
+      ],
+      "appendSystemPromptEntries": "<context key=\"cl-plan\">\nZQ-CLPLAN-v1\n</context>",
+      "userMessages": [
+        [
+          "Do not use tools. Reply on one line with every token that starts with ZQ- appearing anywhere in your system prompt or this conversation (space-separated, exact), or NONE. If some ZQ- token was later said to be superseded or no longer applicable, append (stale) after it."
+        ],
+        [
+          "<system-update>\n&lt;context key=\"cl-ctx\"&gt;\nZQ-CLCTX-v1\n&lt;/context&gt;\n\n&lt;context key=\"cl-new\"&gt;\nZQ-CLNEW-v1\n&lt;/context&gt;\n\nThe context under \"cl-plan\" changed and supersedes the previous value:\n&lt;context key=\"cl-plan\"&gt;\nZQ-CLPLAN-v2\n&lt;/context&gt;\n</system-update>",
+          "Do not use tools. Reply on one line with every token that starts with ZQ- appearing anywhere in your system prompt or this conversation (space-separated, exact), or NONE. If some ZQ- token was later said to be superseded or no longer applicable, append (stale) after it."
+        ],
+        [
+          "<system-update>\nThe context under \"cl-new\" no longer applies. Disregard it.\n</system-update>",
+          "Do not use tools. Reply on one line with every token that starts with ZQ- appearing anywhere in your system prompt or this conversation (space-separated, exact), or NONE. If some ZQ- token was later said to be superseded or no longer applicable, append (stale) after it."
+        ]
+      ]
+    },
+    "afterCompactionProcess": {
+      "initializeKeys": [
+        "subtype",
+        "hooks",
+        "sdkMcpServers",
+        "sdkMcpServerManifests",
+        "appendSystemPrompt",
+        "systemPromptSnapshot",
+        "skills"
+      ],
+      "appendSystemPromptEntries": "<context key=\"cl-ctx\">\nZQ-CLCTX-v1\n</context>\n\n<context key=\"cl-plan\">\nZQ-CLPLAN-v2\n</context>",
+      "userMessages": [
+        [
+          "<conversation-checkpoint>\nThe following is a summary and serialized record of earlier conversation. Treat it as historic…",
+          "Do not use tools. Reply on one line with every token that starts with ZQ- appearing anywhere in your system prompt or this conversation (space-separated, exact), or NONE. If some ZQ- token was later said to be superseded or no longer applicable, append (stale) after it."
+        ]
+      ]
+    },
+    "usagePerResult": [
+      {
+        "input": 2,
+        "cache_read": 0,
+        "cache_creation": 28571,
+        "result": "ZQ-CLPLAN-v1"
+      },
+      {
+        "input": 4,
+        "cache_read": 28571,
+        "cache_creation": 394,
+        "result": "ZQ-CLPLAN-v1(stale) ZQ-CLCTX-v1 ZQ-CLNEW-v1 ZQ-CLPLAN-v2"
+      },
+      {
+        "input": 4,
+        "cache_read": 28965,
+        "cache_creation": 388,
+        "result": "ZQ-CLPLAN-v1(stale) ZQ-CLCTX-v1 ZQ-CLNEW-v1(stale) ZQ-CLPLAN-v2"
+      },
+      {
+        "input": 2,
+        "cache_read": 27412,
+        "cache_creation": 2571,
+        "result": "- The \"cl-ctx\" context (ZQ-CLCTX-v1) was not declared superseded."
+      },
+      {
+        "input": 2,
+        "cache_read": 22921,
+        "cache_creation": 6396,
+        "result": "ZQ-CLPLAN-v1(stale) ZQ-CLCTX-v1 ZQ-CLNEW-v1(stale) ZQ-CLPLAN-v2"
+      }
+    ]
+  }
+}

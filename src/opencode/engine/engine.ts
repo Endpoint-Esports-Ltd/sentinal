@@ -55,7 +55,7 @@ import {
 import { beforeTool, type BeforeToolResult } from "./tool-before.js";
 import { afterTool, type AfterToolResult } from "./tool-after.js";
 import { captureToolFailure } from "./tool-failure.js";
-import { systemBlocks } from "./context.js";
+import { systemBlocks, systemEntries, type ContextEntry } from "./context.js";
 import { compactionContext } from "./compaction.js";
 import {
   autocontinue,
@@ -103,6 +103,8 @@ export interface SentinalEngine {
   afterTool(result: ToolResult): Promise<AfterToolResult>;
   captureToolFailure(failure: ToolFailure): Promise<boolean>;
   systemBlocks(sessionID: string): Promise<string[]>;
+  /** Keyed standing context (OpenCode 2 instruction entries), same texts/order. */
+  systemEntries(sessionID: string): Promise<ContextEntry[]>;
   compactionContext(sessionID: string): Promise<string[]>;
   autocontinue(sessionID: string): Promise<CompactionAutocontinueResult>;
   idleDecision(sessionID: string, opts?: IdleOptions): Promise<IdleDecision>;
@@ -274,6 +276,7 @@ export function createSentinalEngine(opts: EngineOptions): SentinalEngine {
     afterTool: (result) => afterTool(deps, result),
     captureToolFailure: (failure) => captureToolFailure(deps, failure),
     systemBlocks: (id) => systemBlocks(deps, id),
+    systemEntries: (id) => systemEntries(deps, id),
     compactionContext: (id) => compactionContext(deps, id),
     autocontinue: (id) => autocontinue(deps, id),
     idleDecision: (id, o) => idleDecision(deps, id, o),

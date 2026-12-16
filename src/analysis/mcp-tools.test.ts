@@ -583,7 +583,7 @@ describe("quality_report MCP tool", () => {
     const text = result.content[0].text;
     expect(text).toContain("Quality Report");
     expect(text).toContain("TypeScript");
-  });
+  }, 60_000); // a real project-wide tsc: must match timeout_ms (sentinal-testing.md)
 
   it("single-file mode (no sidecar) fixes only that file — fake prettier", async () => {
     const dir = fake({ "prettier.check.exit": 1 });

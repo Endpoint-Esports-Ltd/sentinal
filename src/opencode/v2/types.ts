@@ -27,6 +27,7 @@ export type ToolAfterEvent = ToolHooks["execute.after"];
 export type SessionContextEvent = SessionHooks["context"];
 export type SessionCompactionEvent = SessionHooks["compaction"];
 export type SessionIdleEvent = SessionHooks["experimental.idle"];
+export type SessionPromptEvent = SessionHooks["prompt"];
 
 type Ctx = Plugin.Context;
 
@@ -34,7 +35,10 @@ type Ctx = Plugin.Context;
 export interface V2Ctx {
   readonly location: { readonly directory: string };
   readonly session?: Partial<
-    Pick<Ctx["session"], "hook" | "context" | "list" | "get" | "synthetic">
+    Pick<
+      Ctx["session"],
+      "hook" | "context" | "list" | "get" | "synthetic" | "instructions"
+    >
   >;
   readonly tool?: Partial<Pick<Ctx["tool"], "hook" | "transform">>;
   readonly event?: Partial<Pick<Ctx["event"], "subscribe">>;
