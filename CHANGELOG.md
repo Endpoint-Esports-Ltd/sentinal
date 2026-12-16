@@ -1,3 +1,10 @@
+# [1.49.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.48.0...v1.49.0) (2026-12-16)
+
+
+### Features
+
+* **opencode:** deliver OpenCode 2 context as session instruction entries ([5d1a9f2](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/5d1a9f26958b6948ae4d71bc737d12c9c6f67aa3))
+
 # [1.48.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.47.2...v1.48.0) (2026-12-15)
 
 
