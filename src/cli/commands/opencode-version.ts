@@ -58,11 +58,13 @@ export function detectOpenCodeMajor(
 export const MIN_OPENCODE_V2 = "2.5.1";
 
 /**
- * The oldest Claude Code the built-in Claude Agent provider works with in
- * practice: 2.1.287 does not report its version in the SDK handshake, so
- * OpenCode 2.5.1 fails every request (spike 2026-12-16).
+ * The oldest Claude Code verified to work with the built-in Claude Agent
+ * provider. 2.1.287 does not report its version in the SDK handshake, so
+ * OpenCode 2.5.1 fails every request ("did not report its version"); 2.1.345
+ * (Homebrew stable, 2026-12-16) and 2.1.348 report it. The real cutoff lies
+ * between 2.1.288 and 2.1.345 — this is the lowest verified, not a guess.
  */
-export const MIN_CLAUDE_CODE = "2.1.348";
+export const MIN_CLAUDE_CODE = "2.1.345";
 
 /** -1 / 0 / 1 comparing the numeric `x.y.z` parts (suffixes ignored). */
 export function compareVersions(a: string, b: string): -1 | 0 | 1 {

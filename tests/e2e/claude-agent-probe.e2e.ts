@@ -2,7 +2,7 @@
 // Claude Code login. Not part of any npm script and contains no `bun:test` tests: run it with
 //
 //   bun run build:cli
-//   PROBE_CLAUDE_BIN=<claude ≥ 2.1.348> bun tests/e2e/claude-agent-probe.e2e.ts
+//   PROBE_CLAUDE_BIN=<claude ≥ 2.1.345> bun tests/e2e/claude-agent-probe.e2e.ts
 //
 // Get a working Claude Code without touching the global install:
 //   npm install --prefix "$TMPDIR/opencode/cc348" @anthropic-ai/claude-code@2.1.348
@@ -65,10 +65,10 @@ const ver = /(\d+)\.(\d+)\.(\d+)/.exec(
 );
 const tooOld =
   !ver ||
-  Number(ver[1]) * 1e6 + Number(ver[2]) * 1e3 + Number(ver[3]) < 2001348;
+  Number(ver[1]) * 1e6 + Number(ver[2]) * 1e3 + Number(ver[3]) < 2001345;
 if (tooOld) {
   console.error(
-    `[probe] needs Claude Code >= 2.1.348 (PROBE_CLAUDE_BIN=${CLAUDE || "<unset>"}, got ${ver?.[0] ?? "none"})`,
+    `[probe] needs Claude Code >= 2.1.345 (PROBE_CLAUDE_BIN=${CLAUDE || "<unset>"}, got ${ver?.[0] ?? "none"})`,
   );
   process.exit(2);
 }

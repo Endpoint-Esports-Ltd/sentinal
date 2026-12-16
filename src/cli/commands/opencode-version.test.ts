@@ -73,7 +73,7 @@ describe("detectOpenCodeMajor", () => {
 describe("version floor (latest 2.x only)", () => {
   it("pins the minimums", () => {
     expect(MIN_OPENCODE_V2).toBe("2.5.1");
-    expect(MIN_CLAUDE_CODE).toBe("2.1.348");
+    expect(MIN_CLAUDE_CODE).toBe("2.1.345");
   });
   it("compares numerically, ignoring prerelease/build suffixes", () => {
     expect(compareVersions("2.5.1", "2.5.1")).toBe(0);

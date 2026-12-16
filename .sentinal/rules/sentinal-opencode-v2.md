@@ -13,7 +13,7 @@ The floor is one constant, `MIN_OPENCODE_V2` (`src/cli/commands/opencode-version
 `2.5.1`): `sentinal doctor` exits 1 below it, `sentinal install` warns, and the E2E harness
 (`tests/e2e/harness/opencode-v2.ts`) defaults to it. When a new 2.x ships: re-run the V2 E2E and
 the opt-in Claude Agent E2E against it (`OPENCODE_V2_VERSION=<ver>`), bump `MIN_OPENCODE_V2` and
-the `@opencode/plugin` devDependency together. `MIN_CLAUDE_CODE` (`2.1.348`) is the Claude Code
+the `@opencode/plugin` devDependency together. `MIN_CLAUDE_CODE` (`2.1.345`, the lowest verified — the real cutoff lies between 2.1.288 and 2.1.345) is the Claude Code
 floor for the Claude Agent provider (doctor warns; 2.1.287 fails every request). The runtime
 feature checks and the per-session `context`-hook fallback stay: the instruction-entry API is
 experimental and may change within 2.x.
@@ -99,7 +99,7 @@ On V2, Sentinal's standing context reaches the model as **session instruction en
 - **Claude Agent** (OpenCode's built-in `claude-agent` provider) **drops `context`-hook text**;
   entries reach it — the first request's entries end `initialize.appendSystemPrompt`, later changes
   arrive as `<system-update>` parts of the next user message in the same `claude` process.
-  Requires **Claude Code ≥ 2.1.348** (2.1.287 fails "did not report its version").
+  Requires **Claude Code ≥ 2.1.345** (2.1.287 fails "did not report its version").
 - **Prompt cache:** the system prompt is no longer rewritten when progress changes — every request
   is a byte-identical prefix of the next (spike item 8).
 - **Compaction:** entries live in OpenCode's DB and survive manual/auto compaction and server
@@ -177,11 +177,11 @@ unchanged value). Operations of one session are serialized; the map is an LRU of
 bun test src/opencode/engine/ src/opencode/v2/          # EntrySync, context-sync, register units
 bun run build:cli && bun test ./tests/e2e/opencode-v2.e2e.ts   # fake model: entry in system prompt, update/removal notices
 SENTINAL_E2E_CLAUDE_AGENT=1 bun test ./tests/e2e/opencode-v2-claude-agent.e2e.ts   # opt-in, real Claude login
-PROBE_CLAUDE_BIN=<claude ≥ 2.1.348> bun tests/e2e/claude-agent-probe.e2e.ts       # manual probe (no bun:test)
+PROBE_CLAUDE_BIN=<claude ≥ 2.1.345> bun tests/e2e/claude-agent-probe.e2e.ts       # manual probe (no bun:test)
 ```
 
 The Claude Agent E2E is not in the default `e2e` script (needs a real Claude Code login, costs a
-few haiku requests) and skips with a reason when Claude Code < 2.1.348 or not logged in. Install a
+few haiku requests) and skips with a reason when Claude Code < 2.1.345 or not logged in. Install a
 private copy without touching the global one:
 `npm install --prefix "$TMPDIR/opencode/cc348" @anthropic-ai/claude-code@2.1.348`. Both Claude
 tests run `claude` through a wrapper that restores the real `HOME` and unsets `CLAUDE_CONFIG_DIR`,
