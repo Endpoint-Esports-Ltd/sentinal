@@ -1,3 +1,10 @@
+## [1.49.1](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.0...v1.49.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **doctor:** Claude Code floor for Claude Agent is 2.1.345, not 2.1.348 ([43f984e](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/43f984ebc4c81eae018246617b1f967ebcf88b50))
+
 # [1.49.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.48.0...v1.49.0) (2026-12-16)
 
 
