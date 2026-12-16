@@ -126,18 +126,18 @@ describe("runDoctor", () => {
     );
   });
 
-  it("reports Claude Code on a V2 machine and warns (exit 0) below 2.1.348", async () => {
+  it("reports Claude Code on a V2 machine and warns (exit 0) below 2.1.345", async () => {
     const ok = await runDoctor(
-      deps({ claude: "2.1.348", files: { [V2]: bundle("1.48.0") } }),
+      deps({ claude: "2.1.345", files: { [V2]: bundle("1.48.0") } }),
     );
     expect(ok.exitCode).toBe(0);
-    expect(ok.lines).toContain("Claude Code 2.1.348 (Claude Agent: ok)");
+    expect(ok.lines).toContain("Claude Code 2.1.345 (Claude Agent: ok)");
     const old = await runDoctor(
       deps({ claude: "2.1.287", files: { [V2]: bundle("1.48.0") } }),
     );
     expect(old.exitCode).toBe(0);
     expect(old.lines.join("\n")).toContain(
-      "Claude Code 2.1.287 is older than 2.1.348 — Claude Agent requests fail; run `claude update`",
+      "Claude Code 2.1.287 is older than 2.1.345 — Claude Agent requests fail; run `claude update`",
     );
     const none = await runDoctor(deps({ files: { [V2]: bundle("1.48.0") } }));
     expect(none.exitCode).toBe(0);

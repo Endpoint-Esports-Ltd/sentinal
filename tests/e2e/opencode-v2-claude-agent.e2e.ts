@@ -3,10 +3,10 @@
 // Claude Code login and costs ~3 small haiku requests, so it is NOT in the package.json `e2e`
 // script and skips (one skipped test naming the reason) unless:
 //
-//   SENTINAL_E2E_CLAUDE_AGENT=1 [SENTINAL_E2E_CLAUDE_BIN=<claude ≥ 2.1.348>] \
+//   SENTINAL_E2E_CLAUDE_AGENT=1 [SENTINAL_E2E_CLAUDE_BIN=<claude ≥ 2.1.345>] \
 //     bun test ./tests/e2e/opencode-v2-claude-agent.e2e.ts      (after `bun run build:cli`)
 //
-// It also skips when `claude` is missing, older than 2.1.348 ("did not report its version"), or
+// It also skips when `claude` is missing, older than 2.1.345 (MIN_CLAUDE_CODE; 2.1.287 fails "did not report its version"), or
 // `claude auth status` says it is not logged in. A private Claude Code that leaves the global one
 // alone: `npm install --prefix "$TMPDIR/opencode/cc348" @anthropic-ai/claude-code@2.1.348`, then
 // SENTINAL_E2E_CLAUDE_BIN="$TMPDIR/opencode/cc348/node_modules/.bin/claude".
