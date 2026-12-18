@@ -22,6 +22,7 @@ import {
   getSidecarPidPath,
 } from "./paths.js";
 import type { SidecarContext, SidecarStartResult } from "./server.js";
+import { detachKnowledge, flushBeforeStop } from "./knowledge-context.js";
 
 // ─── Session-Aware Lifecycle ─────────────────────────────────────────────────
 
@@ -130,8 +131,11 @@ export function enableSessionAwareShutdown(
     if (opts.onShutdown) {
       opts.onShutdown(reason);
     } else {
-      stopSidecar(result.server, result.ctx, result.httpServer);
-      process.exit(0);
+      // Bounded knowledge flush (≤ 5 s) before the store closes (Phase 5).
+      void flushBeforeStop(result.ctx, () => {
+        stopSidecar(result.server, result.ctx, result.httpServer);
+        process.exit(0);
+      });
     }
   };
 
@@ -232,6 +236,7 @@ export function stopSidecar(
 ): void {
   server.stop(true);
   if (httpServer) httpServer.stop(true);
+  detachKnowledge(ctx);
   ctx.store.close();
 
   // Only clean up files if this process still owns them

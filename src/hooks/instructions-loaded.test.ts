@@ -170,6 +170,8 @@ describe("processInstructionsLoaded", () => {
     expect(opts.query).toBe("Instructions loaded: CLAUDE.md");
     expect(opts.project).toBe("/test/project");
     expect(opts.type).toBe("discovery");
+    // A dedupe lookup, never shown to the model: not a use (Phase 5).
+    expect((opts as { recordUse?: boolean }).recordUse).toBeUndefined();
   });
 
   it("should require EXACT title equality — ranked near-matches do not dedup", async () => {

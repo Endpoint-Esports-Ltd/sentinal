@@ -24,6 +24,14 @@ import {
 } from "./vector-stats.js";
 import { restoreContext } from "../memory/restore.js";
 import type { ObservationType } from "../memory/types.js";
+import { knowledgeClient, knowledgeFor } from "./knowledge-context.js";
+
+/** Ids of the `#<id> [type]` lines a restore rendered (usage, Phase 10). */
+export function renderedIds(markdown: string): number[] {
+  const ids: number[] = [];
+  for (const m of markdown.matchAll(/^#(\d+) \[/gm)) ids.push(Number(m[1]));
+  return ids;
+}
 
 /** Handle the memory routes. Returns null for any other request. */
 export async function handleMemoryRoute(
@@ -94,7 +102,11 @@ async function handleAddObservation(
   // client error signature, an auto-capture source, or a dedupeKey), so every
   // client version's auto-captures collapse server-side. Eligible
   // observations gain `deduplicated` in the response; others are unchanged.
-  const r = ctx.service.addObservationDeduped(input);
+  // A project routed to a knowledge server is written there too (Phase 5).
+  const route = await knowledgeFor(ctx, projectPath);
+  const r = route
+    ? await knowledgeClient(ctx)!.addObservation(route, input)
+    : ctx.service.addObservationDeduped(input);
   return ok(
     r.deduplicable
       ? { ...r.observation, deduplicated: r.deduplicated }
@@ -121,11 +133,21 @@ async function handleRestoreContext(
     : resolveWorkspaceRoot(rawProject.trim());
 
   const semanticQuery = url.searchParams.get("semanticQuery") ?? undefined;
+  const route = await knowledgeFor(ctx, projectPath, workspacePath);
+  if (route) {
+    const r = await knowledgeClient(ctx)!.context(route, {
+      workspace: workspacePath,
+      semanticQuery,
+    });
+    return ok({ hasMemory: r.hasMemory, markdown: r.markdown });
+  }
   const result = await restoreContext(ctx.service, {
     projectPath,
     workspacePath,
     semanticQuery,
   });
+  // Rendered into a session's context = used (Phase 10 carry-over).
+  ctx.service.recordUse(renderedIds(result.markdown));
   return ok({ hasMemory: result.hasMemory, markdown: result.markdown });
 }
 
@@ -138,15 +160,28 @@ async function handleMemorySearch(
     project?: string;
     type?: string;
     limit?: number;
+    recordUse?: boolean;
   }>(req);
   // D3 — reads fail open: blank/absent = all projects; supplied = canonical.
+  const project = normalizeProjectFilter(body.project);
+  const type = body.type as ObservationType | undefined;
+  const limit = body.limit ?? 20;
+  const route = project ? await knowledgeFor(ctx, project) : null;
+  if (route) {
+    // Remote usage of search hits is Phase 6's.
+    return ok(
+      await knowledgeClient(ctx)!.search(route, body.query, { type, limit }),
+    );
+  }
   const results = await ctx.service.search(body.query, {
-    project: normalizeProjectFilter(body.project),
-    type: body.type as ObservationType | undefined,
-    limit: body.limit ?? 20,
+    project,
+    type,
+    limit,
   });
-  // No usage here: hooks (pre-edit-guide, instructions-loaded, the OpenCode
-  // engine) search on their own, so a hit is not a use. Use = memory_get.
+  // Usage only when the caller says the hits are shown to the model
+  // (`recordUse: true` — pre-edit-guide, instructions-loaded, the OpenCode
+  // engine). Use otherwise = memory_get.
+  if (body.recordUse === true) ctx.service.recordUse(results.map((x) => x.id));
   return ok(results);
 }
 
@@ -160,6 +195,8 @@ async function handleMemoryTimeline(
     project?: string;
   }>(req);
   const d = body.depth ?? 5;
+  const remote = await knowledgeClient(ctx)?.timeline(body.anchor, d);
+  if (remote) return ok(remote);
   const project = normalizeProjectFilter(body.project);
   const result = ctx.service.timeline(body.anchor, d, d, project);
   return ok(result);
@@ -170,6 +207,15 @@ async function handleMemoryGet(
   ctx: SidecarContext,
 ): Promise<Response> {
   const body = await readBody<{ ids: number[] }>(req);
+  const client = knowledgeClient(ctx);
+  if (client && body.ids.some((id) => client.owns(id))) {
+    // Handles: the server records their use; local ids are recorded here.
+    const all = await client.get(body.ids);
+    ctx.service.recordUse(
+      all.filter((o) => !client.owns(o.id)).map((o) => o.id),
+    );
+    return ok(all);
+  }
   const observations = ctx.service.getObservations(body.ids);
   ctx.service.recordUse(observations.map((o) => o.id));
   return ok(observations);
@@ -187,6 +233,18 @@ async function handleMemoryUpdate(
     tags?: string[];
     filePaths?: string[];
   }>(req);
+  const client = knowledgeClient(ctx);
+  if (client?.owns(body.id)) {
+    return ok(
+      await client.update(body.id, {
+        title: body.title,
+        content: body.content,
+        type: body.type as ObservationType | undefined,
+        tags: body.tags,
+        filePaths: body.filePaths,
+      }),
+    );
+  }
   // Goes through the SERVICE so the vector embedding is re-indexed too.
   const updated = ctx.service.updateObservation(body.id, {
     title: body.title,
@@ -203,6 +261,9 @@ async function handleMemoryDelete(
   ctx: SidecarContext,
 ): Promise<Response> {
   const body = await readBody<{ id: number }>(req);
+  const client = knowledgeClient(ctx);
+  if (client?.owns(body.id))
+    return ok({ deleted: await client.delete(body.id) });
   // SERVICE delete removes the vector embedding, not just the FTS row.
   const deleted = ctx.service.deleteObservation(body.id);
   return ok({ deleted });

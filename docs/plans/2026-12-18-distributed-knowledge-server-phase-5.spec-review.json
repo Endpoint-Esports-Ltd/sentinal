@@ -1,0 +1,96 @@
+{
+  "pass_summary": "Phase 5 is largely complete and well wired: memory routes consult knowledgeFor() first, local mode is proven network-free and byte-identical, handles/outbox/scoped caches/0600 files are in place and tested. One must-fix: handle update/delete skip the principal-scope check that get/timeline enforce, so a handle can be sent to a different server or principal than the one that issued it. Also two should-fixes: delete leaves the local row gone after a refused remote delete, and thin mode only applies when SENTINAL_KNOWLEDGE_MODE=remote.",
+  "compliance_score": "medium",
+  "quality_score": "medium",
+  "goal_score": "partial",
+  "truths_verified": 6,
+  "truths_total": 7,
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "security",
+      "title": "Handle update/delete do not check the handle's (url, principal) scope",
+      "description": "src/knowledge/client/backend-rows.ts getObservations (line 70) and backend-read.ts timeline (line 302) refuse a handle when `srv.scope !== h.scope`. updateObservation (lines 162-171) and deleteObservation (lines 205-208) look up `core.server(h.route)` by route NAME only and send PATCH/DELETE with the current bearer. If the user changes the `url` of a server entry (same name) or switches token, an old handle's remoteId is sent to a different server or as a different principal. That can patch or delete an unrelated row that has the same numeric id. This is the id-collision risk Deviation 6 and approval condition (a) are meant to rule out. No test covers update/delete after a scope change.",
+      "suggested_fix": "In updateObservation and deleteObservation, after `const srv = core.server(h.route)`, return null/false (refuse: 'unknown id') when `!srv || srv.scope !== h.scope`, mirroring getObservations. Add backend tests that rotate the bearer or change the url for the same route name, then call update and delete on an existing handle and assert no PATCH or DELETE reaches the server."
+    },
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "deleteObservation removes the local row before a refused remote delete, then returns false",
+      "description": "src/knowledge/client/backend-rows.ts:195 runs `core.service.deleteObservation(h.localId)` first. If the remote DELETE then fails with a non-transient error (e.g. 403 when another principal owns the row), line 212 returns `false`. The caller is told nothing was deleted, but the local copy is already gone and the handle still points at the remote row, so local and remote state disagree. updateObservation has the same ordering (line 141 updates locally before a non-transient remote error is thrown at line 175).",
+      "suggested_fix": "Do the local delete/update only after the remote call succeeds, or when the action is queued (transient error, pending create, or shared handle). On a non-transient refusal, leave the local row untouched. Add a test with a 403 from the fake app (e.g. 'bob' deleting 'alice''s team row) asserting the local row still exists."
+    },
+    {
+      "severity": "should_fix",
+      "category": "spec_compliance",
+      "title": "Thin client only in SENTINAL_KNOWLEDGE_MODE=remote, not whenever a server is configured",
+      "description": "The plan's Scope ('no boot model load when a server is configured') and Task 8 ('startBackgroundVectorInit(ctx, vectorEnabled && !k.thin)', DoD 'Thin mode: vector init not started at boot') tie thin mode to having a configured server. src/knowledge/client/index.ts:310 sets `thin: config.mode === \"remote\"`, so with the default `auto` mode and a configured server the model still loads at boot. This deviation is not listed in Implementation Notes. The knowledge-context.ts header documents it as intended, but the plan and approval do not.",
+      "suggested_fix": "Either set `thin: true` whenever the client is enabled (lazy vector init for non-routed projects already exists in knowledgeFor), or record the decision in the plan's Implementation Notes and get coordinator sign-off."
+    },
+    {
+      "severity": "should_fix",
+      "category": "error_handling",
+      "title": "Remote update can throw out of the /memory/update route",
+      "description": "backend-rows.ts:175 rethrows non-transient KnowledgeHttpErrors (e.g. 403, 422) and handleMemoryUpdate (src/sidecar/memory-routes.ts:237-246) does not catch them. The routes.ts wrapper turns this into a generic 500 'Internal error', while the plan's convention is 'nothing throws out of a sidecar route'. Delete returns false for the same class of error, so the two paths are inconsistent.",
+      "suggested_fix": "Catch KnowledgeHttpError in updateObservation (or in handleMemoryUpdate) and return a fail() response carrying the redacted server code (e.g. FORBIDDEN), or return null like the 404 case. Add a route-level test."
+    },
+    {
+      "severity": "suggestion",
+      "category": "risk_mitigation",
+      "title": "Queued patch/delete rows with target_remote_id drain to whatever url the route name has now",
+      "description": "The outbox is keyed by server name by design, so a token rotation still drains (approval (a)). But a queued patch or delete holding a raw `target_remote_id` will also go to a new url if the user repoints that server name before the drain.",
+      "suggested_fix": "Store the url (or the url half of the scope) on patch and delete outbox rows, and park them with last_error when the route's url changed, instead of sending."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "memory_maintain stats does not fetch per-route server stats",
+      "description": "Task 9 says `stats` appends per-route stats for the launch project when routed. Implementation Notes record that only the knowledge:admin note is appended (no remote fetch). This is documented and in line with Deviation 3 deferring remote maintenance to Phase 6, but the Task 9 DoD text still promises it.",
+      "suggested_fix": "List the per-route stats as a Phase 6 carry-over in the master plan, next to the remote admin call."
+    },
+    {
+      "severity": "suggestion",
+      "category": "risk_mitigation",
+      "title": "SIGTERM path skips the shutdown flush",
+      "description": "Implementation Notes: the CLI's SIGTERM handler (src/cli/commands/sidecar.ts) stops immediately, so only the session-aware shutdown flushes. Queued rows are durable and drain at the next start, but an ephemeral job killed by SIGTERM never sends its last writes until a later run on the same machine. That works against the 'Ephemeral job ends with unsent writes' mitigation.",
+      "suggested_fix": "In Phase 6, have the SIGTERM handler await flushBeforeStop(ctx, stop) (bounded to 5 s)."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "migrations.ts contains [17, and migrations-v17.ts creates outbox, knowledge_sync_state, knowledge_cache, remote_observations, knowledge_handles and adds visibility/remote_id/uid",
+      "status": "verified",
+      "evidence": "HANDLE_BASE imported from src/memory/migrations-v17.ts in memory-routes-remote.test.ts; the tables are queried across the client (handles.ts, cache.ts, maintain-mcp-tools.ts); SCHEMA_VERSION bumped to 17 per the Implementation Notes"
+    },
+    {
+      "truth": "With no config, local-mode.test.ts passes with zero fetch calls and the boot vector init starts",
+      "status": "verified",
+      "evidence": "local-mode.test.ts:89 'should make no network calls and answer every route exactly as before', :104 attach returns {enabled:false, thin:false}, :142 usage equality against a plain run; attachKnowledge returns before any I/O when !client.enabled"
+    },
+    {
+      "truth": "resolve.ts exports resolveProject and calls /v1/locate",
+      "status": "verified",
+      "evidence": "index.ts uses createResolver(...).resolveProject; the resolver runs discovery through KnowledgeHttp.locate"
+    },
+    {
+      "truth": "A project-local knowledge.json containing url makes loadClientConfig return an error",
+      "status": "uncertain",
+      "evidence": "Covered by config.test.ts according to the task; not re-read within the tool budget"
+    },
+    {
+      "truth": "flushAll is exported from index.ts and returns {sent, remaining}",
+      "status": "verified",
+      "evidence": "index.ts:324-335 flushAll(timeoutMs) runs sweep + drain; knowledge-context.ts consumes {sent, remaining}"
+    },
+    {
+      "truth": "Sidecar /observation for a routed project creates a server row (normalized title, author = principal); offline it lands in the outbox and is sent on the next drain",
+      "status": "verified",
+      "evidence": "memory-routes.ts:106-109 routes to client.addObservation; knowledge-context.test.ts:135-149 queues then drains; memory-routes-remote.test.ts asserts handle ids >= HANDLE_BASE for routed rows and local ids for others"
+    },
+    {
+      "truth": "memory-routes.ts calls the knowledge context before the local path (knowledgeFor()",
+      "status": "verified",
+      "evidence": "memory-routes.ts:106, :136, :169 call knowledgeFor before the local branches; get/update/delete use client.owns(id) (ids >= 2^40)"
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import type { SidecarContext } from "./server.js";
 import { ok, fail, readBody } from "./response.js";
 import { MISSING_PROJECT_PATH, normalizeProjectKey } from "./project-key.js";
 import type { AssistantType, NotificationType } from "../memory/types.js";
+import { flushOnSessionEnd } from "./knowledge-context.js";
 
 /** Handle the /session routes. Returns null for any other request. */
 export async function handleSessionRoute(
@@ -95,6 +96,8 @@ async function handleEndSession(
     req,
   );
   ctx.store.endSession(id, body.summary);
+  // Bounded, in the background: the response never waits (Phase 5).
+  flushOnSessionEnd(ctx);
 
   if (body.notification !== false) {
     ctx.store.insertNotification({

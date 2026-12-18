@@ -10,6 +10,7 @@ import {
   getFetchHint,
   transitionTddState,
   resolveProjectRoot,
+  getPreEditGuide,
 } from "./helpers.js";
 // Via the barrel: this directory must not name the SQLite store module.
 import { MemoryStore } from "../../index.js";
@@ -29,6 +30,32 @@ describe("getGrepHint", () => {
   it("should return null for specific patterns", () => {
     expect(getGrepHint("useState")).toBeNull();
     expect(getGrepHint("class AppComponent")).toBeNull();
+  });
+});
+
+describe("getPreEditGuide", () => {
+  it("should ask the sidecar to record use of the hits it shows", async () => {
+    const seen: Array<{ recordUse?: boolean }> = [];
+    const hint = await getPreEditGuide(
+      {
+        memorySearch: async (q) => {
+          seen.push(q);
+          return [
+            {
+              id: 1,
+              title: "decision about x",
+              type: "decision",
+              timestamp: 0,
+              filePaths: ["src/x.ts"],
+            },
+          ];
+        },
+      },
+      "/repo/src/x.ts",
+      "/repo",
+    );
+    expect(hint).toContain("decision about x");
+    expect(seen[0]?.recordUse).toBe(true);
   });
 });
 

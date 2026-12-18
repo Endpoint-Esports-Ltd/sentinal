@@ -73,6 +73,7 @@ import {
   vectorSearchEnabled,
 } from "./vector-init.js";
 import type { VectorSearchState } from "./vector-init.js";
+import { attachKnowledge } from "./knowledge-context.js";
 
 export interface SidecarContext {
   store: MemoryStore;
@@ -218,6 +219,10 @@ export async function startSidecar(
     }
   }
 
+  // Knowledge client (Phase 5): nothing attached without a configured
+  // server. Thin mode defers local vector init to the first local project.
+  const knowledge = attachKnowledge(ctx, { vectorEnabled });
+
   const fetchHandler = async (req: Request) => {
     touchActivity();
     const retireResponse = await handleRetireRequest(req, ctx);
@@ -263,7 +268,7 @@ export async function startSidecar(
       });
       ctx.httpPort = httpServer.port;
       writeFileSync(getSidecarPortPath(), String(httpServer.port), "utf-8");
-      startBackgroundVectorInit(ctx, vectorEnabled);
+      startBackgroundVectorInit(ctx, vectorEnabled && !knowledge.thin);
       scheduleStartupDecay(store);
       return { server, httpServer, ctx, transport: "unix" };
     } catch {
@@ -280,7 +285,7 @@ export async function startSidecar(
   });
   ctx.httpPort = server.port;
   writeFileSync(getSidecarPortPath(), String(server.port), "utf-8");
-  startBackgroundVectorInit(ctx, vectorEnabled);
+  startBackgroundVectorInit(ctx, vectorEnabled && !knowledge.thin);
   scheduleStartupDecay(store);
   return { server, ctx, transport: "http" };
 }

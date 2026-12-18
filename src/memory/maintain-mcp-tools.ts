@@ -21,12 +21,77 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import type { Database } from "bun:sqlite";
 import { MemoryStore } from "./store.js";
 import { VectorStore, loadCustomSqlite } from "./vector-store.js";
 import { EmbeddingService } from "./embeddings.js";
 import { mcpText } from "../mcp/helpers.js";
 import { requiredEnum } from "../utils/schema.js";
 import { decayQualityScores } from "./maintenance.js";
+
+/**
+ * Projects routed to a knowledge server (V17 `knowledge_sync_state`): their
+ * rows are the server's to maintain, so local decay/prune never touch them.
+ * Empty in local mode (and before V17), which leaves behaviour unchanged.
+ */
+function routedProjects(db: Database): { paths: string[]; routes: string[] } {
+  try {
+    const rows = db
+      .prepare("SELECT DISTINCT project_path, route FROM knowledge_sync_state")
+      .all() as Array<{ project_path: string; route: string }>;
+    return {
+      paths: [...new Set(rows.map((r) => r.project_path))],
+      routes: [...new Set(rows.map((r) => r.route))],
+    };
+  } catch {
+    return { paths: [], routes: [] };
+  }
+}
+
+function serverNote(routes: string[]): string {
+  return routes.length === 0
+    ? ""
+    : `\n\nRows of projects routed to a knowledge server were left untouched. Server-side maintenance for ${routes.join(", ")} requires knowledge:admin on the server.`;
+}
+
+const ROLLBACK = new Error("dry-run rollback");
+
+/** `decayQualityScores` with routed rows restored (exact counts, dry run too). */
+function decayExcluding(
+  store: MemoryStore,
+  paths: string[],
+  dryRun: boolean,
+): { decayed: number; updated: number } {
+  if (paths.length === 0) return decayQualityScores(store, { dryRun });
+  const db = store.getRawDb();
+  const marks = paths.map(() => "?").join(",");
+  let out = { decayed: 0, updated: 0 };
+  try {
+    db.transaction(() => {
+      const snap = db
+        .prepare(
+          `SELECT id, quality_score FROM observations WHERE project_path IN (${marks})`,
+        )
+        .all(...paths) as Array<{ id: number; quality_score: number }>;
+      const r = decayQualityScores(store, { dryRun: false });
+      const restore = db.prepare(
+        "UPDATE observations SET quality_score = ? WHERE id = ? AND quality_score != ?",
+      );
+      let restored = 0;
+      for (const s of snap) {
+        restored += restore.run(s.quality_score, s.id, s.quality_score).changes;
+      }
+      out = {
+        decayed: r.decayed - restored,
+        updated: dryRun ? 0 : r.updated - restored,
+      };
+      if (dryRun) throw ROLLBACK;
+    })();
+  } catch (e) {
+    if (e !== ROLLBACK) throw e;
+  }
+  return out;
+}
 
 // --- Maintain ---
 
@@ -94,12 +159,18 @@ function runMaintainAction(
 ): ReturnType<typeof mcpText> {
   const dryRun = dry_run ?? false;
   const db = store.getRawDb();
+  const routed = routedProjects(db);
+  const note = serverNote(routed.routes);
+  const notRouted =
+    routed.paths.length === 0
+      ? ""
+      : ` AND project_path NOT IN (${routed.paths.map(() => "?").join(",")})`;
 
   if (action === "decay") {
-    const result = decayQualityScores(store, { dryRun });
+    const result = decayExcluding(store, routed.paths, dryRun);
     const prefix = dryRun ? "[DRY RUN] " : "";
     return mcpText(
-      `${prefix}Quality decay complete: ${result.decayed} observations would decay, ${result.updated} updated.`,
+      `${prefix}Quality decay complete: ${result.decayed} observations would decay, ${result.updated} updated.${note}`,
     );
   }
 
@@ -109,11 +180,11 @@ function runMaintainAction(
     if (dryRun) {
       const row = db
         .prepare(
-          "SELECT COUNT(*) as count FROM observations WHERE quality_score < ?",
+          `SELECT COUNT(*) as count FROM observations WHERE quality_score < ?${notRouted}`,
         )
-        .get(threshold) as { count: number };
+        .get(threshold, ...routed.paths) as { count: number };
       return mcpText(
-        `[DRY RUN] Would prune ${row.count} observations with quality_score < ${threshold}.`,
+        `[DRY RUN] Would prune ${row.count} observations with quality_score < ${threshold}.${note}`,
       );
     }
 
@@ -121,8 +192,10 @@ function runMaintainAction(
     // observation's vector rows are removed with it (M6a) — a raw DELETE
     // here would orphan rows in `observation_vectors`.
     const doomed = db
-      .prepare("SELECT id FROM observations WHERE quality_score < ?")
-      .all(threshold) as { id: number }[];
+      .prepare(
+        `SELECT id FROM observations WHERE quality_score < ?${notRouted}`,
+      )
+      .all(threshold, ...routed.paths) as { id: number }[];
     const pruned = store.deleteObservationsByIds(doomed.map((r) => r.id));
     const countAfter = (
       db.prepare("SELECT COUNT(*) as count FROM observations").get() as {
@@ -131,7 +204,7 @@ function runMaintainAction(
     ).count;
 
     return mcpText(
-      `Pruned ${pruned} observations with quality_score < ${threshold}. ${countAfter} remaining.`,
+      `Pruned ${pruned} observations with quality_score < ${threshold}. ${countAfter} remaining.${note}`,
     );
   }
 
@@ -157,5 +230,5 @@ function runMaintainAction(
   }
   lines.push("", `**Total:** ${total} observations`);
 
-  return mcpText(lines.join("\n"));
+  return mcpText(lines.join("\n") + note);
 }

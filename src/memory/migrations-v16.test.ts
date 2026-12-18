@@ -140,7 +140,7 @@ function vocabCount(d: Database, table: string): number {
 
 describe("migrateV16 via runMigrations", () => {
   it("SCHEMA_VERSION is 16", () => {
-    expect(DB_CONSTANTS.SCHEMA_VERSION).toBe(16);
+    expect(DB_CONSTANTS.SCHEMA_VERSION).toBeGreaterThanOrEqual(16);
   });
 
   it("a fresh DB reaches V16 with the retrieval schema", () => {

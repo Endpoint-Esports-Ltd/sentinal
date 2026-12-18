@@ -179,6 +179,7 @@ interface SidecarLike {
     query: string;
     project: string;
     limit: number;
+    recordUse?: boolean;
   }): Promise<
     Array<{
       id: number;
@@ -205,6 +206,7 @@ export async function getPreEditGuide(
       query: basename,
       project: projectRoot,
       limit: 10,
+      recordUse: true,
     });
 
     const relevant = results.filter((r) =>

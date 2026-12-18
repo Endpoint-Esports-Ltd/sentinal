@@ -82,6 +82,8 @@ export abstract class SidecarRoutesMemory extends SidecarRoutesBase {
     project?: string;
     type?: string;
     limit?: number;
+    /** The hits are shown to the model: count them as used (old sidecars ignore it). */
+    recordUse?: boolean;
   }): Promise<any[]> {
     return this.post("/memory/search", opts);
   }
