@@ -50,3 +50,8 @@ Wave: 4
   - Zitadel setup: project, roles → scopes/namespaces, and service users for agents.
 
 - **Carry-over from Phase 2:** document and default the HA topology with separate `--role api` and `--role embed` replicas (compose and Helm). A combined replica's search p99 rises about 10x while embedding.
+
+- **Carry-over from Phase 4 plan approval:**
+  - Schedule the recall canary as a Helm CronJob (and a compose example) running `sentinal knowledge-server canary`, which exits 1 below recall@10 0.95. Its gauges are on `/metrics`; add an alert rule example.
+  - Link or merge `src/knowledge/server/HA.md` (Phase 4: measured p99 for combined vs split api/embed replicas) into `docs/knowledge-server-operations.md`.
+  - `/metrics` binds to loopback by default (`METRICS=loopback|public|off`); configure the scrape path in Helm accordingly.
