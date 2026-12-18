@@ -1,0 +1,82 @@
+{{- /*
+Migrations (owner role, under a Postgres advisory lock, so concurrent runs
+serialize). External DB: a pre-install/pre-upgrade hook, so the schema is
+current before any new pod starts. Bundled dev DB: a plain Job (the database
+does not exist before install, and a post-install hook would deadlock
+`helm install --wait`); the pods' wait-for-migrations init container covers
+the ordering either way.
+*/}}
+{{- if .Values.migrate.enabled }}
+{{- $bundled := .Values.postgresql.bundled.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  {{- if $bundled }}
+  name: {{ include "sk.fullname" . }}-migrate-r{{ .Release.Revision }}
+  {{- else }}
+  name: {{ include "sk.fullname" . }}-migrate
+  {{- end }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  {{- if not $bundled }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  {{- if $bundled }}
+  ttlSecondsAfterFinished: 3600
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "sk.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "sk.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "sk.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate"]
+          env:
+            {{- if $bundled }}
+            - name: KNOWLEDGE_OWNER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sk.devPgName" . }}
+                  key: owner-password
+            - name: SENTINAL_KNOWLEDGE_SERVER_MIGRATE_DATABASE_URL
+              value: "postgres://sentinal_owner:$(KNOWLEDGE_OWNER_DB_PASSWORD)@{{ include "sk.devPgName" . }}:5432/sentinal"
+            {{- else }}
+            - name: SENTINAL_KNOWLEDGE_SERVER_MIGRATE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.migrate.existingSecret | default (printf "%s-migrate" (include "sk.fullname" .)) }}
+                  key: migrate-database-url
+            {{- end }}
+            - name: SENTINAL_KNOWLEDGE_SERVER_APP_ROLE
+              value: {{ .Values.database.appRole | quote }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

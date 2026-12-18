@@ -1,0 +1,10 @@
+# Declarative namespaces: <tenant> <namespace> [--project <pid>]... [--origin <glob>]...
+# Applied by the `namespaces` service (sentinal-apply-namespaces). Rules only
+# auto-assign UNASSIGNED projects; they never move an assigned one.
+#
+# Tokens-only setups use the `default` tenant. With OIDC (Zitadel) the tenant
+# is the org id from the `knowledge_tenant` claim — replace `default` below.
+#
+# One server, two namespaces: Endpoint's repositories and HCD's.
+default endpoint --origin github.com/endpoint-esports-ltd/*
+default hcd

@@ -1,0 +1,70 @@
+{
+  "review_summary": "The plan covers every binding Scope item and Phase 2/4 carry-over (split topology default, embed defaults, grace > DRAIN_MS+15s, WRITE_TIMEOUT_MS, METRICS loopback, canary CronJob + alert, HA.md link, Zitadel Action + OIDC_SUBJECT_GRANTS_FILE, app-role namespaces Job, load re-run without pruning). The file constraints are respected. Config and CLI claims checked against the code are correct: env names, `migrate --status`, METRICS modes, STOP_GRACE_MS=15000, WRITE_TIMEOUT 30000, and the app role's SELECT on schema_migrations. The main risks are in the Helm hook ordering, the canary alert metric, read-only filesystem and volume ownership, and a few unverified CI assumptions.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Bundled dev Postgres: post-install migrate Job deadlocks under `helm install --wait`",
+      "description": "Task 4 says: when `postgresql.bundled.enabled`, migrate is `post-install,pre-upgrade` and 'App pods always run an init container `migrate --status` loop (bounded)'. With `--wait`/`--atomic`, which most operators and CI use, Helm waits for the pods to be Ready before it runs post-install hooks. The pods wait in their init container for a migration that only runs after they are Ready. Helm times out or the bounded loop fails, and the install rolls back. Without `--wait` it works, but the plan does not say so or test it.",
+      "suggested_fix": "For the bundled dev DB, run migrations in an init container of the api pods themselves, or as a plain non-hook Job that pods wait on, instead of a post-install hook. Otherwise, document 'no --wait with bundled.enabled' and assert it in helm.test.ts. Also make the init container loop unbounded, or long enough that a crash-loop recovers on its own."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Init container `migrate --status` must use the app-role DATABASE_URL, not the migrate Secret",
+      "description": "The owner URL lives in `secret-migrate.yaml` as a hook with `hook-succeeded` deletion. If the pods' `migrate --status` init container references that Secret, pods fail to start after the hook completes. The code supports the app URL: `requireDatabaseUrl(cfg, 'migrate')` falls back to DATABASE_URL (config.ts:189), and schema.ts:210 grants `SELECT ON schema_migrations` to the app role. The plan never says which URL the init container uses.",
+      "suggested_fix": "State in Task 4 that the init container sets only SENTINAL_KNOWLEDGE_SERVER_DATABASE_URL (the app Secret) and never MIGRATE_DATABASE_URL. Assert in helm.test.ts that no non-hook pod references the migrate Secret."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Canary alert on `sentinal_recall_canary_pass == 0` never fires in the default setup",
+      "description": "The plan's own context says the `sentinal_recall_canary*` gauges exist only 'when a server runs `CANARY_INTERVAL_MS`'. The CronJob runs the one-shot `canary` CLI, which exports no metrics. In addition, `/metrics` is loopback with no scrape by default. An alert keyed on that gauge is therefore silent in the shipped default, which is misleading for the binding 'alert rule example'.",
+      "suggested_fix": "Make the primary alert the CronJob failure: `kube_job_status_failed{job_name=~\"<release>-canary.*\"} > 0`, or kube_cronjob last-successful-time staleness. Render the gauge-based rule only when `canary.inProcess.intervalMs` sets CANARY_INTERVAL_MS and metrics scraping is enabled. Document both in the ops guide."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "`readOnlyRootFilesystem` / compose `read_only: true` not verified in the spike",
+      "description": "Spike 2 verified a root-owned read-only `/opt`, not a read-only root filesystem. A Bun `--compile` binary, onnxruntime, or transformers may need a writable `/tmp` or `$HOME` (uid 10001 has a home created by useradd). Task 1 DoD 'Container runs with `--read-only`' is the first test of this. A failure would be found only after compose and Helm are built on top.",
+      "suggested_fix": "Have image-offline-check.sh run `serve` with `--read-only --tmpfs /tmp`. Mount an emptyDir at /tmp in Helm and tmpfs in compose by default. Set HOME/TMPDIR explicitly in the Dockerfile."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "Compose `secrets` named volume is root-owned, so the uid 10001 `tokens create` cannot write",
+      "description": "Task 2: 'scripts/create-token.sh runs the image's `tokens create` into the `secrets` volume (`/secrets/tokens.json`)'. A fresh Docker named volume is root:root 0755 unless the image path already exists with other ownership. The token file is also written 0600 by the creating uid, so only that uid can read it.",
+      "suggested_fix": "Create `/secrets` owned by 10001 in the image, so new volumes inherit its ownership, or add a one-shot init service that chowns it. Assert in compose-smoke that api can read tokens.json written by create-token.sh."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Release chaining relies on an unverified `version` output from semantic-release",
+      "description": "Task 5: 'the `release` job exposes `version` (tag at `HEAD` after semantic-release)'. The existing release.yml was not checked for how semantic-release runs (CLI vs action), whether HEAD carries the new tag in the job's checkout after `@semantic-release/git`, or whether a 'no release' run yields an empty value. A wrong value would either publish the image under the previous version or never trigger.",
+      "suggested_fix": "Compute the output explicitly with `git fetch --tags && git describe --exact-match --tags HEAD || true` after semantic-release. Assert in workflows.test.ts that the `image` job is gated on a non-empty value. Note that `push:` on main in deploy.yml must not also publish."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "HPA enabled by default and Deployment `replicas` conflict",
+      "description": "`api.replicaCount: 2` plus an HPA enabled by default: if the Deployment template still sets `replicas`, every `helm upgrade` resets the HPA-scaled count.",
+      "suggested_fix": "Omit `spec.replicas` when `autoscaling.enabled`, and use the HPA's `minReplicas` (schema minimum 2) as the HA floor. Assert this in helm.test.ts."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "Keep `templates/.prettierrc.json` out of the packaged chart",
+      "description": "The nested Prettier config would ship inside `helm package`, and `helm lint` may warn about non-template files in templates/.",
+      "suggested_fix": "Add `templates/.prettierrc.json` to `.helmignore`. Check the Prettier `requirePragma` behaviour before writing templates, since the assumption has a fallback."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "Load re-run DoD: record server-side vs k6 latencies explicitly",
+      "description": "Pre-mortem 3 notes the risk that k6 through Caddy measures the LB rather than the server. The DoD only requires a per-SLO pass/fail table. The cpuset defaults also assume a 10-vCPU Docker VM.",
+      "suggested_fix": "Have run.sh fail fast when the Docker VM has fewer CPUs than the cpusets need. Include the server-side histogram p95/p99 next to k6's numbers in the ops-guide table for each SLO. Keep the targets unchanged, as decided."
+    }
+  ]
+}

@@ -1,0 +1,264 @@
+name: Deploy
+
+# Knowledge-server deployment checks (Phase 7): the Helm chart, the compose
+# stack and the image (built natively on amd64 and arm64, started with no
+# network egress). Also called by release.yml after a release to build — and,
+# only when the repository variable KNOWLEDGE_IMAGE_PUSH is 'true', push — the
+# multi-arch image to ghcr.io. No job here reads a repository secret: pushes
+# use the run's own token.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "src/knowledge/**"
+      - "src/retrieval/**"
+      - "src/memory/setup-v3.ts"
+      - "src/memory/native-deps.ts"
+      - "src/cli/**"
+      - "scripts/build-opencode.mjs"
+      - "scripts/embed-assets.mjs"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/deploy.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "src/knowledge/**"
+      - "src/retrieval/**"
+      - "src/memory/setup-v3.ts"
+      - "src/memory/native-deps.ts"
+      - "src/cli/**"
+      - "scripts/build-opencode.mjs"
+      - "scripts/embed-assets.mjs"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version (image tag), e.g. 1.50.0
+        type: string
+        required: true
+      push:
+        description: Push the multi-arch image to ghcr.io
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.workflow }}-${{ github.ref }}-${{ inputs.version || 'ci' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HELM_VERSION: v3.19.0
+
+jobs:
+  chart:
+    name: Chart and compose checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A release builds the commit semantic-release tagged, not the pushed one.
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.10
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - run: bun install --frozen-lockfile
+
+      - name: helm lint
+        run: |
+          set -eu
+          chart=deploy/helm/sentinal-knowledge
+          base=(--set database.existingSecret=knowledge-db --set migrate.existingSecret=knowledge-migrate)
+          helm lint "$chart" --strict "${base[@]}"
+          for f in "$chart"/examples/*.yaml; do
+            helm lint "$chart" --strict "${base[@]}" -f "$f"
+          done
+          helm lint "$chart" --strict --set postgresql.bundled.enabled=true
+
+      - name: helm template | kubeconform
+        run: |
+          set -eu
+          chart=deploy/helm/sentinal-knowledge
+          base=(--set database.existingSecret=knowledge-db --set migrate.existingSecret=knowledge-migrate)
+          {
+            helm template ci "$chart" "${base[@]}"
+            helm template ci "$chart" --set postgresql.bundled.enabled=true
+            helm template ci "$chart" "${base[@]}" -f "$chart/examples/values-external-pg.yaml" \
+              -f "$chart/examples/values-namespaces.yaml" \
+              --set api.autoscaling.enabled=true --set embed.autoscaling.enabled=true \
+              --set canary.enabled=true \
+              --set "canary.targets[0]=default/pid1_$(printf 'a%.0s' $(seq 64))"
+          } > rendered.yaml
+          docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary \
+            -ignore-missing-schemas -kubernetes-version 1.31.0 - < rendered.yaml
+
+      - name: docker compose config
+        working-directory: deploy/compose
+        env:
+          KNOWLEDGE_DOMAIN: knowledge.example.com
+          KNOWLEDGE_OIDC_ISSUER: https://idp.example.com
+          KNOWLEDGE_OIDC_AUDIENCE: "000000000000000000"
+        run: |
+          set -eu
+          for overlay in compose.yaml compose.tls.yaml compose.oidc.yaml; do
+            files=(-f compose.yaml)
+            [ "$overlay" = compose.yaml ] || files+=(-f "$overlay")
+            docker compose -p phase7-config --env-file .env.example \
+              "${files[@]}" --profile canary --profile tools config -q
+          done
+
+      - name: bun test deploy/tests
+        env:
+          SENTINAL_TEST_DEPLOY: "1"
+        run: >-
+          bun test deploy/tests/dockerfile.test.ts deploy/tests/compose.test.ts
+          deploy/tests/helm.test.ts deploy/tests/workflows.test.ts
+          deploy/tests/load-overlay.test.ts deploy/tests/ops-doc.test.ts
+
+  image:
+    name: Image (${{ matrix.arch }}) — offline readiness + compose smoke
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      IMAGE: phase7-sentinal-knowledge:ci-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A release builds the commit semantic-release tagged, not the pushed one.
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+
+      - name: docker build
+        run: >-
+          docker build -f deploy/docker/Dockerfile
+          --build-arg VERSION=${{ inputs.version || '0.0.0-ci' }}
+          -t "$IMAGE" .
+
+      - name: Offline readiness (internal network, read-only rootfs)
+        run: bash deploy/scripts/image-offline-check.sh "$IMAGE"
+
+      - name: Compose smoke
+        run: bash deploy/scripts/compose-smoke.sh
+
+      - name: Nothing left behind
+        if: always()
+        run: |
+          left=$( { docker ps -a --format '{{.Names}}'; docker network ls --format '{{.Name}}'; docker volume ls --format '{{.Name}}'; } | grep '^phase7-' || true)
+          if [ -n "$left" ]; then echo "left behind: $left"; exit 1; fi
+
+  # --- release only (workflow_call with push: true) ---------------------------
+  publish:
+    name: Push ${{ matrix.platform }} by digest
+    needs: [chart, image]
+    if: ${{ inputs.push }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A release builds the commit semantic-release tagged, not the pushed one.
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+
+      - name: Image name (lowercase)
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sentinal-knowledge" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: VERSION=${{ inputs.version }}
+          labels: org.opencontainers.image.version=${{ inputs.version }}
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Record digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  manifest:
+    name: Multi-arch manifest ${{ inputs.version }}
+    needs: publish
+    if: ${{ inputs.push }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: docker buildx imagetools create
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sentinal-knowledge"
+          refs=()
+          for d in *; do refs+=("$image@sha256:$d"); done
+          docker buildx imagetools create -t "$image:$VERSION" -t "$image:latest" "${refs[@]}"
+          docker buildx imagetools inspect "$image:$VERSION"

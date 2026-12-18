@@ -1,0 +1,72 @@
+{{- /* Prometheus Operator objects (CRDs must exist when enabled). */}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "sk.fullname" . }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "sk.selectorLabels" . | nindent 6 }}
+      sentinal.io/metrics: "true"
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+{{- end }}
+{{- if .Values.metrics.prometheusRule.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "sk.fullname" . }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: sentinal-knowledge
+      rules:
+        - alert: SentinalKnowledgeApiUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="{{ include "sk.fullname" . }}-api"} < 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: No knowledge-server api replica is available.
+        {{- if .Values.canary.enabled }}
+        # The CronJob exits 1 below recall@10 0.95 (needs kube-state-metrics).
+        - alert: SentinalKnowledgeRecallCanaryFailed
+          expr: kube_job_status_failed{namespace="{{ .Release.Namespace }}", job_name=~"{{ include "sk.fullname" . }}-canary-.*"} > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: The knowledge-server recall canary failed (recall@10 below 0.95, or the run failed).
+            description: Check the canary Job's log; ANN recall below 0.95 means raising EF_SEARCH or reindexing.
+        {{- end }}
+        {{- if and .Values.canary.inProcess.enabled .Values.metrics.serviceMonitor.enabled }}
+        # The in-process canary's gauges (embed replica /metrics).
+        - alert: SentinalKnowledgeRecallBelowFloor
+          expr: min(sentinal_recall_canary_pass{namespace="{{ .Release.Namespace }}"}) == 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: The in-process recall canary is below recall@10 0.95.
+        - alert: SentinalKnowledgeRecallCanaryStale
+          expr: time() - max(sentinal_recall_canary_last_run_timestamp_seconds{namespace="{{ .Release.Namespace }}"}) > {{ div (mul .Values.canary.inProcess.intervalMs 2) 1000 }}
+          for: 10m
+          labels:
+            severity: info
+          annotations:
+            summary: The in-process recall canary has not run for two intervals.
+        {{- end }}
+{{- end }}

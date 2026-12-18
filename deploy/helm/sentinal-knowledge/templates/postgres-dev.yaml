@@ -1,0 +1,147 @@
+{{- /*
+DEV ONLY: single-replica pgvector, no HA, no backups. Passwords are
+generated once and kept across upgrades (lookup). Production uses an external
+HA Postgres (CloudNativePG, RDS) — see values.yaml `database`.
+*/}}
+{{- if .Values.postgresql.bundled.enabled }}
+{{- $name := include "sk.devPgName" . }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-dev
+    sentinal.io/dev-only: "true"
+type: Opaque
+data:
+  {{- range $key := list "postgres-password" "owner-password" "app-password" }}
+  {{- if and $existing (index $existing.data $key) }}
+  {{ $key }}: {{ index $existing.data $key }}
+  {{- else }}
+  {{ $key }}: {{ randAlphaNum 32 | b64enc }}
+  {{- end }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-init
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-dev
+    sentinal.io/dev-only: "true"
+data:
+  10-sentinal.sh: |
+    #!/bin/sh
+    # Owner + app roles (NOBYPASSRLS), the database and pgvector.
+    set -eu
+    psql -v ON_ERROR_STOP=1 --username postgres \
+      -v owner_pw="$KNOWLEDGE_OWNER_DB_PASSWORD" \
+      -v app_pw="$KNOWLEDGE_APP_DB_PASSWORD" \
+      -v app_role={{ .Values.database.appRole }} <<'SQL'
+    CREATE ROLE sentinal_owner LOGIN PASSWORD :'owner_pw';
+    CREATE ROLE :"app_role" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'app_pw';
+    CREATE DATABASE sentinal OWNER sentinal_owner;
+    \connect sentinal
+    CREATE EXTENSION IF NOT EXISTS vector;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-dev
+    sentinal.io/dev-only: "true"
+spec:
+  selector:
+    {{- include "sk.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-dev
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-dev
+    sentinal.io/dev-only: "true"
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "sk.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: postgres-dev
+  template:
+    metadata:
+      labels:
+        {{- include "sk.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres-dev
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: {{ .Values.postgresql.bundled.image }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}
+                  key: postgres-password
+            - name: KNOWLEDGE_OWNER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}
+                  key: owner-password
+            - name: KNOWLEDGE_APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}
+                  key: app-password
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "sentinal"]
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources:
+            {{- toYaml .Values.postgresql.bundled.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: {{ $name }}-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgresql.bundled.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgresql.bundled.storage }}
+{{- end }}

@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sk.fullname" . }}
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+    sentinal.io/metrics: "true"
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "sk.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+---
+# Embed replicas serve only /healthz, /readyz and /metrics: this Service exists
+# for scraping (ServiceMonitor) and diagnostics, never for clients.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sk.fullname" . }}-embed
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+    sentinal.io/metrics: "true"
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sk.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+  ports:
+    - name: http
+      port: {{ .Values.server.port }}
+      targetPort: http

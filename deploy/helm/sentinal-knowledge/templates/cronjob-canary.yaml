@@ -1,0 +1,56 @@
+{{- /*
+Recall canary: HNSW vs exact recall@10 for each target; the Job fails (exit 1)
+below 0.95, which the PrometheusRule alerts on (kube-state-metrics).
+*/}}
+{{- if .Values.canary.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sk.fullname" . }}-canary
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: canary
+spec:
+  schedule: {{ .Values.canary.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "sk.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: canary
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "sk.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: canary
+              image: {{ include "sk.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: ["canary"]
+              env:
+                {{- include "sk.dbEnv" . | nindent 16 }}
+                - name: SENTINAL_KNOWLEDGE_SERVER_CANARY_TARGETS
+                  value: {{ join "," .Values.canary.targets | quote }}
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              resources:
+                {{- toYaml .Values.canary.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+{{- end }}

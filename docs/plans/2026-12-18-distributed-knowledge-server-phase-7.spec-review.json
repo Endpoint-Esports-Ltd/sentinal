@@ -1,0 +1,105 @@
+{
+  "summary": "Phase 7 deploy artifacts are present, substantive and wired, and the binding conditions (a)-(d) hold in the code reviewed. (a) The ops guide labels the run 'isolated cpusets on one host (10-vCPU Docker VM), not dedicated hardware', has a per-SLO PASS/FAIL table, and leaves both the dedicated-hardware measurement and search pruning open. (b) Pushing is gated by the KNOWLEDGE_IMAGE_PUSH variable, every action is pinned to a full SHA, packages: write is granted only to the publish/manifest jobs (and the caller job), and no PR-triggered job reads secrets. (c) The chart has no default credentials; the dev Postgres is generated with lookup, marked DEV ONLY and off by default; HPA is off; embed defaults to threads 0 / poll 100; and sk.validate fails rendering when grace <= ceil(drainMs/1000)+15, with a render test for it. (d) Both scripts clean up only phase7-prefixed resources through an EXIT trap, and CI asserts nothing is left behind. No must-fix issues. Limitation: the shell tool was denied in this review session, so `git diff 3331b00..HEAD`, `bun test deploy/tests` and the src/** / tests/load/** unchanged check were NOT run by the reviewer. They were assessed from file contents only and should be confirmed by the coordinator.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "must_fix": [],
+  "should_fix": [
+    {
+      "title": "Release image is built from the pre-release commit, not the tagged release commit",
+      "file": ".github/workflows/deploy.yml",
+      "detail": "When release.yml calls deploy.yml, every actions/checkout in the image/publish jobs uses the default ref (github.sha of the push). semantic-release with @semantic-release/git then creates a new commit (the version bump, CHANGELOG, plugin.json bake) and tags it v<version>. The pushed image ghcr.io/.../sentinal-knowledge:<version> therefore contains the parent commit's tree, with VERSION passed only as a build arg. Today the source differs only in version files, but the image does not reproduce from the tag it is named after.",
+      "fix": "In the image and publish jobs, check out the tag when called from a release: `with: { ref: ${{ inputs.version && format('v{0}', inputs.version) || '' }} }`. Alternatively, document that the image is built from the pre-bump commit."
+    },
+    {
+      "title": "Reviewer could not run the verification commands; out-of-scope paths are unverified",
+      "file": "src/**, tests/load/**",
+      "detail": "The shell permission was rejected in this review session. Three things are therefore not checked by the reviewer: the binding 'src/** and tests/load/** unchanged' condition, the 95-pass claim for `bun test deploy/tests`, and the personal-path scan of the full diff. A grep of the ops guide for /Users/ and /home/ found nothing.",
+      "fix": "Run `git diff --name-only 3331b00..HEAD -- src tests/load` (expect empty), `bun test deploy/tests`, and `git diff 3331b00..HEAD | grep -nE '/Users/|/home/'` (expect nothing) before marking the plan VERIFIED."
+    }
+  ],
+  "suggestions": [
+    {
+      "title": "Manifest job always moves :latest",
+      "file": ".github/workflows/deploy.yml",
+      "detail": "`docker buildx imagetools create -t $image:$VERSION -t $image:latest` retags latest on every pushed release, including any prerelease version semantic-release might produce on another branch.",
+      "fix": "Tag latest only when the version has no prerelease suffix (e.g. `[[ $VERSION != *-* ]]`)."
+    },
+    {
+      "title": "sk.validate is included only from deployment-api.yaml",
+      "file": "deploy/helm/sentinal-knowledge/templates/deployment-api.yaml",
+      "detail": "The grace/credential/OIDC/canary guards run only because deployment-api.yaml renders them. If the api Deployment is ever made optional (or renamed), all fail-fast checks silently disappear. The embed Deployment uses the same terminationGracePeriodSeconds.",
+      "fix": "Include sk.validate from a template that always renders (e.g. secret.yaml or a dedicated validate.yaml that emits nothing)."
+    },
+    {
+      "title": "values.schema.json minimum for grace is looser than the template rule",
+      "file": "deploy/helm/sentinal-knowledge/values.schema.json",
+      "detail": "The schema allows terminationGracePeriodSeconds >= 16, but the template requires > ceil(drainMs/1000)+15 (26 with the default drainMs). This is harmless because the template fail is authoritative, but the schema message is misleading.",
+      "fix": "Either drop the schema minimum or raise it to 26 with a description pointing to the drainMs relationship."
+    },
+    {
+      "title": "The mandated EMBED_THREADS=0 default fails the embedding-lag SLO in the recorded run",
+      "file": "docs/knowledge-server-operations.md",
+      "detail": "The per-SLO table reports split embed lag p95 45.2 s with EMBED_THREADS=0 vs 0.86 s with EMBED_THREADS=2. The guide reports this honestly, and the default is binding per the approval, but operators may miss that raising embed threads (or adding embed replicas) is the remedy.",
+      "fix": "Add one sentence to the sizing section recommending embed.threads / embed.replicaCount tuning when embedding lag exceeds 2 s, and cite the diagnostic run."
+    }
+  ],
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "Release image is built from the pre-release commit",
+      "description": ".github/workflows/deploy.yml checkout steps use the default ref when called from release.yml; the version-bump commit/tag is not what is built.",
+      "suggested_fix": "Check out ref v${inputs.version} when inputs.version is set."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Out-of-scope and test verification not run by reviewer (shell denied)",
+      "description": "src/** and tests/load/** unchanged, bun test deploy/tests 95 pass, and the personal-path scan were not independently confirmed.",
+      "suggested_fix": "Run git diff --name-only 3331b00..HEAD -- src tests/load, then bun test deploy/tests."
+    }
+  ],
+  "truths_verified": 4,
+  "truths_total": 6,
+  "truths": [
+    {
+      "truth": "Dockerfile: USER 10001, HEALTHCHECK /healthz, MODEL_OFFLINE=true, provisionTransformersV3",
+      "status": "uncertain",
+      "evidence": "Covered by deploy/tests/dockerfile.test.ts and the CI offline check; the Dockerfile was not read directly within the tool budget."
+    },
+    {
+      "truth": "Image reaches /readyz 200 on an --internal network",
+      "status": "verified",
+      "evidence": "image-offline-check.sh: `docker network create --internal`, with trap cleanup of the container, volume and network; run per arch in the deploy.yml image job."
+    },
+    {
+      "truth": "Compose: api x2 role api, embed THREADS=0/POLL 100; smoke passes",
+      "status": "uncertain",
+      "evidence": "compose-smoke.sh is substantive (random phase7- project, random passwords, chmod 600 env, down -v in an EXIT trap). compose.yaml is asserted by compose.test.ts; neither the file nor the tests were run in this review."
+    },
+    {
+      "truth": "Helm renders api replicas 2, anti-affinity, probes, pre-install/upgrade migrate hook, post-install namespaces Job, canary CronJob, PDB; lint passes",
+      "status": "verified",
+      "evidence": "values.yaml has replicaCount 2. job-migrate/job-namespaces carry hook delete policies. Helm lint and template + kubeconform run in CI. The grace fail test is at helm.test.ts:235."
+    },
+    {
+      "truth": "deploy.yml runs helm lint/template, compose smoke, offline check on amd64+arm64; release.yml chains it",
+      "status": "verified",
+      "evidence": "deploy.yml chart and image matrix jobs (ubuntu-24.04 and ubuntu-24.04-arm); release.yml image job `uses: ./.github/workflows/deploy.yml` with push gated by vars.KNOWLEDGE_IMAGE_PUSH."
+    },
+    {
+      "truth": "Ops guide links HA.md and contains a per-SLO table of the Task 6 run",
+      "status": "verified",
+      "evidence": "docs/knowledge-server-operations.md: HA.md link at lines 29 and 375; SLO table at lines 347-355 with PASS/FAIL; honest labelling at line 339; deferred pruning at 365 and dedicated hardware at 377."
+    }
+  ],
+  "resolutions": {
+    "should_fix_1_release_ref": "Fixed: every checkout in deploy.yml uses ref v<version> when called with a version (else github.sha); asserted in deploy/tests/workflows.test.ts; actionlint clean.",
+    "should_fix_2_unverified": "Verified by the implementer: git diff 71916b0..HEAD -- src tests/load is empty; bun test deploy/tests 96 pass; full bun test 6310 pass / 0 fail; typecheck + typecheck:plugin clean; staged diff scanned for personal paths/tokens (none).",
+    "suggestion_latest_tag": "Not changed: release.yml only accepts plain vX.Y.Z tags, so a prerelease never reaches the push jobs.",
+    "suggestion_validate_template": "Fixed: guards moved to templates/validate.yaml (always rendered).",
+    "suggestion_schema_grace": "Not changed: the relation to drainMs cannot be expressed in JSON Schema; the template fail (tested) enforces it.",
+    "suggestion_embed_lag_doc": "Fixed: troubleshooting row for embedding lag (EMBED_THREADS / embed replicas)."
+  }
+}

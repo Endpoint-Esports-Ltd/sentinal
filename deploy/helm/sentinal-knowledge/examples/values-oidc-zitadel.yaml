@@ -1,0 +1,20 @@
+# Zitadel OIDC + static tokens (break-glass / CI). The Secret named in
+# database.existingSecret also holds `oidc-introspection-client-secret` and
+# `tokens.json`. Zitadel setup: docs/knowledge-server-operations.md.
+auth:
+  modes: oidc,tokens
+  oidc:
+    issuer: https://zitadel.example.com
+    # The Zitadel project id (tokens' audience).
+    audience: "000000000000000000"
+    # Set by a Zitadel Action: PATs carry no resource-owner claim.
+    tenantClaim: knowledge_tenant
+    introspectionClientId: "000000000000000001"
+# Namespaces live in the org's tenant (the org id).
+namespaces:
+  - tenant: "000000000000000000"
+    name: endpoint
+    origins:
+      - github.com/endpoint-esports-ltd/*
+  - tenant: "000000000000000000"
+    name: hcd

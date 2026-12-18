@@ -1,0 +1,31 @@
+{{- if .Values.api.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "sk.fullname" . }}-api
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  minAvailable: {{ .Values.api.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "sk.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+{{- end }}
+{{- if .Values.embed.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "sk.fullname" . }}-embed
+  labels:
+    {{- include "sk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+spec:
+  maxUnavailable: {{ .Values.embed.pdb.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "sk.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: embed
+{{- end }}

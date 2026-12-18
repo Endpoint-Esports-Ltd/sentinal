@@ -1,0 +1,7 @@
+# Not part of the packaged chart.
+.prettierrc.json
+templates/.prettierrc.json
+examples/
+README.md.orig
+*.tmp
+.DS_Store

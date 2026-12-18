@@ -1,0 +1,22 @@
+Sentinal knowledge server {{ .Chart.AppVersion }} — release {{ .Release.Name }}
+
+Topology: {{ if .Values.api.autoscaling.enabled }}{{ .Values.api.autoscaling.minReplicas }}-{{ .Values.api.autoscaling.maxReplicas }}{{ else }}{{ .Values.api.replicaCount }}{{ end }} api replica(s) + {{ .Values.embed.replicaCount }} embed replica(s){{ if .Values.postgresql.bundled.enabled }}, BUNDLED DEV POSTGRES (no HA, no backups — not for production){{ end }}.
+
+In-cluster URL: http://{{ include "sk.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+{{- if .Values.ingress.enabled }}
+External URL(s): {{ range .Values.ingress.hosts }}https://{{ . }} {{ end }}(only /v1 is routed)
+{{- end }}
+
+Check readiness:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "sk.fullname" . }} 7433:{{ .Values.service.port }}
+  curl -fsS http://127.0.0.1:7433/readyz
+
+{{- if contains "tokens" .Values.auth.modes }}
+
+Static tokens: create an entry locally (prints the token once, stores its hash),
+then put the file into the Secret's tokens.json key — the servers reload it:
+  sentinal knowledge-server tokens create --file ./tokens.json --id agents \
+    --subject agents --scope knowledge:write --namespace '*'
+{{- end }}
+
+Operator guide: docs/knowledge-server-operations.md

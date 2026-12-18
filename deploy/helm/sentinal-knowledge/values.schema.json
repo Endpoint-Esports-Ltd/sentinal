@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "server": {
+      "type": "object",
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "drainMs": { "type": "integer", "minimum": 0, "maximum": 600000 },
+        "terminationGracePeriodSeconds": { "type": "integer", "minimum": 16 },
+        "writeTimeoutMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 600000
+        },
+        "metrics": { "enum": ["loopback", "public", "off"] },
+        "ratePerMin": { "type": "integer", "minimum": 0 },
+        "dbMax": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      }
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "replicaCount": { "type": "integer", "minimum": 2 },
+        "antiAffinity": { "enum": ["soft", "hard", "none"] },
+        "autoscaling": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "minReplicas": { "type": "integer", "minimum": 2 },
+            "maxReplicas": { "type": "integer", "minimum": 2 }
+          }
+        }
+      }
+    },
+    "embed": {
+      "type": "object",
+      "properties": {
+        "replicaCount": { "type": "integer", "minimum": 1 },
+        "threads": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "pollMs": { "type": "integer", "minimum": 10 },
+        "antiAffinity": { "enum": ["soft", "hard", "none"] }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "modes": { "enum": ["tokens", "oidc", "oidc,tokens", "tokens,oidc"] }
+      }
+    },
+    "namespaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "tenant": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^pid(1|1r|l)_[0-9a-f]{64}$"
+            }
+          },
+          "origins": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[^\\s]+$" }
+          }
+        }
+      }
+    },
+    "canary": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^/\\s]+/pid(1|1r|l)_[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

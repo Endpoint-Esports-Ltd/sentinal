@@ -1,0 +1,23 @@
+# Build-context filter for deploy/docker/Dockerfile (BuildKit reads
+# <Dockerfile>.dockerignore next to the Dockerfile). The build needs
+# package.json, bun.lock, src/, scripts/, targets/ and deploy/docker/.
+**/node_modules
+.git
+.github
+.orca
+.sentinal
+.claude
+dist
+docs
+tests
+deploy/compose
+deploy/helm
+deploy/tests
+targets/opencode/dist
+targets/claude-code/hooks/dist
+src/cli/embedded-assets.ts
+**/*.test.ts
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

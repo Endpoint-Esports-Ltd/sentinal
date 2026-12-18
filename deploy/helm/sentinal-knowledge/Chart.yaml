@@ -1,0 +1,14 @@
+apiVersion: v2
+name: sentinal-knowledge
+description: >-
+  Sentinal knowledge server — shared memory, spec history and notifications
+  for agents, on PostgreSQL + pgvector, with split api/embed replicas.
+type: application
+version: 0.1.0
+# The image tag defaults to appVersion (the Sentinal release).
+appVersion: "1.49.1"
+kubeVersion: ">=1.27.0-0"
+keywords: [sentinal, knowledge, pgvector, agents]
+home: https://github.com/Endpoint-Esports-Ltd/sentinal
+sources:
+  - https://github.com/Endpoint-Esports-Ltd/sentinal/tree/main/deploy/helm/sentinal-knowledge

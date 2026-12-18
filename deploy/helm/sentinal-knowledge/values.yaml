@@ -1,0 +1,232 @@
+# Sentinal knowledge server chart. Operator guide:
+# docs/knowledge-server-operations.md. Nothing here is a credential: supply
+# them through existing Secrets (recommended) or the inline *.url / file
+# values, which the chart writes into Secrets.
+
+image:
+  repository: ghcr.io/endpoint-esports-ltd/sentinal-knowledge
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Settings shared by every server pod (api and embed).
+server:
+  port: 7433
+  # In-flight request drain on stop. The server force-exits DRAIN_MS + 15 s
+  # after SIGTERM, so terminationGracePeriodSeconds must be larger (checked).
+  drainMs: 10000
+  terminationGracePeriodSeconds: 40
+  # Writes still running after this answer 503 WRITE_TIMEOUT (retry is safe).
+  writeTimeoutMs: 30000
+  # /metrics: loopback (default, nothing can scrape it) | public | off.
+  # metrics.serviceMonitor.enabled switches it to public.
+  metrics: loopback
+  # Requests per minute per principal, per replica (0 = off).
+  ratePerMin: 600
+  # Connections per replica: keep (api + embed replicas) x dbMax below the
+  # server's max_connections.
+  dbMax: 10
+  logLevel: ""
+  extraEnv: []
+  podAnnotations: {}
+  podLabels: {}
+
+# HTTP tier: every route, no embedding. Scales horizontally.
+api:
+  # At least 2 (enforced by values.schema.json).
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  # soft = preferred, hard = required pod anti-affinity by node.
+  antiAffinity: soft
+  topologySpreadConstraints: []
+  nodeSelector: {}
+  tolerations: []
+  # Needs metrics-server (resource metrics). Off by default.
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+# Embedding workers: claim jobs with FOR UPDATE SKIP LOCKED, so any number of
+# replicas is safe. Serve only /healthz, /readyz, /metrics.
+embed:
+  replicaCount: 1
+  # Inference threads. Keep it equal to the CPUs the pod gets (requests.cpu
+  # below). 0 = every CPU the runtime sees, which in a container is the whole
+  # node, not its CPU share: on a shared node that oversubscribes (Phase 7
+  # load run: embedding lag p95 28.4 s with 0 vs 0.86 s with 2). Use 0 only
+  # for an embed replica that owns its node.
+  threads: 2
+  # Bun.SQL has no LISTEN: embed replicas learn of writes by polling.
+  pollMs: 100
+  resources:
+    requests:
+      cpu: "2"
+      memory: 768Mi
+    limits:
+      memory: 1536Mi
+  antiAffinity: soft
+  nodeSelector: {}
+  tolerations: []
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 80
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+
+# --- database -----------------------------------------------------------------
+# Production: an external HA Postgres 15+ with pgvector, e.g. CloudNativePG
+# (a Cluster using a pgvector image; connect to its -rw Service) or Amazon RDS /
+# Aurora PostgreSQL (CREATE EXTENSION vector). Two roles: an owner that runs
+# migrations, and an app role (LOGIN NOSUPERUSER NOBYPASSRLS) the server uses.
+database:
+  # Secret with key `database-url` (and optionally tokens.json,
+  # oidc-introspection-client-secret, subject-grants.json).
+  existingSecret: ""
+  # postgres://sentinal_app:<password>@<host>:5432/sentinal (written to a Secret).
+  url: ""
+  appRole: sentinal_app
+
+migrate:
+  enabled: true
+  # Secret with key `migrate-database-url` (the owner role).
+  existingSecret: ""
+  # Owner URL, written to a hook Secret that is deleted once the hooks succeed.
+  url: ""
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  # Every server pod waits in an init container until `migrate --status`
+  # reports the schema current (uses the app URL).
+  waitTimeoutSeconds: 900
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# DEV ONLY: a single-replica pgvector StatefulSet with generated passwords.
+# No HA, no backups. Never use it for data you want to keep.
+postgresql:
+  bundled:
+    enabled: false
+    image: pgvector/pgvector:pg17
+    storage: 8Gi
+    storageClassName: ""
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+
+# --- auth -------------------------------------------------------------------------
+auth:
+  # tokens | oidc | oidc,tokens
+  modes: tokens
+  tokens:
+    # Contents of tokens.json ({"version":1,"tokens":[…]}, sha256 hashes only;
+    # create entries with `sentinal knowledge-server tokens create --file …`).
+    # Ignored when database.existingSecret holds a tokens.json key.
+    file: ""
+  oidc:
+    issuer: ""
+    # Zitadel: the project id.
+    audience: ""
+    # Zitadel PATs carry no resource-owner claim: an Action adds
+    # `knowledge_tenant` (docs/knowledge-server-operations.md).
+    tenantClaim: knowledge_tenant
+    introspectionClientId: ""
+    # Written to the Secret; prefer database.existingSecret key
+    # oidc-introspection-client-secret.
+    introspectionClientSecret: ""
+    # JSON for OIDC_SUBJECT_GRANTS_FILE (tokens without role claims), or "".
+    subjectGrants: ""
+
+# --- declarative namespaces ---------------------------------------------------------
+# Applied after install/upgrade by a Job (app role, no admin token). Rules only
+# auto-assign UNASSIGNED projects. Example: examples/values-namespaces.yaml.
+namespaces: []
+#  - tenant: default
+#    name: endpoint
+#    origins: ["github.com/endpoint-esports-ltd/*"]
+#    projects: []
+
+# --- recall canary ------------------------------------------------------------------
+canary:
+  # CronJob running `knowledge-server canary` (exit 1 below recall@10 0.95).
+  enabled: false
+  schedule: "17 */6 * * *"
+  # <tenant>/<projectId> entries.
+  targets: []
+  # Also run the canary inside the embed replica every intervalMs, exporting
+  # sentinal_recall_canary* gauges on its /metrics.
+  inProcess:
+    enabled: false
+    intervalMs: 21600000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+# --- networking -----------------------------------------------------------------------
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  # Only the /v1 API is routed; /metrics and the probes stay in the cluster.
+  tls: []
+  #  - secretName: knowledge-tls
+  #    hosts: [knowledge.example.com]
+
+# --- monitoring -------------------------------------------------------------------------
+metrics:
+  serviceMonitor:
+    # Prometheus Operator. Switches METRICS to public (in-cluster only; the
+    # Ingress never routes /metrics).
+    enabled: false
+    interval: 30s
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
