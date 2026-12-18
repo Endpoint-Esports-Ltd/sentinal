@@ -123,3 +123,49 @@ describe("SENTINAL_HOME routing (D2 — remaining write paths)", () => {
     );
   });
 });
+
+// A compiled binary run outside $SENTINAL_HOME/bin (the pre-release gate's
+// sandbox, a downloaded release, a dev `dist/` build) used to fall back to
+// `bun <build-machine path>/src/cli/index.ts`: CI binaries pointed at a
+// /home/runner path that does not exist (no sidecar autostart), and local
+// builds silently ran the repo's SOURCE. A compiled binary spawns itself.
+describe("findSentinalCmd from a compiled binary", () => {
+  let savedHome: string | undefined;
+  let scratchHome: string;
+  beforeEach(() => {
+    savedHome = process.env.SENTINAL_HOME;
+    scratchHome = mkdtempSync(join(tmpdir(), "sentinal-findcmd-"));
+    process.env.SENTINAL_HOME = scratchHome;
+  });
+  afterEach(() => {
+    if (savedHome === undefined) delete process.env.SENTINAL_HOME;
+    else process.env.SENTINAL_HOME = savedHome;
+    rmSync(scratchHome, { recursive: true, force: true });
+  });
+
+  const compiled = {
+    argv1: "/$bunfs/root/sentinal-darwin-arm64",
+    execPath: "/opt/dl/sentinal-darwin-arm64",
+  };
+
+  it("spawns the running binary when nothing is installed under SENTINAL_HOME", () => {
+    expect(findSentinalCmd(compiled)).toEqual([compiled.execPath]);
+  });
+
+  it("still prefers the installed binary (it may be newer than the running one)", () => {
+    const binDir = join(scratchHome, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const binPath = join(binDir, "sentinal");
+    writeFileSync(binPath, "#!/bin/sh\n", "utf-8");
+    expect(findSentinalCmd(compiled)).toEqual([binPath]);
+  });
+
+  it("from source (not compiled) keeps the bun + src/cli/index.ts fallback", () => {
+    const cmd = findSentinalCmd({
+      argv1: "/repo/src/cli/index.ts",
+      execPath: "/usr/local/bin/bun",
+    });
+    expect(cmd?.[0]).toBe("bun");
+    expect(cmd?.[1]).toMatch(/src\/cli\/index\.ts$/);
+  });
+});

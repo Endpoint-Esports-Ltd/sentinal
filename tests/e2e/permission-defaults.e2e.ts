@@ -27,6 +27,10 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  majorOf,
+  parseOpenCodeVersion,
+} from "../../src/cli/commands/opencode-version.ts";
+import {
   createSandbox,
   snapshotRealDirs,
   assertNoRealEscape,
@@ -208,6 +212,27 @@ function findOpencodeBinary(): string | null {
  */
 const OPENCODE_BINARY = findOpencodeBinary();
 
+/**
+ * Major of that binary (`opencode --version`), or null. The assertion below
+ * drives OpenCode 1's server (`GET /agent`, unauthenticated) and transcribes
+ * OpenCode 1's `Permission.evaluate`, so it only means something against
+ * OpenCode 1. OpenCode 2 serves `/api/agent` behind basic auth, maps the
+ * shipped `permission.bash` map to `shell` rules and starts its agents from
+ * `* → allow` — a different policy model that needs its own test. Against
+ * OpenCode 2 this test used to time out ("opencode serve did not become
+ * ready") on every machine that had upgraded.
+ */
+const OPENCODE_MAJOR = OPENCODE_BINARY
+  ? majorOf(
+      parseOpenCodeVersion(
+        Bun.spawnSync([OPENCODE_BINARY, "--version"], {
+          stdout: "pipe",
+          stderr: "pipe",
+        }).stdout.toString(),
+      ),
+    )
+  : null;
+
 /** Start `opencode serve` inside the sandbox and return its resolved agents. */
 async function resolveAgents(
   sb: Sandbox,
@@ -282,7 +307,7 @@ describe("D4a opt-out default — RESOLVED policy (not just file presence)", () 
    * (`real-binary`, `release-identity`, `release-install`, `release-deps`);
    * this file was the sole holdout.
    */
-  it.skipIf(!OPENCODE_BINARY)(
+  it.skipIf(!OPENCODE_BINARY || OPENCODE_MAJOR !== 1)(
     "resolves benign bash to ALLOW and only pkill/killall to ASK, with no '*' key in the shipped map",
     async () => {
       const binary = OPENCODE_BINARY!;
