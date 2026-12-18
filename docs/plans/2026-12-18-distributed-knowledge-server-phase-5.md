@@ -30,6 +30,7 @@ Wave: 3
   - An unresolved project stays **local-only** in hooks and agents, and raises one notification. Asking the user happens only in Phase 6's interactive CLI.
   - A 409 `PROJECT_UNASSIGNED` on write also leaves the project local-only, with the writes kept in the outbox, and raises one notification.
   - Project-local `.sentinal/knowledge.json` may only name a server. The selection is honoured only if that server's `match` covers the repo (by project id or origin). Any `url`, `token*` or `login` key in it is a hard error. Together these stop a cloned repo from redirecting memory or borrowing another server's credential.
+- **Process-wide id override:** `SENTINAL_PROJECT_ID` (Phase 1) applies to the whole process. The sidecar serves many projects, so apply the env override only to the project whose workspace matches the process's launch project, never to every project it resolves. Per-project overrides come from `.sentinal/project-id`, subject to the trust rule.
 - `src/knowledge/client/http.ts` is a typed `/v1` client. It reads the bearer from the route (token, tokenEnv, tokenFile or the login store), applies timeouts and retry with jitter, and runs a `/v1/meta` compatibility check. Keep one instance per route.
 - `RemoteKnowledgeBackend` is used by the sidecar memory routes (`/observation`, `/context`, `/memory/*`):
   - It maps project path keys to `(route, namespace, portable id)`.

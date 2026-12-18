@@ -46,6 +46,9 @@ Wave: 3
   - An `author` filter on search and timeline.
   - Admins may delete private observations for compliance (audit-logged) but never read them.
   - Dedupe signatures are computed on normalized text. A teammate's identical `team` observation bumps `occurrences` and records extra authors. A `private` one never merges into another author's row.
+- **Auth operations (from the Phase 3 review):**
+  - Export Phase 3's `tokensFileState()` as a metric and as a `/readyz` detail.
+  - Verify Zitadel PAT introspection against a real or containerized Zitadel. If the tenant or role claims are missing, add a subject→grants mapping fallback at Phase 3's `resolveGrants` seam.
 - **Project aliases** handle renamed and transferred repos: an admin operation maps an old id to a canonical id, and reads and writes through the old id resolve to the canonical project.
 - **Server CLI**, using Phase 2's registration point: `sentinal knowledge-server tokens create --tenant --namespace … --scope …` (prints the token once and stores only its hash), `namespaces create|list|delete|set-rules`, `projects assign|move|list`, and `aliases add|list`. Phase 7 depends on these commands.
 - **Files (owned):** `src/knowledge/server/**`, new `server-*` files in `src/knowledge/protocol/`, `tests/load/**`, and `src/cli/commands/knowledge-server*.ts`. This phase must **not** edit `src/memory/**`, `src/sidecar/**`, `src/cli/index.ts` or `src/knowledge/protocol/index.ts`.
