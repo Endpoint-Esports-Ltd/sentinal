@@ -50,3 +50,5 @@ Wave: 4
 - **Files (owned):** `src/knowledge/client/**` (sync), `src/spec/**` outbox hooks, `src/hooks/session-notifications.ts`, `src/memory/shared.ts`, `src/cli/commands/knowledge.ts` + `src/cli/commands/knowledge/**` (client CLI; never `knowledge-server*.ts`), `src/cli/commands/project-id*.ts`, `src/cli/index.ts`, `src/cli/commands/doctor*.ts`, `src/memory/write-mcp-tools.ts`, `src/memory/mcp-tools.ts`, the shared-memory tool, and shipped prose that documents those payloads (`targets/*/rules/`, `targets/*/commands/`, `targets/opencode/skills/`; mind the parity baselines).
 - **`sentinal doctor`** gains knowledge checks: route resolution, reachability, auth, protocol/model compatibility, and a warning for a non-portable project id.
 - **MCP:** prefer extending existing tools. If any tool is added, update the MCP tool counts in `.sentinal/rules/sentinal-mcp-servers.md` and `README.md`.
+
+- **Carry-over from Phase 1:** `src/memory/shared.ts` is 410 lines, over the 400 warning. Split it when this phase touches it.
