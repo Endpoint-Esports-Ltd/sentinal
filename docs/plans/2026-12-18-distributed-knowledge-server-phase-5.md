@@ -61,3 +61,7 @@ Wave: 3
 - Local mode (no servers configured) must keep today's behaviour. V17 only adds an empty table and nullable columns. The existing suite passes unchanged, and a test proves that no network calls happen and the model still loads locally.
 - **Files (owned):** `src/knowledge/client/**`, new `client-*` files in `src/knowledge/protocol/`, `src/sidecar/memory-routes.ts` and new sidecar modules, `src/memory/migrations*.ts` (V17), `src/memory/maintain-mcp-tools.ts`, `src/memory/related-search.ts`. This phase does **not** edit `src/cli/**`.
 - The test double is Phase 2's protocol plus a fake server. No Postgres is needed in this phase's tests.
+
+- **Carry-over from Phase 10:**
+  - Usage counts are recorded on `memory_get` only. The hook callers of `/memory/search` (session restore, prompt context) do not record usage yet. Wire them up when this phase makes memory routes remote-primary.
+  - Local search now uses the v2 vectors and the V16 schema; `memory reembed --status` shows coverage. The remote cache and outbox (V17) build on that schema.

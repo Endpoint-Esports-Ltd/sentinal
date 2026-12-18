@@ -342,14 +342,14 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - [x] Phase 3: Auth & tenancy (Wave 1)
 - [x] Phase 9: Retrieval core + eval harness (Wave 1)
 - [x] Phase 2: Knowledge protocol + server core (Wave 2)
-- [ ] Phase 10: Local retrieval upgrade (Wave 2)
+- [x] Phase 10: Local retrieval upgrade (Wave 2)
 - [ ] Phase 4: Server: specs, notifications, shared memory + HA (Wave 3)
 - [ ] Phase 5: Client remote backend (Wave 3)
 - [ ] Phase 6: Client sync + knowledge CLI (Wave 4)
 - [ ] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
 - [ ] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
 
-**Total Phases:** 10 | **Completed:** 4 | **Remaining:** 6
+**Total Phases:** 10 | **Completed:** 5 | **Remaining:** 5
 
 ## Out of Scope
 

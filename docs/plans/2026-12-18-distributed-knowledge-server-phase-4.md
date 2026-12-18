@@ -73,3 +73,7 @@ Wave: 3
   - Search p99 is 200–244 ms during a 32-doc embed batch on one `--role all` replica, against a 22–25 ms baseline.
   - The SLO gate should run against a split api/embed deployment. Also decide whether `--role all` needs embed throttling: smaller batches, or a yield every N ms.
   - The server eval adapter and parity e2e exist (src/knowledge/server). Keep the server ≥ hybrid-gte on every query set as storage changes.
+
+- **Carry-over from Phase 10 (binding):**
+  - The core `FRESHNESS_DEFAULTS` reorder RRF ranks: local nDCG fell from .81 to .53 with them. The server needs a tie-breaker freshness profile like local `LOCAL_FRESHNESS`.
+  - Phase 10 added per-query fusion weights (`src/retrieval/fusion.ts`: identifier-shaped queries lean on keywords). Adopt them in the server's hybrid search, then rerun the Phase 2 server eval adapter and parity e2e against Postgres. The server must stay ≥ local-sidecar on every category.
