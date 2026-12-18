@@ -268,8 +268,10 @@ path, base: <this session's branch>, owner: "external" })`. This gives it a slot
 id (`run_id`, from the earlier `orca_dispatch` reply) to `orca_dispatch` to bind it to this
 terminal before waiting on it; otherwise `orca_wait` reports `consumer_fenced`. After an Orca
 restart the Run may still be bound to the old terminal: `orca_wait` then reports
-`consumer_fenced`; call `orca_rebind({ run_id })` (it refuses if another live coordinator holds
-the Run).
+`consumer_fenced`. First make sure that call passed your `coordinator_handle`: without it, the
+fence may only mean this MCP server carries another terminal's handle (OpenCode 2). If it did, call
+`orca_rebind({ run_id, coordinator_handle })`; it refuses if another live coordinator holds the Run.
+Never call `orca_rebind` without your handle.
 
 **On Skip or Stop** for a failed phase, still release its worktree through Sentinal
 (`worktree_abandon`) before `orca_remove_worktree`, so no slot stays reserved. On Retry, dispatch

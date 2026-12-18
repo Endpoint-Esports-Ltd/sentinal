@@ -32,6 +32,7 @@ import { closeTerminal } from "./dispatch-prewarm.js";
 import {
   coordinatorDeps,
   coordinatorHandleField,
+  handleArg,
   orcaFailure,
   orcaResponse,
   type OrcaToolState,
@@ -147,7 +148,7 @@ function registerStop(
           { dispatch_id: args.dispatch_id },
           unknown
             ? [
-                `- Orca could not prove the stop, so a retry is refused until the attempt is fenced. Next: ask the user, then orca_abandon({ dispatch_id: "${args.dispatch_id}" }), then orca_start({ task_id: "${entry.verdict.taskId ?? "<task_id>"}", worktree, agent, retry_of: "${args.dispatch_id}" }).`,
+                `- Orca could not prove the stop, so a retry is refused until the attempt is fenced. Next: ask the user, then orca_abandon({ dispatch_id: "${args.dispatch_id}"${handleArg(args.coordinator_handle)} }), then orca_start({ task_id: "${entry.verdict.taskId ?? "<task_id>"}", worktree, agent, retry_of: "${args.dispatch_id}"${handleArg(args.coordinator_handle)} }).`,
               ]
             : [],
         );
@@ -159,7 +160,7 @@ function registerStop(
           `- Stopped ${args.dispatch_id} (${entry.verdict.reason}: ${entry.verdict.evidence}).`,
           ...(r.result?.warning ? [`- Warning: ${r.result.warning}`] : []),
           entry.verdict.reason === "never-started"
-            ? `- Next: the brief never reached the agent — start a replacement with a fresh capability: orca_start({ task_id: "${entry.verdict.taskId ?? "<task_id>"}", worktree, agent, retry_of: "${args.dispatch_id}" }).`
+            ? `- Next: the brief never reached the agent — start a replacement with a fresh capability: orca_start({ task_id: "${entry.verdict.taskId ?? "<task_id>"}", worktree, agent, retry_of: "${args.dispatch_id}"${handleArg(args.coordinator_handle)} }).`
             : "- Next: ask the user Retry / Skip / Stop.",
         ],
         {

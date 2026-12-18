@@ -24,6 +24,7 @@ import {
 } from "./dispatch.js";
 import {
   clip,
+  handleArg,
   coordinatorDeps,
   coordinatorHandleField,
   orcaFailure,
@@ -38,8 +39,22 @@ const DIRECT = "Direct-only: talks to the local `orca` CLI, never the sidecar.";
 const MAX_ROUNDS = 3;
 /** `waitForSettlement` clamps below this, so a shorter remainder ends the call. */
 const MIN_ROUND_MS = 1_000;
-const FENCED_HINT =
-  "This Run is bound to another coordinator terminal (e.g. after an Orca restart). If that terminal is gone, call orca_rebind({ run_id }) to bind it here.";
+/**
+ * After `consumer_fenced`. With the caller's handle, the Run really is held by
+ * another terminal. Without one, Orca fenced THIS SERVER's terminal — on
+ * OpenCode 2 usually another terminal's — so rebinding now would hand the Run
+ * to it: retry with the caller's own handle first.
+ */
+function fencedHint(
+  runId: string,
+  handle: string | undefined,
+  serverHandle: string | undefined,
+): string {
+  if (handle?.trim()) {
+    return `This Run is bound to another coordinator terminal (e.g. after an Orca restart). If that terminal is gone, call orca_rebind({ run_id: "${runId}"${handleArg(handle)} }) to bind it here.`;
+  }
+  return `Orca checked this as the MCP server's own terminal (${serverHandle?.trim() || "no ORCA_TERMINAL_HANDLE"}). On OpenCode 2 that is usually NOT yours: first retry orca_wait with coordinator_handle set to your $ORCA_TERMINAL_HANDLE (echo it in your shell). Only if that is also fenced and the Run's terminal is gone, call orca_rebind({ run_id: "${runId}", coordinator_handle: "<yours>" }).`;
+}
 
 function messageRow(m: SettledMessage) {
   return {
@@ -89,7 +104,15 @@ export function registerOrcaWaitTool(
               run_id: args.run_id,
               ...(heartbeatsAcked ? { heartbeats_acked: heartbeatsAcked } : {}),
             },
-            r.error.code === "consumer_fenced" ? [FENCED_HINT] : [],
+            r.error.code === "consumer_fenced"
+              ? [
+                  fencedHint(
+                    args.run_id,
+                    args.coordinator_handle,
+                    (base.env ?? process.env).ORCA_TERMINAL_HANDLE,
+                  ),
+                ]
+              : [],
           );
         }
         acked = false;
@@ -213,25 +236,26 @@ export function registerOrcaWaitTool(
           `- Stall check failed: ${r.stallError.message} — reclaimable terminals unknown this round`,
         );
       }
+      const h = handleArg(args.coordinator_handle);
       const next: string[] = [];
       if (deliveryId) {
         next.push(
-          `process every message (verify completion yourself), then orca_ack(delivery_id=${deliveryId})`,
+          `process every message (verify completion yourself), then orca_ack({ delivery_id: "${deliveryId}"${h} })`,
         );
       }
       if (other.some((m) => m.type === "question")) {
         next.push(
-          "answer each question with orca_reply({ run_id, message_id, body })",
+          `answer each question with orca_reply({ run_id, message_id, body${h} })`,
         );
       }
       if (stalls.some((s) => s.reason === "never-started")) {
         next.push(
-          "for a never-started stall (the brief never reached the agent): orca_stop(dispatch_id, evidence_id), then orca_start({task_id, worktree, agent, retry_of: dispatch_id}) for a fresh capability; never resend the brief by hand (dispatch-show --preamble omits the capability)",
+          `for a never-started stall (the brief never reached the agent): orca_stop({ dispatch_id, evidence_id${h} }), then orca_start({ task_id, worktree, agent, retry_of: dispatch_id${h} }) for a fresh capability; never resend the brief by hand (dispatch-show --preamble omits the capability)`,
         );
       }
       if (stalls.some((s) => s.reason !== "never-started")) {
         next.push(
-          "for each other stall: orca_stop(dispatch_id, evidence_id), then ask the user Retry / Skip / Stop",
+          `for each other stall: orca_stop({ dispatch_id, evidence_id${h} }), then ask the user Retry / Skip / Stop`,
         );
       }
       if (attention.length) {
@@ -241,7 +265,7 @@ export function registerOrcaWaitTool(
       }
       if (reclaimable.length) {
         next.push(
-          "orca_release each reclaimable dispatch once its worker_done is processed; do not end the coordinator turn while any remain",
+          `orca_release({ dispatch_id${h} }) each reclaimable dispatch once its worker_done is processed; do not end the coordinator turn while any remain`,
         );
       }
       if (!next.length) next.push("call orca_wait again");

@@ -43,6 +43,7 @@ import { registerOrcaStartTool } from "./mcp-tools-start.js";
 import {
   coordinatorDeps,
   coordinatorHandleField,
+  handleArg,
   createOrcaToolState,
   orcaFailure,
   orcaResponse,
@@ -252,8 +253,8 @@ interface DispatchedTask {
   next: string;
 }
 
-function nextStep(t: DispatchTask, d: DispatchedTask): string {
-  const start = `orca_start(task_id=${d.task_id}, worktree=${typeof d.placement === "string" ? d.placement : `{path: ${d.placement.path}}`})`;
+function nextStep(t: DispatchTask, d: DispatchedTask, handle?: string): string {
+  const start = `orca_start(task_id=${d.task_id}, worktree=${typeof d.placement === "string" ? d.placement : `{path: ${d.placement.path}}`}${handleArg(handle)})`;
   const after = d.deps.length
     ? " once its dependencies reported worker_done"
     : "";
@@ -361,7 +362,7 @@ function registerDispatchTool(server: McpServer, deps: OrcaToolsDeps): void {
           };
           if (t.repo) entry.repo = t.repo;
         }
-        entry.next = nextStep(t, entry);
+        entry.next = nextStep(t, entry, args.coordinator_handle);
       }
 
       const lines = [

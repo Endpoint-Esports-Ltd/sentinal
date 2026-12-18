@@ -137,6 +137,16 @@ export function coordinatorDeps(
   };
 }
 
+/**
+ * `, coordinator_handle: "<h>"` for a call a hint suggests, or "" when the
+ * caller gave no handle — so an agent that copies a "Next:" hint verbatim
+ * still acts as its own terminal (issue #20 follow-up).
+ */
+export function handleArg(handle: string | undefined): string {
+  const h = handle?.trim();
+  return h ? `, coordinator_handle: "${h}"` : "";
+}
+
 export function orcaResponse(title: string, lines: string[], data: unknown) {
   return mcpText(
     [
