@@ -21,7 +21,7 @@ Merged-tree check after Wave 2 (`be53d12`):
 
 The git-ignored `.sentinal/spike-embed-2026-12-18/` holds the embedding spike's scripts and the PRIVATE evalset. Never commit it. Its scripts fail lint and prettier; exclude them with `--ignore-pattern` when linting locally.
 
-## Hold
+## Hold (lifted)
 
 **Do not start any new workers until the user confirms the Sentinal fix for issue #20 is installed.** On OpenCode 2, `orca_*` MCP tools used the shared `opencode serve --service`'s `ORCA_TERMINAL_HANDLE`, so runs bound to the wrong terminal.
 
@@ -81,3 +81,9 @@ Then:
 - The Orca CLI prints several pretty-printed JSON documents; parse the last one.
 - Workers can stall behind a hung test run (seen: re-embed loop) or a permission prompt. Reject the prompt with `orca terminal send --terminal <h> --text $'\x1b'`, then message the worker.
 - Restarting the OpenCode service kills workers' model processes (exit 143). They resume when messaged.
+
+## Wave 3 dispatched (2026-12-18, after Sentinal 1.49.2 fixed #20)
+
+- Phase 4: task `task_4ad3c5f7f4e2`, dispatch `ctx_12da1ab3fa2b` (started via `--agent` fallback; its terminal is Orca's own).
+- Phase 5: task `task_65930330a082`, dispatch `ctx_919b30dc88a5` (pre-warmed).
+- The MCP servers' own `ORCA_TERMINAL_HANDLE` is stale, so pass `coordinator_handle` (the shell's `$ORCA_TERMINAL_HANDLE`) to every `orca_*` call.
