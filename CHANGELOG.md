@@ -1,3 +1,10 @@
+## [1.49.2](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.1...v1.49.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **orca:** act as the caller's coordinator terminal on OpenCode 2 ([#20](https://github.com/Endpoint-Esports-Ltd/sentinal/issues/20)) ([1d59594](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/1d595942fe04b348620d0e107038481f65dbcb2e))
+
 ## [1.49.1](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.0...v1.49.1) (2026-12-16)
 
 
