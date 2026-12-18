@@ -98,3 +98,9 @@ Then:
   - At merge the coordinator wired `server-*` and `client-config` into `src/knowledge/protocol/index.ts`, and added carry-overs to Phase 6, 7 and 8.
 - Wave 3 is complete. Next: the merged-tree checks, `spec_master_audit`, then Wave 4 (Phases 6 and 7).
 - Lesson: when a worker ends its turn, Orca reloads the shared OpenCode service, which interrupts the coordinator's in-flight tool calls. After a `worker_done`, re-check `worker-show` (release may already be done) and re-ack with an explicit `run_id`.
+
+## Wave 4 dispatched (2026-12-18)
+
+- Phase 6: task `task_73692f767534`, dispatch `ctx_638d2efbe47d`, Sentinal pre-warmed terminal `term_ecb69b6b-ddd7-49e7-968a-cab01b29bfa7`.
+- Phase 7: task `task_e5e9256d07a8`, dispatch `ctx_e55eea37a4da`, Sentinal pre-warmed terminal `term_bc7d7310-1dd5-4b20-b868-7d6701089c10`.
+- Merged-tree check after Wave 3 (`71916b0`): tsc, the plugin typecheck and ESLint are clean; 3443 pass, 65 skip (Postgres), 0 fail; `spec_master_audit` agrees (7/10).
