@@ -87,3 +87,7 @@ Then:
 - Phase 4: task `task_4ad3c5f7f4e2`, dispatch `ctx_12da1ab3fa2b` (started via `--agent` fallback; its terminal is Orca's own).
 - Phase 5: task `task_65930330a082`, dispatch `ctx_919b30dc88a5` (pre-warmed).
 - The MCP servers' own `ORCA_TERMINAL_HANDLE` is stale, so pass `coordinator_handle` (the shell's `$ORCA_TERMINAL_HANDLE`) to every `orca_*` call.
+
+## Wave 3 progress
+
+- Phase 5 merged `3befb99`: V17 outbox and cache, D10 resolution and locate, write-through, SWR context, team visibility, local-mode invariance. Full suite: 5961 pass, 0 fail. Its approved out-of-ownership edits: sidecar server/shutdown/session-routes wiring, `recordUse` in the hook callers, and `SCHEMA_VERSION` 17 in `src/memory/types.ts`.

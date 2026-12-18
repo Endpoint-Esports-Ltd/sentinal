@@ -58,3 +58,10 @@ Wave: 4
 - **Carry-over from Phase 5 plan approval:**
   - Remote usage recording for search hits: call the server's usage endpoint once it exists. Phase 5 records usage locally, via `recordUse` on `/memory/search` and the ids `/context` renders.
   - Remote `memory_maintain` decay/prune through a server admin endpoint (needs `knowledge:admin`). Phase 5's local maintenance skips rows routed to the server.
+
+- **Carry-overs from Phase 5 (merged `3befb99`; see its Implementation Notes):**
+  - **Security, binding:** queued patch/delete outbox rows drain to the route's *current* url, but their scope was checked only when they were queued. When a project's route or server changes, re-check each queued row at drain time (same server identity, tenant and project, else move it to a dead-letter queue and report it). Test it.
+  - Flush the outbox in the CLI SIGTERM handler (`src/cli/commands/sidecar.ts`), time-bounded like `shutdown.ts`.
+  - Per-route stats in `memory_maintain stats` and remote maintenance (decay/prune through the server admin endpoints, `knowledge:admin`).
+  - `knowledge push` backfills rows that existed before a project was routed. The sweep only covers rows after the routing watermark.
+  - `knowledge login` writes `$SENTINAL_HOME/knowledge-tokens/<name>.json` `{accessToken, expiresAt?}` (mode 0600), which Phase 5's `bearerFor` reads.
