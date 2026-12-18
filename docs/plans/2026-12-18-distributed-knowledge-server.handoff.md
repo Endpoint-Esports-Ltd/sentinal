@@ -127,3 +127,12 @@ Then:
 
 - Phase 8: task `task_262181eea014`, dispatch `ctx_e6dd0a089ceb`, Sentinal pre-warmed terminal `term_972a60bb-e8a8-4dc6-82c6-8f4995cff833`. Its brief forbids self-approval: the Phase 6 and 7 workers self-approved when the `ask` timed out.
 - After Phase 8 comes master verification: the full checks, `spec_master_audit`, and one opt-in knowledge E2E run. Then ask the user before setting the master plan VERIFIED.
+
+## Wave 5 merged
+
+- Phase 8 merged `3092b0d`:
+  - Opt-in knowledge E2E (`bun run e2e:knowledge`): 34 pass, 0 fail across 7 files. One `it.failing` case pins "CLI ignores the D10 hard error for project-local server keys".
+  - Client guide with a Limits section, README updates, and generic placeholders in the ops guide.
+  - New rule `.sentinal/rules/sentinal-knowledge-server.md`.
+- OpenCode 1 is covered by a bundle smoke only, not a real binary.
+- Next: master verification, then ask the user before setting the master plan VERIFIED.

@@ -347,9 +347,9 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - [x] Phase 5: Client remote backend (Wave 3)
 - [x] Phase 6: Client sync + knowledge CLI (Wave 4)
 - [x] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
-- [ ] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
+- [x] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
 
-**Total Phases:** 10 | **Completed:** 9 | **Remaining:** 1
+**Total Phases:** 10 | **Completed:** 10 | **Remaining:** 0
 
 ## Deferred follow-ups
 
@@ -388,6 +388,10 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   `describeResolution` (`src/cli/commands/knowledge/servers.ts`) renders that null as "no server".
   Fix: the CLI should report the config error and exit non-zero. The `it.failing` case in
   `tests/e2e/knowledge-routing.e2e.ts` covers it.
+- **OpenCode 2 TDD guard and relative write paths (possible, Phase 8 E2E).** The Phase 8 worker
+  saw the V2 TDD guard resolve a relative `path` on a write incorrectly. This is unconfirmed and
+  has no repro yet. Reproduce it against `src/opencode/v2/normalize.ts` + `tddGuardLookup` before
+  fixing.
 - **OIDC discovery allow-list (Phase 6 code review).** `knowledge login` refuses OIDC discovery
   endpoints that are not on the issuer's host. Identity providers whose endpoints live on another
   host (e.g. Google) therefore cannot log in yet. Add an explicit per-server allow-list.
