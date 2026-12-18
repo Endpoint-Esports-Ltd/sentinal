@@ -20,6 +20,8 @@ import { z } from "zod";
 import { runOrca } from "./cli.js";
 import { mutate } from "./dispatch-start.js";
 import {
+  coordinatorDeps,
+  coordinatorHandleField,
   orcaFailure,
   orcaResponse,
   type OrcaToolState,
@@ -51,7 +53,7 @@ function replyMessageId(result: unknown): string | undefined {
 
 function registerReplyTool(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
   state?: OrcaToolState,
 ): void {
   server.tool(
@@ -64,8 +66,10 @@ function registerReplyTool(
         .min(1)
         .describe("Id of the worker's question message, from orca_wait"),
       body: z.string().min(1),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       const title = "Orca reply";
       const r = await mutate<unknown>(
         [
@@ -105,7 +109,7 @@ function registerReplyTool(
 
 // -------------------------------------------------------------- orca_rebind
 
-function registerRebindTool(server: McpServer, deps: OrcaToolsDeps): void {
+function registerRebindTool(server: McpServer, shared: OrcaToolsDeps): void {
   server.tool(
     "orca_rebind",
     `Rebind a Run to this coordinator terminal after an Orca restart (orca_wait reports consumer_fenced). Refuses when another live coordinator terminal holds the Run unless force. Never automatic. ${DIRECT}`,
@@ -117,11 +121,13 @@ function registerRebindTool(server: McpServer, deps: OrcaToolsDeps): void {
         .describe(
           "Take the Run even though its coordinator terminal is still live",
         ),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
+      const deps = coordinatorDeps(shared, args.coordinator_handle);
       const title = "Orca rebind";
       const base = { run_id: args.run_id };
-      // Same source as orca_status / detectOrca.
+      // Same source as orca_status / detectOrca: the caller's handle wins.
       const env = deps.env ?? process.env;
       const mine = env.ORCA_TERMINAL_HANDLE?.trim() || null;
       if (!mine) {

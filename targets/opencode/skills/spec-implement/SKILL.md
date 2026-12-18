@@ -164,8 +164,12 @@ FOR each wave (1, 2, 3, ...):
 ---
 
 **Orca Mode (opt-in).** Only when the plan header says `Orchestration: orca`: call
-`orca_status({ scope: "plan", agent: "<worker agent>", plan_path })` once before Wave 1 — the
-worker agent is the coordinator's own (`claude` on Claude Code, `opencode` on OpenCode). If it
+`orca_status({ scope: "plan", agent: "<worker agent>", plan_path, coordinator_handle })` once before
+Wave 1. The worker agent is the coordinator's own (`claude` on Claude Code, `opencode` on OpenCode).
+`coordinator_handle` is your own `$ORCA_TERMINAL_HANDLE`, read once with the shell tool. Pass it to
+**every** `orca_*` call; it is omitted from the examples below for brevity. On OpenCode 2 the MCP
+server carries another terminal's handle, so without yours worker mail goes to that terminal. If
+`orca_status` reports `detection.handleMismatch`, tell the user. If it
 returns `mode: "orca"` (and `auth.ok`), run each 2+-task wave through Orca workers instead of
 parallel agents; otherwise say its `reason` and use parallel agents as above. A plan without the
 header always uses parallel agents. The `orca_*` tools wrap the lifecycle; for any Orca step they

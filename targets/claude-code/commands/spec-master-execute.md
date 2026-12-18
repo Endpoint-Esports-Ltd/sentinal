@@ -28,7 +28,15 @@ model: sonnet
 
 ## Step 0: Choose the Execution Mode
 
-Call `orca_status({ scope: "master", agent: "<worker agent>", plan_path: "<master-plan-path>" })`.
+First read your own Orca terminal handle with the shell tool: `echo $ORCA_TERMINAL_HANDLE`. If it
+prints one, pass it as `coordinator_handle` to `orca_status` and to **every** later `orca_*` call
+(`orca_dispatch`, `orca_start`, `orca_wait`, `orca_ack`, `orca_reply`, `orca_rebind`, `orca_stop`,
+`orca_abandon`, `orca_release`, `orca_remove_worktree`). On OpenCode 2 the MCP server is spawned by a
+shared background service and carries the handle of whichever terminal started it. Without your
+handle, Runs bind to that other terminal and its session receives your workers' questions and
+`worker_done` reports.
+
+Call `orca_status({ scope: "master", agent: "<worker agent>", plan_path: "<master-plan-path>", coordinator_handle })`.
 The worker agent is the coordinator's own: `claude` on Claude Code, `opencode` on OpenCode
 (a plan may override it).
 
@@ -38,6 +46,8 @@ The worker agent is the coordinator's own: `claude` on Claude Code, `opencode` o
   reply also reports the worker agent's login: if `auth.ok` is false, tell the user (e.g. "run
   `/login`, or use the `opencode` agent") and fall back to subagents rather than start workers that
   will stall.
+- **`detection.handleMismatch: true`** — tell the user that this MCP server's handle
+  (`detection.serverHandle`) is stale and that yours is used. Keep passing `coordinator_handle`.
 
 The mode is decided once per run. The master plan header `Orchestration: orca|subagents` and the
 `SENTINAL_ORCHESTRATION` setting (`auto` | `orca` | `subagents`) control it; `auto` uses Orca only
@@ -144,6 +154,8 @@ Agent(
 Each child plan runs as a supervised **Orca worker** in its own Orca worktree, which Sentinal
 adopts. You coordinate through the `orca_*` and `worktree_*` MCP tools; never call the `orca` CLI
 for lifecycle steps yourself. The tools wrap the lifecycle and enforce its safety rules in code.
+Every `orca_*` call below also takes `coordinator_handle` (Step 0); it is omitted from the examples
+for brevity, never from the calls.
 For any Orca step they do not wrap, load Orca's version-matched guide with
 `orca skills get orchestration` (and `--reference recovery-and-cleanup` for a failed, stopped or
 uncertain attempt). The `orca` binary serves that guide itself, so it needs no installed skill.

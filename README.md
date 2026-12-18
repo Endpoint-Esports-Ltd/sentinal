@@ -878,6 +878,11 @@ The `sentinal` MCP server exposes **49 tools across 8 domains**:
 | **Project**  | 1     | `project_context`                                                                                                                                                       |
 | **Orca**     | 11    | `orca_status`, `orca_dispatch`, `orca_start`, `orca_wait`, `orca_ack`, `orca_reply`, `orca_rebind`, `orca_stop`, `orca_abandon`, `orca_release`, `orca_remove_worktree` |
 
+Every `orca_*` tool takes an optional `coordinator_handle`, the calling agent's own
+`$ORCA_TERMINAL_HANDLE`. On OpenCode 2 the MCP server runs under the shared OpenCode service, so it
+inherits another terminal's handle. The `/spec` Orca Mode skills read the handle from the shell and
+pass it to every call, and `orca_status` warns when the server's handle differs.
+
 ## Development
 
 ### Build

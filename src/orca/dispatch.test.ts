@@ -175,22 +175,49 @@ describe("ensureRun", () => {
     expect(r.ok && r.requestId).toBe(flag(calls[1], "--retry-request"));
   });
 
-  it("passes an explicit coordinator handle as --from and replays a given request id", async () => {
+  // Issue #20: Orca fences an explicit `--from` naming any terminal but the
+  // attested one, so the caller's handle travels in the spawned process's
+  // environment and outranks a (stale) server env handle.
+  it("acts as an explicit coordinator handle through the env, never --from, and replays a given request id", async () => {
     const id = "3e3ec9fa-1cdc-4684-afa1-f183c3e4f906";
-    const { runner, calls } = queue([
-      ["orchestration run-current --from " + COORD, ok({ run: null })],
+    const { runner: inner, calls } = queue([
+      ["orchestration run-current", ok({ run: null })],
       ["orchestration run-create", out(fixture("run-create.json"))],
     ]);
+    const envs: Array<string | undefined> = [];
+    const runner: OrcaRunner = async (args, opts) => {
+      envs.push(opts?.env?.ORCA_TERMINAL_HANDLE);
+      return inner(args, opts);
+    };
     const r = await ensureRun({
       objective: "o",
       coordinatorHandle: COORD,
-      env: {},
+      env: { ORCA_TERMINAL_HANDLE: "term_stale-service" },
       runner,
       requestId: id,
     });
     expect(r.ok).toBe(true);
-    expect(flag(calls[1], "--from")).toBe(COORD);
+    expect(envs).toEqual([COORD, COORD]);
+    expect(calls.every((c) => !c.includes("--from"))).toBe(true);
     expect(flag(calls[1], "--retry-request")).toBe(id);
+  });
+
+  it("passes no env override when no coordinator handle was given", async () => {
+    const envs: Array<Record<string, string | undefined> | undefined> = [];
+    const { runner: inner } = queue([
+      ["orchestration run-current", bound(COORD)],
+    ]);
+    const runner: OrcaRunner = async (args, opts) => {
+      envs.push(opts?.env);
+      return inner(args, opts);
+    };
+    const r = await ensureRun({
+      objective: "o",
+      env: { ORCA_TERMINAL_HANDLE: COORD },
+      runner,
+    });
+    expect(r.ok).toBe(true);
+    expect(envs).toEqual([undefined]);
   });
 
   it("refuses without any coordinator handle", async () => {

@@ -30,6 +30,8 @@ import {
 } from "./dispatch.js";
 import { closeTerminal } from "./dispatch-prewarm.js";
 import {
+  coordinatorDeps,
+  coordinatorHandleField,
   orcaFailure,
   orcaResponse,
   type OrcaToolState,
@@ -55,7 +57,7 @@ export function registerOrcaSettleTools(
 
 function registerAck(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
   state: OrcaToolState,
 ): void {
   server.tool(
@@ -67,8 +69,10 @@ function registerAck(
         .string()
         .optional()
         .describe("Needed only when this server did not see the delivery"),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       const runId = args.run_id ?? state.deliveries.get(args.delivery_id);
       if (!runId) {
         return orcaFailure("Orca ack", {
@@ -111,7 +115,7 @@ function registerAck(
 
 function registerStop(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
   state: OrcaToolState,
 ): void {
   server.tool(
@@ -120,8 +124,10 @@ function registerStop(
     {
       dispatch_id: z.string().min(1),
       evidence_id: z.string().min(1),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       const entry = state.verdicts.get(args.dispatch_id);
       if (!entry || entry.evidenceId !== args.evidence_id) {
         return orcaFailure("Orca stop", {
@@ -172,14 +178,18 @@ function registerStop(
 
 function registerRelease(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
   state: OrcaToolState,
 ): void {
   server.tool(
     "orca_release",
     `DESTRUCTIVE: release a SETTLED worker (worker-release): closes the terminal owned by that dispatch and archives its output. Only after its worker_done (or stop) was recorded. ${DIRECT}`,
-    { dispatch_id: z.string().min(1) },
+    {
+      dispatch_id: z.string().min(1),
+      coordinator_handle: coordinatorHandleField,
+    },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       const r = await releaseWorker(args.dispatch_id, { runner: deps.runner });
       if (!r.ok) {
         return orcaFailure("Orca release", r.error, {
@@ -256,12 +266,16 @@ async function closeOwnTerminal(
 
 // ---------------------------------------------------- orca_remove_worktree
 
-function registerRemoveWorktree(server: McpServer, deps: OrcaToolsDeps): void {
+function registerRemoveWorktree(server: McpServer, base: OrcaToolsDeps): void {
   server.tool(
     "orca_remove_worktree",
     `DESTRUCTIVE: remove an Orca child worktree (orca worktree rm, no --force). Call worktree_abandon first so Sentinal releases its slot and seeded files. ${DIRECT}`,
-    { path: z.string().min(1).describe("Absolute worktree path") },
+    {
+      path: z.string().min(1).describe("Absolute worktree path"),
+      coordinator_handle: coordinatorHandleField,
+    },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       if (!isAbsolute(args.path)) {
         return orcaFailure("Orca remove worktree", {
           code: "invalid_path",

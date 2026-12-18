@@ -26,8 +26,18 @@ export interface OrcaDetection {
   reason: OrcaDetectReason;
   /** One line saying why, suitable for "falling back to subagents: …". */
   detail: string;
-  /** `ORCA_TERMINAL_HANDLE` — the coordinator's terminal — or null. */
+  /**
+   * The coordinator's terminal: the caller's handle when one was given, else
+   * this process's `ORCA_TERMINAL_HANDLE`, else null.
+   */
   terminalHandle: string | null;
+  /** This process's own `ORCA_TERMINAL_HANDLE` (the MCP server's), or null. */
+  serverHandle: string | null;
+  /**
+   * The caller gave a handle and this process carries a DIFFERENT one — on
+   * OpenCode 2 the shared service's, which is stale for this caller (issue #20).
+   */
+  handleMismatch: boolean;
   appVersion: string | null;
   capabilities: string[];
 }
@@ -36,14 +46,24 @@ export interface OrcaProbeOptions {
   env?: Record<string, string | undefined>;
   runner?: OrcaRunner;
   timeoutMs?: number;
+  /** The caller's own `$ORCA_TERMINAL_HANDLE`; outranks `env`'s. */
+  callerHandle?: string;
 }
 
 export async function detectOrca(
   opts: OrcaProbeOptions = {},
 ): Promise<OrcaDetection> {
   const env = opts.env ?? process.env;
-  const handle = env.ORCA_TERMINAL_HANDLE?.trim() || null;
-  const base = { terminalHandle: handle, appVersion: null, capabilities: [] };
+  const serverHandle = env.ORCA_TERMINAL_HANDLE?.trim() || null;
+  const caller = opts.callerHandle?.trim() || null;
+  const handle = caller ?? serverHandle;
+  const base = {
+    terminalHandle: handle,
+    serverHandle,
+    handleMismatch: !!caller && !!serverHandle && caller !== serverHandle,
+    appVersion: null,
+    capabilities: [],
+  };
   if (!handle) {
     return {
       ...base,

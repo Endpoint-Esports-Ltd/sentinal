@@ -41,6 +41,8 @@ import { registerOrcaCoordTools } from "./mcp-tools-coord.js";
 import { registerOrcaSettleTools } from "./mcp-tools-settle.js";
 import { registerOrcaStartTool } from "./mcp-tools-start.js";
 import {
+  coordinatorDeps,
+  coordinatorHandleField,
   createOrcaToolState,
   orcaFailure,
   orcaResponse,
@@ -85,9 +87,11 @@ function registerStatusTool(server: McpServer, deps: OrcaToolsDeps): void {
         .string()
         .optional()
         .describe("Plan whose `Orchestration:` header should be honoured"),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
       const env = deps.env ?? process.env;
+      const d = coordinatorDeps(deps, args.coordinator_handle);
       let planHeader: OrchestrationMode | undefined;
       let planError: string | undefined;
       if (args.plan_path) {
@@ -97,7 +101,11 @@ function registerStatusTool(server: McpServer, deps: OrcaToolsDeps): void {
           planError = e instanceof Error ? e.message : String(e);
         }
       }
-      const detection = await detectOrca({ env, runner: deps.runner });
+      const detection = await detectOrca({
+        env,
+        runner: d.runner,
+        callerHandle: args.coordinator_handle,
+      });
       const decision = await resolveOrchestrationMode({
         env,
         planHeader,
@@ -107,7 +115,7 @@ function registerStatusTool(server: McpServer, deps: OrcaToolsDeps): void {
           reason: detection.detail,
         }),
       });
-      const auth = await agentAuth(args.agent, { runner: deps.runner });
+      const auth = await agentAuth(args.agent, { runner: d.runner });
       const data = {
         mode: decision.mode,
         reason: decision.reason,
@@ -131,6 +139,11 @@ function registerStatusTool(server: McpServer, deps: OrcaToolsDeps): void {
         `- **App version:** ${detection.appVersion ?? "(unknown)"}`,
         `- **Agent ${auth.agent}:** ${auth.ok ? `ok (${auth.reason})` : `NOT usable — ${auth.reason}: ${auth.detail}`}`,
       ];
+      if (detection.handleMismatch) {
+        lines.push(
+          `- **⚠️ Handle mismatch:** this MCP server's ORCA_TERMINAL_HANDLE is ${detection.serverHandle}, but you are ${detection.terminalHandle}. The server's handle is stale (OpenCode 2's shared \`opencode serve --service\` started it from another terminal). Your handle is used. Pass coordinator_handle to EVERY orca_* call, or Runs and worker mail go to the other terminal.`,
+        );
+      }
       if (planError) lines.push(`- **Plan not read:** ${planError}`);
       return orcaResponse("Orca status", lines, data);
     },
@@ -264,10 +277,7 @@ function registerDispatchTool(server: McpServer, deps: OrcaToolsDeps): void {
         .describe(
           "Worker agent id; its login is preflighted before anything is created",
         ),
-      coordinator_handle: z
-        .string()
-        .optional()
-        .describe("Override for ORCA_TERMINAL_HANDLE"),
+      coordinator_handle: coordinatorHandleField,
       run_id: z
         .string()
         .min(1)
@@ -285,7 +295,8 @@ function registerDispatchTool(server: McpServer, deps: OrcaToolsDeps): void {
           message: ordered.message,
         });
       }
-      const auth = await agentAuth(args.agent, { runner: deps.runner });
+      const d = coordinatorDeps(deps, args.coordinator_handle);
+      const auth = await agentAuth(args.agent, { runner: d.runner });
       if (!auth.ok) {
         return orcaFailure(
           title,
@@ -320,7 +331,7 @@ function registerDispatchTool(server: McpServer, deps: OrcaToolsDeps): void {
           title: t.title,
           spec: t.spec,
           deps: depIds,
-          runner: deps.runner,
+          runner: d.runner,
         });
         if (!made.ok) return partial(made.error);
         ids.set(t.key, made.task.id);
@@ -339,7 +350,7 @@ function registerDispatchTool(server: McpServer, deps: OrcaToolsDeps): void {
             name: t.name!,
             baseBranch: t.base_branch!,
             ...(t.repo ? { repo: t.repo } : {}),
-            runner: deps.runner,
+            runner: d.runner,
           });
           if (!wt.ok) return partial(wt.error);
           entry.placement = { path: wt.path };

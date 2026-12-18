@@ -5,10 +5,16 @@
  * fenced JSON block of the structured result, so skills read ids reliably.
  */
 
+import { z } from "zod";
 import { mcpText } from "../mcp/helpers.js";
 import type { MemoryStore } from "../memory/store.js";
 import type { SidecarClient } from "../sidecar/client.js";
-import type { OrcaError, OrcaRunner } from "./cli.js";
+import {
+  defaultOrcaRunner,
+  withTerminalHandle,
+  type OrcaError,
+  type OrcaRunner,
+} from "./cli.js";
 import type { PrewarmClock } from "./dispatch-prewarm.js";
 import type { StartTaskResult } from "./dispatch.js";
 import type { StallVerdict } from "./stall.js";
@@ -97,6 +103,37 @@ export function createOrcaToolState(): OrcaToolState {
     startTerminals: new Map(),
     createdTerminals: new Map(),
     startSkips: new Map(),
+  };
+}
+
+/**
+ * The `coordinator_handle` parameter every `orca_*` tool takes (issue #20).
+ * On OpenCode 2 this server is spawned by the shared `opencode serve
+ * --service`, so its own ORCA_TERMINAL_HANDLE is whichever terminal started
+ * that service; the caller's shell has the right one.
+ */
+export const coordinatorHandleField = z
+  .string()
+  .optional()
+  .describe(
+    "Your own $ORCA_TERMINAL_HANDLE, read once from your shell (echo $ORCA_TERMINAL_HANDLE) and passed to every orca_* call. Needed on OpenCode 2, whose shared service gives this server another terminal's handle; omit only when your shell has none.",
+  );
+
+/**
+ * Deps for ONE tool call acting as `handle`: every `orca` the call spawns —
+ * however deeply nested — sees `ORCA_TERMINAL_HANDLE=handle`, and `env` reports
+ * it, so code reading the handle from `env` agrees. No handle → `deps` as is.
+ */
+export function coordinatorDeps(
+  deps: OrcaToolsDeps,
+  handle: string | undefined,
+): OrcaToolsDeps {
+  const h = handle?.trim();
+  if (!h) return deps;
+  return {
+    ...deps,
+    runner: withTerminalHandle(deps.runner ?? defaultOrcaRunner, h),
+    env: { ...(deps.env ?? process.env), ORCA_TERMINAL_HANDLE: h },
   };
 }
 

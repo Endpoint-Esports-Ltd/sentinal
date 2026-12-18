@@ -14,6 +14,7 @@ import {
   parseLastJsonDocument,
   parseOrcaOutput,
   runOrca,
+  withTerminalHandle,
   type OrcaRunner,
   type OrcaRunOutput,
 } from "./cli.js";
@@ -433,5 +434,33 @@ describe("createOrcaRunner (spawn path, fake binary — never the real orca)", (
     });
     if (r.ok) throw new Error("expected error");
     expect(r.error.code).toBe("orca_unavailable");
+  });
+});
+
+describe("withTerminalHandle (issue #20)", () => {
+  const record = () => {
+    const seen: Array<Record<string, string | undefined> | undefined> = [];
+    const runner: OrcaRunner = async (_args, opts) => {
+      seen.push(opts?.env);
+      return { exitCode: 0, stdout: "{}", stderr: "" };
+    };
+    return { seen, runner };
+  };
+
+  it("sets ORCA_TERMINAL_HANDLE on every call, keeping other env and options", async () => {
+    const { seen, runner } = record();
+    const wrapped = withTerminalHandle(runner, " term_me ");
+    await wrapped(["status"], { timeoutMs: 5, env: { FOO: "1" } });
+    await wrapped(["status"]);
+    expect(seen).toEqual([
+      { FOO: "1", ORCA_TERMINAL_HANDLE: "term_me" },
+      { ORCA_TERMINAL_HANDLE: "term_me" },
+    ]);
+  });
+
+  it("returns the base runner unchanged for a missing or blank handle", () => {
+    const { runner } = record();
+    expect(withTerminalHandle(runner, undefined)).toBe(runner);
+    expect(withTerminalHandle(runner, "  ")).toBe(runner);
   });
 });

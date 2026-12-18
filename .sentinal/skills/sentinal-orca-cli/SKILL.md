@@ -11,9 +11,11 @@ description: |
   twice, (7) `worker-release` answers `retained`, (8) testing Orca end to end
   without touching the user's real repo state, (9) a worker's brief never
   reached its agent (issue #12), (10) pre-warmed starts, heartbeats nagging the
-  coordinator, or `orca_rebind` / `request-show` (issue #13).
+  coordinator, or `orca_rebind` / `request-show` (issue #13), (11) a Run binds to
+  the wrong terminal, `--from`/`--terminal` answers "cannot act as", or the MCP
+  server's ORCA_TERMINAL_HANDLE differs from the agent's (OpenCode 2, issue #20).
 author: Claude Code
-version: 1.2.0
+version: 1.3.0
 ---
 
 # Orca CLI — verified behaviour (Orca 1.4.218, `orchestration.contract.v1`)
@@ -45,6 +47,31 @@ needs `--full`. `runOrca` (`src/orca/cli.ts`) adds it automatically and falls ba
 older Orca rejects the flag. When running commands by hand, add `--full` too. `run-show` takes
 `--id`, not `--run`. Non-orchestration commands (`worktree`, `terminal`, `status`, `repo`) have
 no `--full`.
+
+**⛔ Caller identity: use the environment, never a flag (issue #20, verified live on Orca
+1.4.313, 2026-12-18).**
+
+- **Default caller.** Every handle-sensitive command (`run-current`, `run-use`, `run-create`,
+  `task-create`, `worker-start`, `reply`, `check`, …) resolves its caller from
+  `ORCA_TERMINAL_HANDLE` in the spawned process's environment.
+- **Explicit flags are fenced.** An explicit `--from <H>` or `--terminal <H>` is checked against the
+  terminal attested by `ORCA_AGENT_LAUNCH_TOKEN`. For any other live terminal it fails with
+  `consumer_fenced: This terminal is attested as <own> and cannot act as <H>`.
+- **The environment override is not fenced.** `ORCA_TERMINAL_HANDLE=<H> orca orchestration
+run-create` created a Run with `coordinator_handle: H`. `check --run <it> --wait` as H also
+  succeeded, from a process attested as another terminal.
+- **Without the launch token** Orca answers `stable_pane_required`.
+
+Why this matters: on OpenCode 2, every `sentinal mcp-server` is spawned by the shared
+`opencode serve --service`. It inherits the environment of the terminal that started the service,
+not the coordinator's. The `orca_*` tools therefore take an optional `coordinator_handle` (the
+agent's own `$ORCA_TERMINAL_HANDLE`, read from its shell) and set it in the environment of every
+`orca` they spawn. Never forward the launch token: it is a credential.
+
+Probe: create a terminal B you own with `orca terminal create --worktree current --command "sleep
+900" --json`, act as it with `ORCA_TERMINAL_HANDLE=B`, then `orca terminal close --terminal B`.
+Orca has no command to delete a Run, so the probe Run stays, bound to the closed terminal. It has
+no tasks and is harmless.
 
 **Facts that shaped the design:**
 
