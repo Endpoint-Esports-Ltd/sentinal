@@ -262,29 +262,36 @@ describe("provisionTransformersV3", () => {
 });
 
 describe("runV3Step", () => {
-  it("reports OK, or MISSING (optional) with the provisioner's report", async () => {
+  it("reports OK, or MISSING (required) with the provisioner's report", async () => {
     expect(
       await runV3Step(async () => ({ ok: true, report: ["built"] }), {
         depsDir: "/d",
       }),
-    ).toEqual(["", "built", "@huggingface/transformers: OK"]);
+    ).toEqual({
+      ok: true,
+      lines: ["", "built", "@huggingface/transformers: OK"],
+    });
     expect(
       await runV3Step(async () => ({ ok: false, report: [] }), {
         depsDir: "/d",
       }),
-    ).toEqual([
-      "@huggingface/transformers: MISSING (optional until the retrieval upgrade)",
-    ]);
+    ).toEqual({
+      ok: false,
+      lines: [
+        "@huggingface/transformers: MISSING (required for vector search)",
+      ],
+    });
   });
 
   it("turns a thrown provisioner into a report line", async () => {
-    const lines = await runV3Step(
+    const r = await runV3Step(
       async () => {
         throw new Error("boom");
       },
       { depsDir: "/d" },
     );
-    expect(lines).toContain("v3 setup error: boom");
+    expect(r.ok).toBe(false);
+    expect(r.lines).toContain("v3 setup error: boom");
   });
 });
 

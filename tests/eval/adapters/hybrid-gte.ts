@@ -2,7 +2,8 @@
  * Hybrid reference adapter — the pipeline Phase 10 and the server adopt:
  * composed-text vectors from the shared embedder (gte-small q8, chunk
  * max-pool, exact cosine top-50) fused by RRF with the fts-identsplit
- * top-50. Session context goes through `buildSessionContext`, with MMR
+ * top-50, weighted per query by `fusionWeights` (identifier and error-line
+ * queries are keyword-led; Phase 10 Task 3). Session context goes through `buildSessionContext`, with MMR
  * vectors when `diversify` is on.
  *
  * The real model loads through `resolveTransformersV3` (run
@@ -16,6 +17,7 @@ import { resolveTransformersV3 } from "../../../src/memory/native-deps.js";
 import { composeEmbeddingText } from "../../../src/retrieval/compose.js";
 import { createEmbedder } from "../../../src/retrieval/embedder.js";
 import type { Embedder } from "../../../src/retrieval/embedder.js";
+import { fusionWeights } from "../../../src/retrieval/fusion.js";
 import { rrf } from "../../../src/retrieval/rrf.js";
 import type { TransformersLoader } from "../../../src/retrieval/types.js";
 import type {
@@ -66,11 +68,13 @@ export function createHybridAdapter(
   }
 
   async function search(query: string, k: number): Promise<ObservationId[]> {
+    // [vector, keyword, entity] — the eval has no session files, so no entities
     const lists = [
       await vectorTop(query, CANDIDATES),
       fts.search(query, CANDIDATES),
+      [],
     ];
-    return rrf(lists)
+    return rrf(lists, { weights: fusionWeights(query) })
       .slice(0, k)
       .map((f) => f.id);
   }

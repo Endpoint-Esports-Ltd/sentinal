@@ -18,8 +18,9 @@
  *   - onnxruntime-node 1.21's postinstall may download CUDA libraries on
  *     Linux x64 under npm, so the npm fallback disables it.
  *
- * v3 is optional until the retrieval upgrade (Phase 10) uses it, so a
- * failure is reported and backed off (`V3_BACKOFF_MS`), never fatal.
+ * Since Phase 10 the embedder runs on v3, so setup's `ok` requires it; a
+ * failure is reported and backed off (`V3_BACKOFF_MS`, skipped by
+ * `memory setup --force`), never thrown.
  */
 
 import { spawnSync } from "node:child_process";
@@ -362,13 +363,13 @@ export async function provisionTransformersV3(
 
 /**
  * The v3 step of `sentinal memory setup`: run the provisioner and return
- * the report lines. Optional until the retrieval upgrade uses v3, so it
- * never throws and never affects setup's `ok`.
+ * its outcome and report lines. v3 is REQUIRED since Phase 10 (the
+ * embedder runs on it), so `ok` feeds setup's `ok`. Never throws.
  */
 export async function runV3Step(
   provisioner: (opts: ProvisionV3Options) => Promise<ProvisionV3Result>,
   opts: ProvisionV3Options,
-): Promise<string[]> {
+): Promise<{ ok: boolean; lines: string[] }> {
   let result: ProvisionV3Result;
   try {
     result = await provisioner(opts);
@@ -378,10 +379,13 @@ export async function runV3Step(
       report: [`v3 setup error: ${(e as Error).message}`],
     };
   }
-  return [
-    ...(result.report.length ? ["", ...result.report] : []),
-    result.ok
-      ? "@huggingface/transformers: OK"
-      : "@huggingface/transformers: MISSING (optional until the retrieval upgrade)",
-  ];
+  return {
+    ok: result.ok,
+    lines: [
+      ...(result.report.length ? ["", ...result.report] : []),
+      result.ok
+        ? "@huggingface/transformers: OK"
+        : "@huggingface/transformers: MISSING (required for vector search)",
+    ],
+  };
 }

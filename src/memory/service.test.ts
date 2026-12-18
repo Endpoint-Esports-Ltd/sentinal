@@ -113,6 +113,49 @@ describe("MemoryService", () => {
       expect(results[0].title).toBe("Chose Angular");
     });
 
+    it("should find a row when a natural-language query has words the row lacks (OR query)", () => {
+      service.addObservation(
+        makeObservation({
+          title: "Ledger sync uses cursors",
+          content: "The ledger sync walks a cursor table",
+        }),
+      );
+      service.addObservation(
+        makeObservation({ title: "Unrelated", content: "Thumbnail sizes" }),
+      );
+
+      // AND-of-quoted-terms required "how", "does", "work" too → nothing.
+      const results = service.searchSync("how does the ledger sync work");
+      expect(results.map((r) => r.title)).toEqual(["Ledger sync uses cursors"]);
+    });
+
+    it("should rank the row matching more query terms first (bm25)", () => {
+      service.addObservation(
+        makeObservation({ title: "Ledger notes", content: "ledger only" }),
+      );
+      service.addObservation(
+        makeObservation({
+          title: "Ledger sync cursor",
+          content: "ledger sync cursor table",
+        }),
+      );
+      const results = service.searchSync("ledger sync cursor");
+      expect(results[0]!.title).toBe("Ledger sync cursor");
+    });
+
+    it("should split identifiers in the query into searchable parts", () => {
+      service.addObservation(
+        makeObservation({ title: "Batch reconcile", content: "ledger batch" }),
+      );
+      const results = service.searchSync("reconcileLedgerBatch failed");
+      expect(results.map((r) => r.title)).toEqual(["Batch reconcile"]);
+    });
+
+    it("should return no FTS rows for an all-stop-word query", () => {
+      service.addObservation(makeObservation({ title: "Something" }));
+      expect(service.searchSync("the and of")).toEqual([]);
+    });
+
     it("should include estimated tokens in results", () => {
       service.addObservation(
         makeObservation({ title: "Short", content: "Brief" }),
@@ -272,8 +315,10 @@ describe("MemoryService", () => {
       );
 
       expect(indexCalls).toHaveLength(1);
-      expect(indexCalls[0]?.[0]).toBe(obs.id);
-      expect(indexCalls[0]?.[1]).toBe("Indexed observation");
+      // Phase 10: the whole observation (composed text needs type/files)
+      const indexed = indexCalls[0]?.[0] as { id: number; title: string };
+      expect(indexed.id).toBe(obs.id);
+      expect(indexed.title).toBe("Indexed observation");
     });
 
     it("reports vector availability after injection", () => {
@@ -324,8 +369,9 @@ describe("MemoryService", () => {
       // Old embedding removed, new content re-indexed.
       expect(removeCalls).toContain(obs.id);
       expect(indexCalls).toHaveLength(1);
-      expect(indexCalls[0]?.[0]).toBe(obs.id);
-      expect(indexCalls[0]?.[2]).toBe("after correction"); // new content
+      const indexed = indexCalls[0]?.[0] as { id: number; content: string };
+      expect(indexed.id).toBe(obs.id);
+      expect(indexed.content).toBe("after correction"); // new content
     });
 
     it("returns null for a non-existent id and does not touch the vector store", () => {

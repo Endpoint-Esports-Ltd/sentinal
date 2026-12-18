@@ -19,9 +19,12 @@ import { tmpdir } from "node:os";
 import { SETUP_HINT } from "./native-deps.js";
 import type { NativeDepsStatus } from "./native-deps.js";
 import { readPinnedVersions, runMemorySetup } from "./setup.js";
-import { runSetupCommand } from "./cli.js";
+import { parseArgs, runSetupCommand, setupOptionsFromArgs } from "./cli.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/** v3 already provisioned — for tests about the v2 / sqlite-vec flow. */
+const v3Fine = { v3SatisfiedFn: () => true, v3FreshFn: () => true };
 
 const okStatus: NativeDepsStatus = {
   transformers: true,
@@ -105,6 +108,7 @@ describe("memory setup", () => {
         statusFn: async () => okStatus,
         bundleFreshFn: () => true,
         v3SatisfiedFn: () => true,
+        v3FreshFn: () => true,
         v3Provisioner: async () => {
           v3Calls++;
           return { ok: true, report: [] };
@@ -137,7 +141,7 @@ describe("memory setup", () => {
       expect(result.report).toContain("@huggingface/transformers: OK");
     });
 
-    it("runs v3 after the v2 flow and keeps ok independent of v3", async () => {
+    it("ok is false when v3 fails, even with v2 and sqlite-vec fine", async () => {
       const result = await runMemorySetup({
         depsDir,
         spawner: recordingSpawner({ calls: [] }),
@@ -151,11 +155,59 @@ describe("memory setup", () => {
         v3SatisfiedFn: () => false,
         v3Provisioner: async () => ({ ok: false, report: ["v3 broke"] }),
       });
-      expect(result.ok).toBe(true);
+      expect(result.ok).toBe(false);
       expect(result.report).toContain("v3 broke");
       expect(result.report).toContain(
-        "@huggingface/transformers: MISSING (optional until the retrieval upgrade)",
+        "@huggingface/transformers: MISSING (required for vector search)",
       );
+    });
+
+    it("ok is true when only v2 (@xenova/transformers) fails", async () => {
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls: [] }),
+        statusFn: async () => ({ ...okStatus, transformers: false }),
+        bundleFreshFn: () => false,
+        bundleBuilder: async () => ({
+          ok: false,
+          bundler: null,
+          report: [],
+        }),
+        sqliteLoader: () => true,
+        v3SatisfiedFn: () => false,
+        v3Provisioner: v3Ok,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.report).toContain(
+        "@xenova/transformers: MISSING (legacy, unused)",
+      );
+      expect(result.report).toContain("@huggingface/transformers: OK");
+    });
+
+    it("fast path during the v3 back-off: ok false, points at --force", async () => {
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls: [] }),
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => true,
+        v3SatisfiedFn: () => true,
+        v3FreshFn: () => false,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.report).toContain("sentinal memory setup --force");
+    });
+
+    it("fast path with both fresh is ok", async () => {
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls: [] }),
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => true,
+        v3SatisfiedFn: () => true,
+        v3FreshFn: () => true,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.report).toContain("Already provisioned");
     });
 
     it("forwards the v3 spawner's env (CUDA skip) to an injected spawner", async () => {
@@ -180,7 +232,7 @@ describe("memory setup", () => {
       expect(seen).toEqual([{ ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" }]);
     });
 
-    it("a thrown v3 provisioner never fails setup", async () => {
+    it("a thrown v3 provisioner is reported, never thrown, and fails ok", async () => {
       const result = await runMemorySetup({
         depsDir,
         spawner: recordingSpawner({ calls: [] }),
@@ -191,7 +243,7 @@ describe("memory setup", () => {
           throw new Error("boom");
         },
       });
-      expect(result.ok).toBe(true);
+      expect(result.ok).toBe(false);
       expect(result.report).toContain("boom");
     });
   });
@@ -201,6 +253,7 @@ describe("memory setup", () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
         v3SatisfiedFn: () => true,
+        v3FreshFn: () => true,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -220,6 +273,7 @@ describe("memory setup", () => {
       );
 
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => missingStatus,
@@ -242,6 +296,7 @@ describe("memory setup", () => {
       );
 
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -259,6 +314,7 @@ describe("memory setup", () => {
 
     it("should release the lock after completion", async () => {
       await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls: [] }),
         statusFn: async () => okStatus,
@@ -276,6 +332,7 @@ describe("memory setup", () => {
       const calls: SpawnCall[] = [];
       let builderDepsDir: string | null = null;
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -296,6 +353,7 @@ describe("memory setup", () => {
 
     it("should surface bundle failure in the report without crashing", async () => {
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls: [] }),
         statusFn: async () => okStatus,
@@ -315,6 +373,7 @@ describe("memory setup", () => {
     it("should write a private package.json into the deps dir", async () => {
       const calls: SpawnCall[] = [];
       await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -332,6 +391,7 @@ describe("memory setup", () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
         v3SatisfiedFn: () => true,
+        v3FreshFn: () => true,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -348,6 +408,7 @@ describe("memory setup", () => {
     it("should pin package versions from the root package.json", async () => {
       const calls: SpawnCall[] = [];
       await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -364,6 +425,7 @@ describe("memory setup", () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
         v3SatisfiedFn: () => true,
+        v3FreshFn: () => true,
         depsDir,
         spawner: recordingSpawner({ calls, missing: ["bun"] }),
         statusFn: async () => okStatus,
@@ -381,6 +443,7 @@ describe("memory setup", () => {
     it("should fail with an actionable message when neither bun nor npm spawns", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls, missing: ["bun", "npm"] }),
         statusFn: async () => okStatus,
@@ -395,6 +458,7 @@ describe("memory setup", () => {
     it("should fail when the install exits non-zero", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls, exitCode: 1 }),
         statusFn: async () => okStatus,
@@ -407,6 +471,7 @@ describe("memory setup", () => {
     it("should fail with the setup hint when deps are still missing after install", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => missingStatus,
@@ -419,6 +484,7 @@ describe("memory setup", () => {
     it("should report both deps as available on success", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -433,6 +499,7 @@ describe("memory setup", () => {
     it("should mention brew install sqlite on darwin when custom sqlite fails to load", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -446,6 +513,7 @@ describe("memory setup", () => {
     it("should not mention brew on linux", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -456,9 +524,10 @@ describe("memory setup", () => {
       expect(result.report).not.toContain("brew install sqlite");
     });
 
-    it("should explain the compiled-binary limitation when the deps-dir import fails", async () => {
+    it("a v2 deps-dir import failure is legacy-only and no longer fails setup", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => ({
@@ -471,15 +540,28 @@ describe("memory setup", () => {
         }),
       });
 
-      expect(result.ok).toBe(false);
-      expect(result.report).toContain("compiled sentinal binaries");
-      expect(result.report).toContain("bun");
+      // v2 is legacy since Phase 10: a missing v2 no longer fails setup
+      expect(result.ok).toBe(true);
+      expect(result.report).toContain(
+        "@xenova/transformers: MISSING (legacy, unused)",
+      );
+      expect(result.report).not.toContain("compiled sentinal binaries");
     });
   });
 
   describe("runSetupCommand (CLI wiring)", () => {
+    it("`memory setup --force` reaches forceV3", () => {
+      expect(setupOptionsFromArgs(parseArgs(["setup", "--force"]))).toEqual({
+        forceV3: true,
+      });
+      expect(setupOptionsFromArgs(parseArgs(["setup"]))).toEqual({
+        forceV3: false,
+      });
+    });
+
     it("should return the report and leave exitCode unset on success", async () => {
       const output = await runSetupCommand({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls: [] }),
         statusFn: async () => okStatus,
@@ -493,6 +575,7 @@ describe("memory setup", () => {
 
     it("should set a non-zero exit code on failure", async () => {
       const output = await runSetupCommand({
+        ...v3Fine,
         depsDir,
         spawner: recordingSpawner({ calls: [], missing: ["bun", "npm"] }),
         statusFn: async () => okStatus,

@@ -1,10 +1,16 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { STOP_WORDS } from "../../../src/retrieval/identifiers.js";
-import type { EvalCorpus } from "../types.js";
+import type { Baseline, EvalCorpus } from "../types.js";
 import { generateSyntheticCorpus } from "./generate-synthetic.js";
 import { assertOutsideRepo, buildCorpusFromDb } from "./from-memory-db.js";
 import { TOPICS } from "./topics.js";
@@ -201,4 +207,36 @@ describe("from-memory-db", () => {
     // earlier, non-auto observations sharing a changed file
     expect(Object.keys(s3.rel).sort()).toEqual(["1", "2", "3"]);
   });
+});
+
+describe("committed baselines (privacy guard)", () => {
+  // A baseline built from a private corpus (a real memory.db) would leak its
+  // query ids and per-query numbers. Every committed baseline must belong to
+  // a fixture corpus, and every qid in it must exist in that fixture.
+  const evalDir = join(import.meta.dir, "..");
+  const baselineDir = join(evalDir, "baselines");
+  const fixtures = new Map(
+    readdirSync(join(evalDir, "fixtures"))
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => {
+        const c = JSON.parse(
+          readFileSync(join(evalDir, "fixtures", f), "utf-8"),
+        ) as EvalCorpus;
+        return [c.name, new Set(c.queries.map((q) => q.qid))] as const;
+      }),
+  );
+
+  for (const file of readdirSync(baselineDir).filter((f) =>
+    f.endsWith(".json"),
+  )) {
+    it(`${file} belongs to a fixture corpus`, () => {
+      const b = JSON.parse(
+        readFileSync(join(baselineDir, file), "utf-8"),
+      ) as Baseline;
+      const qids = fixtures.get(b.corpus);
+      expect(qids).toBeDefined();
+      expect(file.startsWith(`${b.corpus}.`)).toBe(true);
+      for (const q of b.perQuery) expect(qids!.has(q.qid)).toBe(true);
+    });
+  }
 });

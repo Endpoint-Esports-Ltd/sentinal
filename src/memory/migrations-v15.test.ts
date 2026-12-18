@@ -120,8 +120,8 @@ function assertV15Shape(d: Database): void {
 }
 
 describe("migrateV15 via runMigrations", () => {
-  it("SCHEMA_VERSION is 15", () => {
-    expect(DB_CONSTANTS.SCHEMA_VERSION).toBe(15);
+  it("SCHEMA_VERSION is at least 15", () => {
+    expect(DB_CONSTANTS.SCHEMA_VERSION).toBeGreaterThanOrEqual(15);
   });
 
   it("a fresh DB reaches V15 with owner/slug columns and a non-unique index", () => {

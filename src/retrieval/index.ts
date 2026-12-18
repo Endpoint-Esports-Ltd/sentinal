@@ -25,6 +25,14 @@ export type { Entity, EntityKind, EntitySource } from "./entities.js";
 export { normalizePaths } from "./paths.js";
 export type { NormalizePathsOptions } from "./paths.js";
 export { rrf } from "./rrf.js";
+export {
+  KEYWORD_LED_WEIGHT,
+  fusionWeights,
+  isErrorLine,
+  isIdentifierQuery,
+  isKeywordQuery,
+} from "./fusion.js";
+export type { FusionWeights } from "./fusion.js";
 export type { Fused, RrfOptions } from "./rrf.js";
 export { FRESHNESS_DEFAULTS, applyFreshness } from "./freshness.js";
 export type { FreshnessInput, FreshnessOptions } from "./freshness.js";

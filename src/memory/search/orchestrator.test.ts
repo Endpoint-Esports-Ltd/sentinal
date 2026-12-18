@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { MemoryStore } from "../store.js";
 import { VectorStore, loadCustomSqlite } from "../vector-store.js";
 import { EmbeddingService } from "../embeddings.js";
+import { bowEmbeddingService } from "../__fixtures__/bow-transformers.js";
 import { SearchOrchestrator } from "./orchestrator.js";
 import type { CreateObservation } from "../types.js";
 
@@ -39,7 +40,7 @@ describe("SearchOrchestrator", () => {
   let vectorAvailable: boolean;
 
   beforeAll(async () => {
-    embeddings = new EmbeddingService();
+    embeddings = bowEmbeddingService();
     await embeddings.initialize();
 
     store = new MemoryStore(":memory:");
@@ -87,14 +88,7 @@ describe("SearchOrchestrator", () => {
     // Index vectors if available
     if (vectorAvailable) {
       for (const obs of [obs1, obs2, obs3]) {
-        await vectorStore.indexObservation(
-          obs.id,
-          obs.title,
-          obs.content,
-          obs.tags,
-          obs.projectPath,
-          obs.timestamp,
-        );
+        await vectorStore.indexObservation(obs);
       }
     }
   });
@@ -215,6 +209,15 @@ describe("SearchOrchestrator", () => {
 
       const results = await ftsOnlyOrchestrator.search("authentication");
       expect(results.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("should find rows for a natural-language query through the FTS strategy (OR query)", async () => {
+      const ftsOnly = new SearchOrchestrator(store, null);
+      const results = await ftsOnly.search(
+        "what did we decide about the authentication approach",
+      );
+      expect(results.length).toBeGreaterThanOrEqual(1);
+      expect(results[0]!.title).toContain("authentication");
     });
 
     it("should handle FTS query errors gracefully", async () => {

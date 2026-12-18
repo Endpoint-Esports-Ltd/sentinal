@@ -5,6 +5,7 @@
  * keeps `parseArgs`, `runCli` and the help text.
  */
 
+import { formatCoverage } from "./reembed-status.js";
 import type { MemoryService } from "./service.js";
 import {
   rebuildFtsIndex,
@@ -99,6 +100,7 @@ export function runGet(service: MemoryService, args: ParsedArgs): string {
   const observations = service.getObservations(ids);
   if (observations.length === 0)
     return "No observations found for the given IDs.";
+  service.recordUse(observations.map((o) => o.id));
 
   const blocks = observations.map((obs) => {
     const date = new Date(obs.timestamp).toISOString().split("T")[0];
@@ -176,6 +178,10 @@ export function runStats(service: MemoryService): string {
     for (const [p, count] of projectEntries) {
       lines.push(`  ${p}: ${count}`);
     }
+  }
+
+  if (stats.vectorCoverage) {
+    lines.push("", ...formatCoverage(stats.vectorCoverage));
   }
 
   return lines.join("\n");

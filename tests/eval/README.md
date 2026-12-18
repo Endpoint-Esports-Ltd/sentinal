@@ -8,6 +8,7 @@ knowledge server) must run it.
 bun run eval:retrieval                          # hybrid-gte vs its baseline
 bun run eval:retrieval --adapter fts-identsplit # keyword-only reference
 bun run eval:retrieval --update-baseline        # after an intended change
+bun run eval:retrieval --adapter local-sidecar --against fts-identsplit  # the local gate
 bun test tests/eval/                            # harness, corpus and adapter tests
 ```
 
@@ -23,6 +24,8 @@ bun test tests/eval/                            # harness, corpus and adapter te
 | `corpus/generate-synthetic.ts` | Seeded generator for `fixtures/synthetic-v1.json` (fictional topics)     |
 | `corpus/from-memory-db.ts`     | Builds a PRIVATE corpus from a real `memory.db` (written outside repo)   |
 | `adapters/*.ts`                | `fts-identsplit` (FTS5 + identifier splitting), `hybrid-gte` (FTS + gte) |
+| `adapters/local-sidecar.ts`    | The real `src/memory` pipeline (store, re-embed, fusion search, restore) |
+| `adapters/local-legacy*.ts`    | Pre-Phase-10 local search, frozen as a reference                         |
 | `baselines/`                   | Committed per-query metrics: query ids and numbers only                  |
 
 ## Query sets
@@ -38,6 +41,20 @@ bun test tests/eval/                            # harness, corpus and adapter te
 A category fails when its mean nDCG@10 drops by more than `--max-drop`
 (default 0.03) **and** the paired bootstrap's upper bound is below zero. The
 gate also fails when a baseline query is missing from the run. The CLI exits 1 on failure.
+
+### `--against <adapter>` (local search changes)
+
+`--against` runs a second adapter on the same corpus and fails when **any**
+category's mean nDCG@10 is more than 0.01 below it. Changes to the local search
+path must pass `--adapter local-sidecar --against fts-identsplit` (no category
+loses to keyword-only search) on the synthetic corpus and on a private one.
+
+- `SENTINAL_EVAL_COVERAGE=<0..1>` makes `local-sidecar` embed only that
+  fraction of observations, newest first — search while the re-embed runs.
+- Known issue (Bun 1.3.10): a run that loads both `local-legacy`
+  (`@xenova/transformers`) and `local-sidecar` (v3) in one process panics at
+  exit after printing its verdict (exit 133). The printed `against …: PASS`
+  line is the result.
 
 ## Privacy
 

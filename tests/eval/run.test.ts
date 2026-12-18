@@ -43,6 +43,23 @@ describe("parseRunArgs", () => {
   });
 });
 
+describe("parseRunArgs --against", () => {
+  it("takes a reference adapter name and validates it", () => {
+    expect(parseRunArgs([]).against).toBeUndefined();
+    expect(parseRunArgs(["--against", "fts-identsplit"]).against).toBe(
+      "fts-identsplit",
+    );
+    expect(() => parseRunArgs(["--against", "../x"])).toThrow();
+    expect(() => parseRunArgs(["--against"])).toThrow();
+  });
+
+  it("refuses --against together with --update-baseline", () => {
+    expect(() =>
+      parseRunArgs(["--against", "fts-identsplit", "--update-baseline"]),
+    ).toThrow(/--against/);
+  });
+});
+
 describe("resolveOutDir", () => {
   it("in-repo fixtures write to tests/eval/out", () => {
     expect(

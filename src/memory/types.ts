@@ -35,11 +35,34 @@ export const ObservationSchema = z.object({
   tags: z.array(z.string()).default([]),
   metadata: z.record(z.string(), z.unknown()).default({}),
   qualityScore: z.number().min(0).max(1).default(1.0),
+  // Retrieval fields (V16). Optional so every construction site compiles;
+  // the store fills them on read. All times are epoch milliseconds.
+  validFrom: z.number().optional(),
+  invalidatedAt: z.number().nullable().optional(),
+  supersededBy: z.number().nullable().optional(),
+  citations: z
+    .array(
+      z.object({
+        path: z.string(),
+        contentHash: z.string(),
+        lines: z.object({ start: z.number(), end: z.number() }).optional(),
+        commit: z.string().optional(),
+      }),
+    )
+    .optional(),
+  lastUsedAt: z.number().nullable().optional(),
+  useCount: z.number().optional(),
 });
 
 export const CreateObservationSchema = ObservationSchema.omit({
   id: true,
   qualityScore: true,
+  validFrom: true,
+  invalidatedAt: true,
+  supersededBy: true,
+  citations: true,
+  lastUsedAt: true,
+  useCount: true,
 });
 
 export const SessionSchema = z.object({
@@ -83,6 +106,10 @@ export const SearchFiltersSchema = z.object({
   offset: z.number().min(0).default(0),
   orderBy: z.enum(["date_desc", "date_asc", "relevance"]).default("relevance"),
   exactMatch: z.boolean().default(false),
+  /** Include invalidated / superseded observations (default: hidden). */
+  includeInvalid: z.boolean().optional(),
+  /** Files of interest (e.g. changed files) — feeds the entity list. */
+  files: z.array(z.string()).optional(),
 });
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
@@ -128,6 +155,16 @@ export interface VectorSearchStats {
   hint: string | null;
 }
 
+/** Vectors of the current model vs all observations (Phase 10). */
+export interface VectorCoverage {
+  modelKey: string;
+  total: number;
+  covered: number;
+  missing: number;
+  /** Pid of the process running the re-embed, if any. */
+  runningPid: number | null;
+}
+
 export interface MemoryStats {
   totalObservations: number;
   totalSessions: number;
@@ -138,6 +175,8 @@ export interface MemoryStats {
   databaseSizeBytes: number;
   /** Present only when served by a sidecar with vector init state. */
   vector?: VectorSearchStats;
+  /** Current-model vector coverage; absent before V16 or from old sidecars. */
+  vectorCoverage?: VectorCoverage;
 }
 
 // ─── Raw DB Row Types ─────────────────────────────────────────────────────────
@@ -154,6 +193,14 @@ export interface RawObservation {
   tags: string;
   metadata: string;
   quality_score: number;
+  // V16 — absent when the migration has not run.
+  valid_from?: number | null;
+  invalidated_at?: number | null;
+  superseded_by?: number | null;
+  citations?: string | null;
+  last_used_at?: number | null;
+  use_count?: number | null;
+  idents?: string | null;
 }
 
 export interface RawSession {
@@ -222,7 +269,7 @@ export interface RawNotification {
 export const DB_CONSTANTS = {
   DB_DIR: ".sentinal",
   DB_NAME: "memory.db",
-  SCHEMA_VERSION: 15,
+  SCHEMA_VERSION: 16,
 } as const;
 
 // ─── TDD Cycle Types ──────────────────────────────────────────────────────────

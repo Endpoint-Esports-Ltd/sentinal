@@ -31,6 +31,7 @@ import { runMigrations } from "./migrations.js";
 import { getDbPath } from "./db-path.js";
 import { MemoryStoreObservations } from "./store-observations.js";
 import { deleteVectorRowsForObservation } from "./vector-cleanup.js";
+import { vectorCoverage } from "./reembed-status.js";
 
 // ─── Database Path ────────────────────────────────────────────────────────────
 
@@ -112,6 +113,7 @@ export class MemoryStore extends MemoryStoreObservations {
       )
       .get() as { oldest: number | null; newest: number | null };
 
+    const coverage = vectorCoverage(this);
     let databaseSizeBytes = 0;
     try {
       databaseSizeBytes = statSync(this.dbPath).size;
@@ -127,6 +129,7 @@ export class MemoryStore extends MemoryStoreObservations {
       oldestTimestamp: range.oldest,
       newestTimestamp: range.newest,
       databaseSizeBytes,
+      ...(coverage ? { vectorCoverage: coverage } : {}),
     };
   }
 

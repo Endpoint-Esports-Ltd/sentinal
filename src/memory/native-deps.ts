@@ -295,7 +295,8 @@ export async function nativeDepsStatus(
     transformers: transformersOk,
     sqliteVec: sqliteVecOk,
     ...(opts.includeV3 ? { transformersV3: v3 != null } : {}),
-    // v3 stays optional until the retrieval upgrade (Phase 10) uses it.
+    // `hint` still keys on v2 for existing callers; v3 is reported via
+    // `transformersV3` (setup requires it since Phase 10).
     hint: transformersOk && sqliteVecOk ? null : SETUP_HINT,
     errors,
   };

@@ -145,6 +145,8 @@ async function handleMemorySearch(
     type: body.type as ObservationType | undefined,
     limit: body.limit ?? 20,
   });
+  // No usage here: hooks (pre-edit-guide, instructions-loaded, the OpenCode
+  // engine) search on their own, so a hit is not a use. Use = memory_get.
   return ok(results);
 }
 
@@ -169,6 +171,7 @@ async function handleMemoryGet(
 ): Promise<Response> {
   const body = await readBody<{ ids: number[] }>(req);
   const observations = ctx.service.getObservations(body.ids);
+  ctx.service.recordUse(observations.map((o) => o.id));
   return ok(observations);
 }
 

@@ -13,7 +13,8 @@ import type {
   TimelineEntry,
 } from "./types.js";
 import { SEARCH_CONSTANTS, SearchFiltersSchema } from "./types.js";
-import { applyFreshness } from "./search/freshness.js";
+import { applyFreshness, keywordBaseScore } from "./search/freshness.js";
+import { ftsOrQuery } from "../retrieval/identifiers.js";
 
 /**
  * Simple FTS search: explicit chronological orders pass straight through;
@@ -46,8 +47,8 @@ export function searchFtsOnly(
   const ranked = candidates
     .map((obs, index) => ({
       obs,
-      // Positional base score, mirroring FTSStrategy (`1 - index*0.05`).
-      score: applyFreshness(1.0 - index * 0.05, obs, now),
+      // Positional base score, mirroring FTSStrategy (single-list RRF).
+      score: applyFreshness(keywordBaseScore(index), obs, now),
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -65,8 +66,11 @@ export function ftsFetch(
   if (!query || query.trim() === "") {
     return store.searchFilters(filters);
   }
+  const match = ftsMatchQuery(query);
+  // Only stop words: nothing to match (an empty MATCH is a syntax error).
+  if (match === "") return [];
   try {
-    return store.searchFTS(sanitizeFtsQuery(query), filters);
+    return store.searchFTS(match, filters);
   } catch {
     return store.searchFilters(filters);
   }
@@ -103,11 +107,13 @@ export function toTimelineEntry(
   };
 }
 
-function sanitizeFtsQuery(query: string): string {
-  return query
-    .replace(/['"]/g, "")
-    .split(/\s+/)
-    .filter((term) => term.length > 0)
-    .map((term) => `"${term}"`)
-    .join(" ");
+/**
+ * The FTS5 MATCH string for a natural-language query: an OR of its
+ * stop-worded terms plus the parts of any identifiers in it, each quoted, so
+ * results are ranked by bm25 instead of requiring every word (the old
+ * AND-of-quoted-terms query returned nothing for 70–74% of real queries).
+ * "" when the query has only stop words.
+ */
+export function ftsMatchQuery(query: string): string {
+  return ftsOrQuery(query);
 }

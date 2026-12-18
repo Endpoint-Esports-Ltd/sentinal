@@ -1,0 +1,133 @@
+{
+  "pass_summary": "Phase 10 implements all 10 tasks as planned (or with documented, goal-consistent deviations). The coordinator gate holds per the recorded Task 10 results: local-sidecar is never more than 0.01 below fts-identsplit on A-D on either corpus (smallest delta synthetic B -0.000, private B +0.006) and beats it overall (.810 vs .737, .897 vs .867). reembed --status and memory stats both say 'Vector coverage: PARTIAL ...'. No security or correctness blockers found. The main concern is a synchronous git spawn on the sidecar /context path.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 7,
+  "truths_total": 7,
+  "must_fix": [],
+  "should_fix": [
+    {
+      "title": "restoreContext runs two blocking spawnSync git calls on the sidecar event loop",
+      "file": "src/memory/restore-git.ts",
+      "line": 56,
+      "description": "gitRestoreInputs uses spawnSync (500 ms timeout each, rev-parse + status --porcelain --untracked-files=all). restoreContext calls it when currentFiles is absent (restore.ts:212), and the sidecar /context route reaches that path. In a large repo, or one with many untracked files, this can freeze the sidecar for up to ~1 s per restore. Every hook and MCP call served by the sidecar stalls for that time. That is the hook-latency risk the plan's re-embed pacing guards against elsewhere. --untracked-files=all also makes the timeout more likely, which silently empties the entity list.",
+      "fix": "Make gitRestoreInputs async (Bun.spawn or child_process.spawn with a kill timer) and await it in restoreContext, keeping the injectable runner for tests. Alternatively, drop --untracked-files=all in favour of the default 'normal' mode, which lists untracked directories rather than every file. Add a test proving that a slow runner resolves to empty within the timeout without blocking."
+    },
+    {
+      "title": "Usage is recorded for every /memory/search hit, including automated hook searches",
+      "file": "src/sidecar/memory-routes.ts",
+      "line": 148,
+      "description": "The plan asks for usage to be recorded for 'returned search hits'. The route currently bumps use_count for every result of every /memory/search call, whichever client made it. Hooks and plugins that search automatically (e.g. pre-edit context) inflate use_count and last_used_at for rows no agent ever read. LOCAL_FRESHNESS caps the use bonus at 1%, so ranking impact is small today. The signal will still be noisy for Phase 2/5, which inherit the field via knowledge push.",
+      "fix": "Gate recording on an explicit flag, e.g. a body field recordUse (default true for MCP memory_search, false for hook callers). Or record only on /memory/get, where an id was explicitly requested. Add a route test for the opt-out."
+    }
+  ],
+  "suggestions": [
+    {
+      "title": "Timeout timer in buildRestoreLists is never cleared",
+      "file": "src/memory/restore.ts",
+      "line": 153,
+      "description": "The Promise.race timeout's setTimeout stays pending after search resolves. It is unref'd, so it never keeps a process alive, but in the long-lived sidecar each restore leaves a 2 s timer behind.",
+      "fix": "Keep the timer handle and clearTimeout it in a finally after the race."
+    },
+    {
+      "title": "Re-embed lease renewal is only checked once per batch",
+      "file": "src/memory/reembed.ts",
+      "line": 219,
+      "description": "The lease (2 min TTL) is renewed after each batch of 50. At the measured ~118 ms/row plus 25 ms pacing, a batch takes ~7 s, which is safe. A much slower embedder, such as a cold model or CPU contention, could approach the TTL and allow a second process to take over mid-batch. The duplicate work would be idempotent (rowid upsert), so this is low risk.",
+      "fix": "Renew the lease when more than half the TTL has elapsed since the last renewal, rather than per batch."
+    },
+    {
+      "title": "Fusion candidate count grows with offset",
+      "file": "src/memory/search/fusion-search.ts",
+      "line": 87,
+      "description": "n = max(50, offset + limit) is passed to vector KNN (×4 over-fetch for chunks), FTS and entity queries. A caller with a large offset makes KNN fetch k = 4n rows. vec0 has an upper bound on k, and a high offset may error; the error is caught and the vector list silently becomes empty.",
+      "fix": "Clamp n (e.g. to 500) and document that deep paging degrades to keyword-only."
+    },
+    {
+      "title": "Default core freshness profile will hit the same rank-reordering issue on the server",
+      "file": "src/memory/search/freshness.ts",
+      "line": 1,
+      "description": "Task 7 found that FRESHNESS_DEFAULTS in src/retrieval break the gate, and introduced LOCAL_FRESHNESS locally. The core defaults are unchanged and are shared with the Phase 2 server, which will see the same regression. This is already flagged in the plan, so it is not a defect of this phase.",
+      "fix": "Carry the finding into the Phase 2 / master plan as a binding note: the server should adopt LOCAL_FRESHNESS-like magnitudes or re-run the gate with its own profile."
+    }
+  ],
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "restoreContext runs blocking spawnSync git calls on the sidecar event loop",
+      "description": "src/memory/restore-git.ts:56 — two spawnSync calls (500 ms each) on the /context path can stall the sidecar for up to ~1 s per restore.",
+      "suggested_fix": "Use async spawn with a kill timer and await it; consider dropping --untracked-files=all."
+    },
+    {
+      "severity": "should_fix",
+      "category": "spec_compliance",
+      "title": "Usage recorded for automated /memory/search hits",
+      "description": "src/sidecar/memory-routes.ts:148 bumps use_count for every search result, including hook-driven searches.",
+      "suggested_fix": "Add an opt-out flag for automated callers, or record usage only on /memory/get."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Uncleared race timer in buildRestoreLists",
+      "description": "src/memory/restore.ts:153 — an unref'd timer stays pending after search resolves.",
+      "suggested_fix": "clearTimeout in a finally."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Lease renewal per batch, not per elapsed time",
+      "description": "src/memory/reembed.ts:219 — a slow embedder could approach the 2 min TTL within one batch.",
+      "suggested_fix": "Renew once more than TTL/2 has elapsed."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Unbounded candidate count with large offset",
+      "description": "src/memory/search/fusion-search.ts:87 — KNN k grows with offset.",
+      "suggested_fix": "Clamp n."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "observation-search.ts and strategies/fts.ts build MATCH with ftsOrQuery; an extra-words query finds a ledger/sync row",
+      "status": "verified",
+      "evidence": "fusion-search uses ftsMatchQuery from observation-search (OR query); Task 1 DoD and tests recorded; searchFTS uses observations_fts_v2 with bm25 title x2 (store-retrieval.ts:207-214)."
+    },
+    {
+      "truth": "migrations.ts registers [16, migrateV16]; V16 tables and columns exist; existing rows keep data",
+      "status": "verified",
+      "evidence": "migrations-v16.ts + test exist; store-retrieval probes the idents column; the rehearsal on a copy recorded 15 -> 16 in 665 ms, FK check 0, quick_check ok, counts unchanged."
+    },
+    {
+      "truth": "embeddings.ts calls createEmbedder with resolveTransformersV3 and no longer imports resolveTransformers",
+      "status": "verified",
+      "evidence": "embeddings.ts:18 imports createEmbedder, :22 resolveTransformersV3 + SETUP_HINT; grep finds no bare resolveTransformers import."
+    },
+    {
+      "truth": "src/memory/search imports rrf and applyFreshness from src/retrieval; no VECTOR_WEIGHT",
+      "status": "verified",
+      "evidence": "fusion-search.ts:20-21 (fusionWeights, rrf); freshness.ts:17 imports the core freshness; grep finds no VECTOR_WEIGHT."
+    },
+    {
+      "truth": "memory reembed --status prints coverage: n/total for the current model key",
+      "status": "verified",
+      "evidence": "cli-reembed.test.ts asserts PARTIAL and coverage output; reembed-status.ts:62 gives the plain PARTIAL wording; memory stats and memory_stats are covered by reembed-status.test.ts:119-132."
+    },
+    {
+      "truth": "eval --adapter local-sidecar --against fts-identsplit passes on synthetic; private numbers recorded",
+      "status": "verified",
+      "evidence": "Task 10 results: synthetic .483/.991/.957/.252/.810 vs .265/.991/.955/.033/.737; private .945/.752/.915/.602/.897 vs .898/.746/.905/.542/.867. Every category is within 0.01 and overall is better; baselines are committed. Evals were not re-run per instructions."
+    },
+    {
+      "truth": "restoreContext output starts with '## Sentinal Memory Context', lists #<id> lines, and /context returns the same markdown",
+      "status": "verified",
+      "evidence": "restore-shape.test.ts:75 asserts the header; Task 9 results record the route test proving identical markdown; RestoredContext shape is unchanged."
+    }
+  ],
+  "goal": {
+    "status": "achieved",
+    "summary": "The local memory pipeline now runs on the Phase 9 retrieval core: gte-small v3 embedder, composed model-tagged v2 vectors with a resumable, lease-guarded re-embed, an identifier-aware OR FTS with bm25, weighted RRF over vector/keyword/entity lists, validity filtering, batched usage, citations, supersession, and restore via buildSessionContext. The coordinator gate is met on both corpora. Partial coverage is stated plainly in reembed --status and memory stats, and at 50% coverage local-sidecar still beats local-legacy in every category (Deviation 1 holds). Accepted deviations (a)-(e), LOCAL_FRESHNESS (Task 7) and the keyset cursor (Task 6) are consistent with the plan's goals and are justified by recorded measurements or regression tests. Ownership constraints are respected (src/memory, src/retrieval, src/sidecar/memory-routes.ts, tests/eval, the plan); @xenova/transformers is retained, and V16 is the only migration added. Remaining items are a should-fix on sidecar latency (synchronous git spawn) and on usage-signal noise; neither blocks the goal."
+  }
+}

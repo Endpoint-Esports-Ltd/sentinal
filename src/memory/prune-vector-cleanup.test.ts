@@ -84,6 +84,37 @@ function vectorRowsFor(store: MemoryStore, observationId: number): number {
   return row.count;
 }
 
+/** A v2 vector row + meta row for an observation (Phase 10). */
+function insertV2Row(store: MemoryStore, observationId: number): void {
+  const db = store.getRawDb();
+  db.prepare(
+    `INSERT INTO observation_vectors_v2(rowid, embedding, model_id, project, observation_id, chunk)
+     VALUES (?, ?, 'm|q8|384', '/test/project', ?, 0)`,
+  ).run(
+    observationId * 4,
+    EmbeddingService.toBlob(new Float32Array(DIMS).fill(0.1)),
+    observationId,
+  );
+  db.prepare(
+    "INSERT INTO observation_vector_meta VALUES (?, 'm|q8|384', 1, 1)",
+  ).run(observationId);
+}
+
+function v2RowsFor(store: MemoryStore, observationId: number): number {
+  const db = store.getRawDb();
+  const vec = db
+    .prepare(
+      "SELECT COUNT(*) as count FROM observation_vectors_v2 WHERE rowid >= ? AND rowid < ?",
+    )
+    .get(observationId * 4, observationId * 4 + 4) as { count: number };
+  const meta = db
+    .prepare(
+      "SELECT COUNT(*) as count FROM observation_vector_meta WHERE observation_id = ?",
+    )
+    .get(observationId) as { count: number };
+  return vec.count + meta.count;
+}
+
 describe("prune paths clean up vector rows (M6a)", () => {
   let dir: string;
   let store: MemoryStore;
@@ -134,6 +165,25 @@ describe("prune paths clean up vector rows (M6a)", () => {
     // Pruned observation's vector rows are gone; survivor's remain.
     expect(vectorRowsFor(store, old.id)).toBe(0);
     expect(vectorRowsFor(store, fresh.id)).toBe(1);
+  });
+
+  it("store.prune also removes v2 vector rows and vector meta (Phase 10)", () => {
+    if (!vectorAvailable) return;
+
+    const old = service.addObservation(
+      makeObservation({
+        title: "old-v2",
+        timestamp: Date.now() - 100 * 24 * 60 * 60 * 1000,
+      }),
+    );
+    const fresh = service.addObservation(makeObservation({ title: "fresh" }));
+    insertV2Row(store, old.id);
+    insertV2Row(store, fresh.id);
+    expect(v2RowsFor(store, old.id)).toBe(2);
+
+    expect(store.prune(90 * 24 * 60 * 60 * 1000)).toBe(1);
+    expect(v2RowsFor(store, old.id)).toBe(0);
+    expect(v2RowsFor(store, fresh.id)).toBe(2);
   });
 
   it("service.prune (the CLI path) removes vector rows for pruned observations", () => {

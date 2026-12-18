@@ -1,190 +1,118 @@
 /**
- * Context Restoration — markdown formatting.
+ * Context Restoration — markdown rendering and citation checks (Phase 10).
  *
- * Split out of `restore.ts` for length: turns the restored observations into
- * the compact markdown block `restoreContext` returns.
+ * The restored block is an id index (`renderContextIndex` from the
+ * retrieval core): one `#<id> [type] title (age)` line per item, so the
+ * agent fetches full text with `memory_get`. Shared items (negative ids,
+ * `.sentinal/project-memory.json`) have no row to fetch and render as
+ * `- [type] title (shared)`. An item with a stale or missing citation in the
+ * local checkout gets ` ⚠ stale citation: <path>`.
  */
 
-import type { MemoryService } from "./service.js";
-import type { Observation, ObservationType } from "./types.js";
-import type { RestoreOptions, RestoredContext } from "./restore.js";
-
-// ─── Constants ────────────────────────────────────────────────────────────────
+import { readFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
+import { checkCitation } from "../retrieval/citations.js";
+import { renderContextIndex } from "../retrieval/session-context.js";
+import type { Observation } from "./types.js";
 
 export const DEFAULTS = {
   recentLimit: 10,
-  decisionWindowMs: 30 * 24 * 60 * 60 * 1000, // 30 days
   maxOutputLength: 3000,
+  budgetTokens: 1000,
 } as const;
 
-// ─── Markdown ─────────────────────────────────────────────────────────────────
+export const RESTORE_FOOTER = "Use memory_get with these ids for full text.";
 
-export function buildRestoreMarkdown(
-  service: MemoryService,
-  options: RestoreOptions,
-  recent: Observation[],
-): RestoredContext {
-  const decisionWindowMs =
-    options.decisionWindowMs ?? DEFAULTS.decisionWindowMs;
-  const maxOutputLength = options.maxOutputLength ?? DEFAULTS.maxOutputLength;
+/** Token budget: `SENTINAL_RESTORE_BUDGET_TOKENS` (positive int) or 1000. */
+export function restoreBudgetTokens(): number {
+  const n = Number(process.env.SENTINAL_RESTORE_BUDGET_TOKENS);
+  return Number.isInteger(n) && n > 0 ? n : DEFAULTS.budgetTokens;
+}
 
-  // 2. Categorize observations
-  const decisions = recent.filter((o) => o.type === "decision");
-  const discoveries = recent.filter((o) => o.type === "discovery");
-  const patterns = recent.filter((o) => o.type === "pattern");
-  const errors = recent.filter((o) => o.type === "error");
-  const fixes = recent.filter((o) => o.type === "fix");
-
-  // 3. Also fetch key decisions from the wider window that may not be in recent
-  const now = Date.now();
-  const olderDecisions = service
-    .searchSync("", {
-      project: options.projectPath,
-      type: "decision",
-      dateStart: now - decisionWindowMs,
-      limit: 5,
-    })
-    .filter((r) => !decisions.some((d) => d.id === r.id));
-
-  // 4. Build markdown
-  const sections: string[] = [];
-
-  sections.push(`## Sentinal Memory Context`);
-  sections.push("");
-  sections.push(`**Project:** ${options.projectPath}`);
-
-  const oldestTs = recent[recent.length - 1]?.timestamp;
-  const newestTs = recent[0]?.timestamp;
-  if (oldestTs && newestTs) {
-    sections.push(
-      `**Memory Range:** ${formatDate(oldestTs)} to ${formatDate(newestTs)}`,
-    );
+/** Read a workspace file; null when unreadable or outside the workspace. */
+function readInWorkspace(workspace: string, path: string): string | null {
+  if (isAbsolute(path)) return null;
+  const full = join(workspace, path);
+  const rel = relative(workspace, full);
+  if (rel.startsWith("..") || isAbsolute(rel)) return null;
+  try {
+    return readFileSync(full, "utf-8");
+  } catch {
+    return null;
   }
+}
 
-  // Key Decisions
-  const allDecisions = [
-    ...decisions,
-    ...olderDecisions.map((r) => ({
-      ...findByIdInRecent(recent, r.id),
-      id: r.id,
-      title: r.title,
-      timestamp: r.timestamp,
-      type: "decision" as ObservationType,
-    })),
-  ];
-
-  if (allDecisions.length > 0) {
-    sections.push("");
-    sections.push("### Key Decisions");
-    for (const d of allDecisions.slice(0, 5)) {
-      sections.push(`- ${d.title} (${formatDate(d.timestamp)})`);
-    }
-  }
-
-  // Recent Discoveries
-  if (discoveries.length > 0) {
-    sections.push("");
-    sections.push("### Recent Discoveries");
-    for (const d of discoveries.slice(0, 5)) {
-      sections.push(`- ${d.title} (${formatDate(d.timestamp)})`);
-    }
-  }
-
-  // Patterns
-  if (patterns.length > 0) {
-    sections.push("");
-    sections.push("### Patterns");
-    for (const p of patterns.slice(0, 3)) {
-      sections.push(`- ${p.title}`);
-    }
-  }
-
-  // Active Issues (recent errors without corresponding fixes)
-  const unresolvedErrors = errors.filter(
-    (e) =>
-      !fixes.some(
-        (f) =>
-          f.timestamp > e.timestamp &&
-          f.filePaths.some((fp) => e.filePaths.includes(fp)),
-      ),
-  );
-
-  if (unresolvedErrors.length > 0) {
-    sections.push("");
-    sections.push("### Active Issues");
-    for (const e of unresolvedErrors.slice(0, 3)) {
-      sections.push(`- ${e.title} (${formatDate(e.timestamp)})`);
-    }
-  }
-
-  // Recent Fixes
-  if (fixes.length > 0) {
-    sections.push("");
-    sections.push("### Recent Fixes");
-    for (const f of fixes.slice(0, 3)) {
-      sections.push(`- ${f.title} (${formatDate(f.timestamp)})`);
-    }
-  }
-
-  // File-context-aware: surface errors/fixes related to current files
-  if (options.currentFiles && options.currentFiles.length > 0) {
-    const currentFileSet = new Set(
-      options.currentFiles.map((f) => normalizeFilePath(f)),
-    );
-
-    const relatedObs = recent.filter(
-      (o) =>
-        (o.type === "error" || o.type === "fix" || o.type === "discovery") &&
-        o.filePaths.some((fp) => currentFileSet.has(normalizeFilePath(fp))),
-    );
-
-    // Exclude observations already shown in other sections
-    const shownIds = new Set([
-      ...decisions.map((d) => d.id),
-      ...discoveries.map((d) => d.id),
-      ...unresolvedErrors.map((e) => e.id),
-      ...fixes.map((f) => f.id),
-    ]);
-    const uniqueRelated = relatedObs.filter((o) => !shownIds.has(o.id));
-
-    if (uniqueRelated.length > 0) {
-      sections.push("");
-      sections.push("### Related to Current Files");
-      for (const o of uniqueRelated.slice(0, 5)) {
-        sections.push(`- [${o.type}] ${o.title} (${formatDate(o.timestamp)})`);
+/** id → first cited path whose citation is stale or missing. */
+export async function staleCitations(
+  items: readonly Observation[],
+  workspace: string,
+): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  for (const item of items) {
+    for (const c of item.citations ?? []) {
+      const status = await checkCitation(c, (p) =>
+        readInWorkspace(workspace, p),
+      );
+      if (status !== "fresh") {
+        out.set(item.id, c.path);
+        break;
       }
     }
   }
+  return out;
+}
+
+export interface RestoreMarkdownInput {
+  projectPath: string;
+  items: readonly Observation[];
+  stale: ReadonlyMap<number, string>;
+  /** Shared observations left out of the core list. */
+  sharedOmitted: number;
+  /** The "Related projects" index ("" for none). */
+  related: string;
+  maxOutputLength?: number;
+  now?: number;
+}
+
+export function renderRestoreMarkdown(input: RestoreMarkdownInput): string {
+  const now = input.now ?? Date.now();
+  const [header, ...lines] = renderContextIndex(
+    input.items.map((o) => ({
+      id: o.id,
+      type: o.type,
+      title: o.title,
+      timestamp: o.timestamp,
+    })),
+    { now },
+  ).split("\n");
+  const body = lines.map((line, i) => {
+    const item = input.items[i]!;
+    let out = item.id < 0 ? `${line.replace(/^#-?\d+ /, "- ")} (shared)` : line;
+    const stale = input.stale.get(item.id);
+    if (stale) out += ` ⚠ stale citation: ${stale}`;
+    return out;
+  });
+
+  const sections = [
+    "## Sentinal Memory Context",
+    "",
+    `**Project:** ${input.projectPath}`,
+    "",
+    header!,
+    ...body,
+  ];
+  if (input.sharedOmitted > 0) {
+    sections.push(
+      `(${input.sharedOmitted} more shared observations in .sentinal/project-memory.json)`,
+    );
+  }
+  sections.push("", RESTORE_FOOTER);
+  if (input.related !== "") sections.push("", input.related);
 
   let markdown = sections.join("\n");
-
-  // Truncate if too long
-  if (markdown.length > maxOutputLength) {
-    markdown = markdown.slice(0, maxOutputLength - 20) + "\n\n*(truncated)*";
+  const max = input.maxOutputLength ?? DEFAULTS.maxOutputLength;
+  if (markdown.length > max) {
+    markdown = markdown.slice(0, max - 20) + "\n\n*(truncated)*";
   }
-
-  return {
-    markdown,
-    observationCount: recent.length,
-    hasMemory: true,
-  };
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function formatDate(timestamp: number): string {
-  const date = new Date(timestamp);
-  return date.toISOString().split("T")[0]; // YYYY-MM-DD
-}
-
-function normalizeFilePath(filePath: string): string {
-  // Normalize to just the relative path portion for matching
-  return filePath.replace(/^\.\//, "").replace(/\\/g, "/");
-}
-
-function findByIdInRecent(
-  recent: Observation[],
-  id: number,
-): Partial<Observation> {
-  return recent.find((o) => o.id === id) ?? {};
+  return markdown;
 }

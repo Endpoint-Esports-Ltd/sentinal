@@ -248,6 +248,13 @@ describe("runGet", () => {
     } catch {}
   });
 
+  it("records usage of the shown observations (Phase 10)", () => {
+    const o = service.addObservation(makeObservation({ title: "Used" }));
+    runGet(service, { command: "get", positional: [String(o.id)], flags: {} });
+    service.flushUsage();
+    expect(service.getObservation(o.id)!.useCount).toBe(1);
+  });
+
   it("should show usage when no IDs", () => {
     const result = runGet(service, {
       command: "get",

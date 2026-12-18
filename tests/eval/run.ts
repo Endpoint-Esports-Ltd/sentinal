@@ -6,6 +6,8 @@
  *   --max-drop <n>        gate threshold on mean nDCG@10 (default 0.03)
  *   --update-baseline     write tests/eval/baselines/<corpus>.<adapter>.json
  *                         (refused unless the corpus is under tests/eval/fixtures/)
+ *   --against <name>      also run that adapter and fail (exit 1) when any
+ *                         category's mean nDCG@10 trails it by > 0.01
  *   --out <dir>           results dir (default tests/eval/out for fixtures,
  *                         $SENTINAL_HOME/eval for any other corpus)
  *
@@ -20,11 +22,17 @@ import {
   DEFAULT_MAX_DROP,
   assertBaselineCorpus,
   baselineFromResult,
+  compareAdapters,
   compareToBaseline,
   formatSummary,
   runEval,
 } from "./runner.js";
-import type { Baseline, EvalCorpus, RetrievalAdapter } from "./types.js";
+import type {
+  Baseline,
+  EvalCorpus,
+  EvalResult,
+  RetrievalAdapter,
+} from "./types.js";
 
 const EVAL_DIR = resolve(import.meta.dir);
 
@@ -34,7 +42,14 @@ export interface RunArgs {
   maxDrop: number;
   updateBaseline: boolean;
   out?: string;
+  /** Reference adapter for the per-category "must not lose" gate. */
+  against?: string;
 }
+
+const adapterName = (v: string): string => {
+  if (!/^[a-z0-9-]+$/.test(v)) throw new Error(`Bad adapter name: ${v}`);
+  return v;
+};
 
 export function parseRunArgs(argv: readonly string[]): RunArgs {
   const args: RunArgs = {
@@ -56,12 +71,12 @@ export function parseRunArgs(argv: readonly string[]): RunArgs {
       case "--corpus":
         args.corpus = value();
         break;
-      case "--adapter": {
-        const v = value();
-        if (!/^[a-z0-9-]+$/.test(v)) throw new Error(`Bad adapter name: ${v}`);
-        args.adapter = v;
+      case "--adapter":
+        args.adapter = adapterName(value());
         break;
-      }
+      case "--against":
+        args.against = adapterName(value());
+        break;
       case "--max-drop": {
         const v = Number(value());
         if (!Number.isFinite(v) || v < 0) {
@@ -79,6 +94,9 @@ export function parseRunArgs(argv: readonly string[]): RunArgs {
       default:
         throw new Error(`Unknown flag: ${flag}`);
     }
+  }
+  if (args.against && args.updateBaseline) {
+    throw new Error("--against cannot be combined with --update-baseline");
   }
   return args;
 }
@@ -139,6 +157,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   );
   console.log(`results: ${outFile}`);
 
+  if (args.against) return runAgainst(result, corpus, args.against);
+
   const baselinePath = join(
     EVAL_DIR,
     "baselines",
@@ -173,6 +193,32 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(`${cmp.unpaired.length} queries have no baseline entry`);
   }
   console.log(cmp.pass ? "gate: PASS" : "gate: FAIL");
+  return cmp.pass ? 0 : 1;
+}
+
+/** `--against`: per-category comparison with a reference adapter. */
+async function runAgainst(
+  result: EvalResult,
+  corpus: EvalCorpus,
+  against: string,
+): Promise<number> {
+  const ref = await runEval({ corpus, adapter: await loadAdapter(against) });
+  console.log(`reference ${ref.adapter}:`);
+  console.log(formatSummary(ref.summary));
+  const cmp = compareAdapters(result, ref);
+  for (const [name, c] of Object.entries(cmp.categories)) {
+    console.log(
+      `${name.padEnd(4)} nDCG@10 ${result.adapter} ${c.cur.toFixed(3)} vs ${ref.adapter} ${c.base.toFixed(3)} (Δ ${c.d.toFixed(3)} [${c.lo.toFixed(3)}, ${c.hi.toFixed(3)}])${c.regressed ? "  LOSES" : ""}`,
+    );
+  }
+  if (cmp.missing.length) {
+    console.log(`${cmp.missing.length} reference queries missing (gate fails)`);
+  }
+  console.log(
+    cmp.pass
+      ? `against ${ref.adapter}: PASS (tolerance ${cmp.tolerance})`
+      : `against ${ref.adapter}: FAIL (tolerance ${cmp.tolerance})`,
+  );
   return cmp.pass ? 0 : 1;
 }
 

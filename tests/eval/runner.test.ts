@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { join, resolve } from "node:path";
 import {
   assertBaselineCorpus,
+  AGAINST_TOLERANCE,
   baselineFromResult,
+  compareAdapters,
   compareToBaseline,
   runEval,
 } from "./runner.js";
@@ -168,5 +170,36 @@ describe("assertBaselineCorpus", () => {
     expect(() =>
       assertBaselineCorpus(join(evalDir, "fixtures", "..", "x.json")),
     ).toThrow(/fixtures/);
+  });
+});
+
+describe("compareAdapters (--against gate)", () => {
+  it("passes when the adapter ties the reference in every category", async () => {
+    const ref = await runEval({ corpus, adapter: adapter(() => 1) });
+    const cur = await runEval({ corpus, adapter: adapter(() => 1) });
+    const cmp = compareAdapters(cur, ref);
+    expect(cmp.pass).toBe(true);
+    expect(cmp.tolerance).toBe(AGAINST_TOLERANCE);
+    expect(Object.keys(cmp.categories)).toEqual(["A", "B", "C", "D", "all"]);
+  });
+
+  it("fails when one category loses by more than the tolerance, even without significance", async () => {
+    const ref = await runEval({ corpus, adapter: adapter(() => 1) });
+    // B1 alone drops to rank 2: one query, no significant CI, still a loss.
+    const cur = await runEval({
+      corpus,
+      adapter: adapter((qid) => (qid === "B1" ? 2 : 1)),
+    });
+    const cmp = compareAdapters(cur, ref);
+    expect(cmp.categories.B!.d).toBeLessThan(-AGAINST_TOLERANCE);
+    expect(cmp.categories.B!.regressed).toBe(true);
+    expect(cmp.categories.A!.regressed).toBe(false);
+    expect(cmp.pass).toBe(false);
+  });
+
+  it("passes when the adapter beats the reference", async () => {
+    const ref = await runEval({ corpus, adapter: adapter(() => 3) });
+    const cur = await runEval({ corpus, adapter: adapter(() => 1) });
+    expect(compareAdapters(cur, ref).pass).toBe(true);
   });
 });

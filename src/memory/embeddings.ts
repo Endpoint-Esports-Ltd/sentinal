@@ -1,24 +1,33 @@
 /**
  * Embedding Service
  *
- * Generates text embeddings using Transformers.js (Xenova/all-MiniLM-L6-v2).
- * Produces 384-dimensional vectors for semantic search via sqlite-vec.
+ * The sidecar's embedder, on the retrieval core (`src/retrieval/embedder.ts`):
+ * `Xenova/gte-small` q8 (384 dims) through `@huggingface/transformers` v3,
+ * resolved at runtime by `resolveTransformersV3` (bare import from source,
+ * or the bundle `sentinal memory setup` provisions for compiled binaries).
+ *
+ * Queries are embedded one text per inference (q8 vectors are
+ * batch-dependent); documents are chunked to ≤ 4 token windows.
  *
  * Gracefully degrades: if the model can't load, `isAvailable()` returns false
- * and callers fall back to FTS5-only search.
+ * (with an error naming `sentinal memory setup`, which the sidecar's
+ * self-heal keys on) and callers fall back to FTS-only search.
  */
 
 import { join } from "node:path";
+import { createEmbedder, type Embedder } from "../retrieval/embedder.js";
+import type { TransformersLoader } from "../retrieval/types.js";
+import { DEFAULT_MODEL, type ModelSpec } from "../retrieval/models.js";
 import { getSentinalHome } from "./db-path.js";
-import { resolveTransformers, SETUP_HINT } from "./native-deps.js";
+import { resolveTransformersV3, SETUP_HINT } from "./native-deps.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 export const EMBEDDING_CONSTANTS = {
-  MODEL_NAME: "Xenova/all-MiniLM-L6-v2",
-  DIMENSIONS: 384,
-  MAX_TOKENS: 512,
-  /** Truncate text to roughly this many chars before embedding */
+  MODEL_NAME: DEFAULT_MODEL.id,
+  DIMENSIONS: DEFAULT_MODEL.dim,
+  MAX_TOKENS: DEFAULT_MODEL.maxTokens,
+  /** Legacy (v1 per-field vectors): text was truncated to this many chars. */
   MAX_TEXT_LENGTH: 2000,
 } as const;
 
@@ -31,58 +40,63 @@ export function getModelsCacheDir(): string {
   return join(getSentinalHome(), "models");
 }
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-type Pipeline = (
-  text: string | string[],
-  options?: { pooling?: string; normalize?: boolean },
-) => Promise<{ data: Float32Array; dims: number[] }>;
+export interface EmbeddingServiceOptions {
+  /** Resolves the transformers v3 module. Default `resolveTransformersV3`. */
+  loader?: TransformersLoader;
+  /** Model spec or id/key. Default: the core's default (gte-small). */
+  model?: ModelSpec | string;
+  /** Model download cache. Default `getModelsCacheDir()`. */
+  cacheDir?: string;
+}
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class EmbeddingService {
-  private pipeline: Pipeline | null = null;
+  private readonly embedder: Embedder;
   private initPromise: Promise<void> | null = null;
   private available = false;
   private initError: string | null = null;
 
+  constructor(opts: EmbeddingServiceOptions = {}) {
+    const loaderErrors: string[] = [];
+    this.embedder = createEmbedder({
+      model: opts.model,
+      loader:
+        opts.loader ?? (() => resolveTransformersV3({ errors: loaderErrors })),
+      loaderErrors,
+      cacheDir: opts.cacheDir ?? getModelsCacheDir(),
+      allowRemoteModels: true,
+    });
+  }
+
+  /** `<model id>|<dtype>|<dim>` — stored with every vector. */
+  get modelKey(): string {
+    return this.embedder.modelKey;
+  }
+
+  get dimensions(): number {
+    return this.embedder.dim;
+  }
+
   /**
-   * Lazily initialize the embedding pipeline.
-   * Call this before `embed()` or `embedBatch()`, or they will call it automatically.
+   * Load the model and run one inference. Concurrent calls share one load;
+   * a failure is recorded (`isAvailable()` false) and not retried.
    */
   async initialize(): Promise<void> {
-    if (this.pipeline) return;
-    if (this.initPromise) return this.initPromise;
-
-    this.initPromise = this.doInitialize();
+    this.initPromise ??= this.doInitialize();
     return this.initPromise;
   }
 
   private async doInitialize(): Promise<void> {
     try {
-      // Resolved at runtime: bare import (source) or ~/.sentinal/deps
-      // (compiled binary, provisioned by `sentinal memory setup`).
-      const transformers = await resolveTransformers();
-      if (!transformers) {
-        throw new Error(`@xenova/transformers not available. ${SETUP_HINT}`);
-      }
-      const { pipeline, env } = transformers;
-
-      // Configure transformers.js cache directory
-      env.allowLocalModels = true;
-      env.allowRemoteModels = true;
-      env.useBrowserCache = false;
-      env.cacheDir = getModelsCacheDir();
-
-      this.pipeline = (await pipeline(
-        "feature-extraction",
-        EMBEDDING_CONSTANTS.MODEL_NAME,
-      )) as unknown as Pipeline;
+      await this.embedder.warmup();
       this.available = true;
     } catch (error) {
       this.available = false;
-      this.initError = error instanceof Error ? error.message : String(error);
-      this.pipeline = null;
+      const message = error instanceof Error ? error.message : String(error);
+      this.initError = message.includes(SETUP_HINT)
+        ? message
+        : `${message} (${SETUP_HINT})`;
     }
   }
 
@@ -96,68 +110,56 @@ export class EmbeddingService {
     return this.initError;
   }
 
-  /**
-   * Generate an embedding for a single text.
-   * Returns a Float32Array of EMBEDDING_CONSTANTS.DIMENSIONS length.
-   * Throws if the service is not available.
-   */
-  async embed(text: string): Promise<Float32Array> {
+  private async ready(): Promise<void> {
     await this.initialize();
-    if (!this.pipeline) {
+    if (!this.available) {
       throw new Error(
         `Embedding service unavailable: ${this.initError ?? "unknown error"}`,
       );
     }
-
-    const truncated = text.slice(0, EMBEDDING_CONSTANTS.MAX_TEXT_LENGTH);
-    const output = await this.pipeline(truncated, {
-      pooling: "mean",
-      normalize: true,
-    });
-
-    return new Float32Array(output.data);
   }
 
-  /**
-   * Generate embeddings for multiple texts in batch.
-   * More efficient than calling embed() repeatedly.
-   */
+  /** Query embedding for one text (cached by the core's LRU). */
+  async embed(text: string): Promise<Float32Array> {
+    await this.ready();
+    return (await this.embedder.embedQueries([text]))[0]!;
+  }
+
+  /** Query embeddings, one inference per text. */
   async embedBatch(texts: string[]): Promise<Float32Array[]> {
     if (texts.length === 0) return [];
+    await this.ready();
+    return this.embedder.embedQueries(texts);
+  }
 
-    await this.initialize();
-    if (!this.pipeline) {
-      throw new Error(
-        `Embedding service unavailable: ${this.initError ?? "unknown error"}`,
-      );
-    }
+  /** Document embedding: 1..4 chunk vectors. */
+  async embedDocument(text: string): Promise<Float32Array[]> {
+    await this.ready();
+    return (await this.embedder.embedDocuments([text]))[0]!;
+  }
 
-    // Process individually since Transformers.js batch API
-    // can have inconsistent output shapes
-    const results: Float32Array[] = [];
-    for (const text of texts) {
-      const truncated = text.slice(0, EMBEDDING_CONSTANTS.MAX_TEXT_LENGTH);
-      const output = await this.pipeline(truncated, {
-        pooling: "mean",
-        normalize: true,
-      });
-      results.push(new Float32Array(output.data));
-    }
-
-    return results;
+  /** Release the model (a later call loads it again). */
+  async close(): Promise<void> {
+    await this.embedder.close();
   }
 
   /**
    * Convert a Float32Array embedding to a Uint8Array blob for sqlite-vec storage.
    */
   static toBlob(embedding: Float32Array): Uint8Array {
-    return new Uint8Array(embedding.buffer);
+    return new Uint8Array(
+      embedding.buffer,
+      embedding.byteOffset,
+      embedding.byteLength,
+    );
   }
 
   /**
    * Convert a Uint8Array blob from sqlite-vec back to Float32Array.
    */
   static fromBlob(blob: Uint8Array): Float32Array {
-    return new Float32Array(blob.buffer);
+    return new Float32Array(
+      blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength),
+    );
   }
 }

@@ -1,0 +1,63 @@
+{
+  "review_summary": "The plan covers every element of the Phase 10 brief: the FTS fix as its own commit, the local-legacy/local-sidecar adapters with a reproducible .738 baseline, an --against gate, V16, gte-small v3, re-embed, RRF/entities/validity/citations/supersession/usage and restore. File ownership is respected, and the core APIs and sidecar wiring it relies on exist as stated. The main adversarial risk is the schema: the existing v1 FTS trigger and the planned v2 trigger both fire on ANY column update. As a result, usage tracking and the V16 backfill would rewrite both FTS indexes for every row they touch.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "hidden_dependency",
+      "title": "AFTER UPDATE FTS triggers fire on usage/validity writes",
+      "description": "The existing v1 trigger `observations_au AFTER UPDATE ON observations` (src/memory/migrations-legacy.ts:52) has no column list. Task 4's planned v2 trigger is also a plain `AFTER UPDATE`. Task 7's `recordUse` (`UPDATE … SET use_count, last_used_at`), Task 8's `markSuperseded`/`invalidate`, and V16's own `idents`/`valid_from` backfill UPDATEs would each delete and re-insert the row in BOTH FTS tables. On search and get hot paths this is write amplification and adds FTS churn. It also defeats the plan's claim that \"usage never changes timestamp\" is cheap.",
+      "suggested_fix": "In V16, create the v2 trigger as `AFTER UPDATE OF title, content, file_paths, tags, idents ON observations`. Also drop and recreate v1 `observations_au` as `AFTER UPDATE OF title, content, tags` (or whichever columns v1 indexes), inside the same transaction. Add a migrations-v16 test proving that `UPDATE observations SET use_count = use_count + 1` leaves both FTS tables untouched (e.g. compare `observations_fts_v2` row data and total_changes)."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "V16 ordering: backfill before creating v2 triggers",
+      "description": "Task 4 says to backfill v2 FTS with `INSERT … SELECT` after `idents` is filled, but it does not fix the order of trigger creation. If the v2 triggers exist before the `idents` UPDATE loop, every backfilled row is indexed twice: once by the trigger and once by the INSERT…SELECT. That gives duplicate FTS rows, or a rowid conflict that rolls the migration back.",
+      "suggested_fix": "State the step order explicitly: add columns → backfill idents/valid_from/entities → create observations_fts_v2 → INSERT…SELECT → create v2 triggers (and recreate v1 au, per the issue above) → verify counts (fts_v2 rowcount = observations rowcount) → record 16."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "rrf weights are a positional array, not {vector, keyword, entity}",
+      "description": "`rrf(lists, {weights})` takes `weights?: readonly number[]` (src/retrieval/rrf.ts:14), indexed by list position. Task 3 defines `fusionWeights(q) → {vector, keyword, entity}`. The entity list is empty when no files match. If the empty list is omitted from `lists`, positional weights shift and the keyword weight could end up applied to the wrong list. The same risk applies in hybrid-gte and in fusion-search.",
+      "suggested_fix": "Give fusionWeights a helper that builds `lists` and `weights` together in a fixed order (vector, keyword, entity), always passing an empty array for an empty list. Add a fusion-search unit test proving that the keyword weight boosts a keyword-only hit when the entity list is empty."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Gate tolerance can still let B lose to keyword-only",
+      "description": "The user requirement says \"the hybrid must not lose to keyword-only on any eval category\". The `--against` gate fails only if Δ < −0.01 with CI upper < 0, or if Δ < −0.03. That allows a point loss of up to 0.03 on a small category, which is exactly where B (identifier queries) is weak. Pre-Mortem 1 uses a stricter trigger (0.01) than the gate, so the two thresholds disagree.",
+      "suggested_fix": "Make the B and C acceptance in Tasks 3 and 10 explicit: point Δ ≥ −0.01 vs fts-identsplit on both corpora (record the CI). Keep the CI-based rule only as the generic gate. Alternatively, have the coordinator approve the 0.03 tolerance explicitly as a sixth deviation."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Private-corpus safety relies on prose only",
+      "description": "The brief requires that the private corpus be read only through copies and never committed. Task 10 writes baselines under tests/eval/baselines/, and the eval CLI's `--update-baseline` could write a private-corpus baseline (with ids or queries) into the repo if it is run with the private corpus path.",
+      "suggested_fix": "Add a guard: refuse `--update-baseline` when the corpus path is outside tests/eval/fixtures (or under $SENTINAL_HOME). Before the Task 10 commit, run `git status` and grep to confirm no file under $SENTINAL_HOME/eval was added. Add this to the Task 10 DoD."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Timestamp units for validity filter not pinned",
+      "description": "Task 7 filters on `invalidated_at > now` and the core `applyFreshness(score, obs, now)` compares `invalidatedAt <= now` (src/retrieval/freshness.ts:72). V16 backfills `valid_from = timestamp`. The plan never states whether these are ms or seconds, nor whether `observations.timestamp` is stored as an ISO string or a number. A unit mismatch would silently hide or show every invalidated row.",
+      "suggested_fix": "In Task 4, state the unit and storage type for `timestamp`, `valid_from`, `invalidated_at` and `last_used_at`, converting if `timestamp` is TEXT. Add a test in which a row invalidated 1 s in the future is still shown and one invalidated in the past is hidden."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "Deviation 1 relies on vectors staying usable during the re-embed",
+      "description": "During the transition, the partial v2 list is fused with FTS. Newest-first ordering means old rows have no vector for a while, which is acceptable. However, the claim that quality never drops below today's is only proven for FTS-alone (.882), not for partial-vector fusion.",
+      "suggested_fix": "In Task 10, measure local-sidecar once at partial coverage (e.g. 30% of rows embedded) against local-legacy and record the result, so that the claim in Deviation 1 is backed by evidence."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "Re-embed in CLI and sidecar are separate processes",
+      "description": "The single-flight guard is module-level, so it only prevents two runs inside one process. `sentinal memory reembed` running while the sidecar's backfill is active can embed the same rows twice. The upsert keeps this safe, but the work is wasted and both processes compete for write locks.",
+      "suggested_fix": "Have the CLI check whether the sidecar is alive (pid file) and either refuse with a message or run with a different ordering (oldest-first). At minimum, document that a concurrent run is safe because inserts are idempotent per (id, model)."
+    }
+  ]
+}

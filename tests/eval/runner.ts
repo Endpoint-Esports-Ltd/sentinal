@@ -126,35 +126,27 @@ export interface Comparison {
   missing: string[];
 }
 
-export function compareToBaseline(
-  cur: EvalResult,
-  base: Baseline,
-  opts: { maxDrop?: number } = {},
-): Comparison {
-  const maxDrop = opts.maxDrop ?? DEFAULT_MAX_DROP;
-  const baseBy = new Map(base.perQuery.map((q) => [q.qid, q]));
-  const pairs = cur.perQuery
-    .filter((q) => baseBy.has(q.qid))
-    .map((q) => ({ set: q.set, cur: q.ndcg, base: baseBy.get(q.qid)!.ndcg }));
-  const unpaired = cur.perQuery
-    .filter((q) => !baseBy.has(q.qid))
-    .map((q) => q.qid);
+interface Pair {
+  set: string;
+  cur: number;
+  base: number;
+}
 
-  const curIds = new Set(cur.perQuery.map((q) => q.qid));
-  const missing = base.perQuery
-    .filter((q) => !curIds.has(q.qid))
-    .map((q) => q.qid);
-
+/** Per-category means, deltas and bootstrap CIs of paired nDCG@10. */
+function categoriesOf(
+  pairs: Pair[],
+  regressed: (d: number, hi: number) => boolean,
+): Record<string, CategoryComparison> {
   const categories: Record<string, CategoryComparison> = {};
-  const groups: [string, typeof pairs][] = [
+  const groups: [string, Pair[]][] = [
     ...(["A", "B", "C", "D"] as const).map(
-      (s) => [s, pairs.filter((p) => p.set === s)] as [string, typeof pairs],
+      (s) => [s, pairs.filter((p) => p.set === s)] as [string, Pair[]],
     ),
     ["all", pairs.filter((p) => p.set !== "D")],
   ];
   for (const [name, ps] of groups) {
     if (ps.length === 0) continue;
-    const mean = (f: (p: (typeof ps)[number]) => number) =>
+    const mean = (f: (p: Pair) => number) =>
       ps.reduce((s, p) => s + f(p), 0) / ps.length;
     const ci = pairedBootstrap(ps.map((p) => p.cur - p.base));
     const d = mean((p) => p.cur) - mean((p) => p.base);
@@ -165,9 +157,38 @@ export function compareToBaseline(
       lo: ci.lo,
       hi: ci.hi,
       n: ps.length,
-      regressed: d < -maxDrop && ci.hi < 0,
+      regressed: regressed(d, ci.hi),
     };
   }
+  return categories;
+}
+
+function pair(
+  cur: EvalResult,
+  base: Baseline,
+): { pairs: Pair[]; unpaired: string[]; missing: string[] } {
+  const baseBy = new Map(base.perQuery.map((q) => [q.qid, q]));
+  const pairs = cur.perQuery
+    .filter((q) => baseBy.has(q.qid))
+    .map((q) => ({ set: q.set, cur: q.ndcg, base: baseBy.get(q.qid)!.ndcg }));
+  const unpaired = cur.perQuery
+    .filter((q) => !baseBy.has(q.qid))
+    .map((q) => q.qid);
+  const curIds = new Set(cur.perQuery.map((q) => q.qid));
+  const missing = base.perQuery
+    .filter((q) => !curIds.has(q.qid))
+    .map((q) => q.qid);
+  return { pairs, unpaired, missing };
+}
+
+export function compareToBaseline(
+  cur: EvalResult,
+  base: Baseline,
+  opts: { maxDrop?: number } = {},
+): Comparison {
+  const maxDrop = opts.maxDrop ?? DEFAULT_MAX_DROP;
+  const { pairs, unpaired, missing } = pair(cur, base);
+  const categories = categoriesOf(pairs, (d, hi) => d < -maxDrop && hi < 0);
   return {
     pass:
       missing.length === 0 &&
@@ -175,6 +196,39 @@ export function compareToBaseline(
     maxDrop,
     categories,
     unpaired,
+    missing,
+  };
+}
+
+/**
+ * `--against`: the most a category's mean nDCG@10 may trail the reference
+ * adapter. A point-estimate rule with no CI escape hatch — "must not lose to
+ * keyword-only on any category" (Phase 10 carry-over), with noise tolerance.
+ */
+export const AGAINST_TOLERANCE = 0.01;
+
+export interface AdapterComparison {
+  pass: boolean;
+  tolerance: number;
+  categories: Record<string, CategoryComparison>;
+  missing: string[];
+}
+
+/** Compare two adapters' results on the same corpus, per category. */
+export function compareAdapters(
+  cur: EvalResult,
+  ref: EvalResult,
+  opts: { tolerance?: number } = {},
+): AdapterComparison {
+  const tolerance = opts.tolerance ?? AGAINST_TOLERANCE;
+  const { pairs, missing } = pair(cur, baselineFromResult(ref));
+  const categories = categoriesOf(pairs, (d) => d < -tolerance);
+  return {
+    pass:
+      missing.length === 0 &&
+      Object.values(categories).every((c) => !c.regressed),
+    tolerance,
+    categories,
     missing,
   };
 }

@@ -311,3 +311,110 @@ describe("/observation — auto-capture dedupe (D10)", () => {
     expect(b.data.deduplicated).toBe(true);
   });
 });
+
+describe("memory read routes record usage (Phase 10)", () => {
+  let store: MemoryStore;
+  let ctx: SidecarContext;
+
+  beforeEach(() => {
+    store = new MemoryStore(":memory:");
+    ctx = {
+      store,
+      service: new MemoryService(store),
+      specStore: new SpecStore(store),
+      wtStore: new WorktreeStore(store),
+    };
+  });
+  afterEach(() => store.close());
+
+  const add = (title: string) =>
+    ctx.service.addObservation({
+      sessionId: "s1",
+      projectPath: "/p/usage",
+      timestamp: Date.now() - 1000,
+      type: "discovery",
+      title,
+      content: "usagemarker content",
+      filePaths: [],
+      tags: [],
+      metadata: {},
+    }).id;
+
+  const useCount = (id: number) =>
+    store
+      .getRawDb()
+      .prepare("SELECT use_count, last_used_at FROM observations WHERE id = ?")
+      .get(id) as { use_count: number; last_used_at: number | null };
+
+  it("/memory/get bumps use_count of the returned ids after a flush", async () => {
+    const a = add("first");
+    const b = add("second");
+    const r = await call(ctx, "/memory/get", { ids: [a, 99999] });
+    expect(r.ok).toBe(true);
+    // batched: nothing written until the flush
+    expect(useCount(a).use_count).toBe(0);
+    ctx.service.flushUsage();
+    expect(useCount(a).use_count).toBe(1);
+    expect(useCount(a).last_used_at).not.toBeNull();
+    expect(useCount(b).use_count).toBe(0);
+  });
+
+  it("/memory/search does NOT bump use_count (hooks search automatically; use = memory_get)", async () => {
+    const a = add("usage search hit");
+    const before = ctx.service.getObservation(a)!.timestamp;
+    const r = await call(ctx, "/memory/search", { query: "usagemarker" });
+    expect(r.data.map((x: { id: number }) => x.id)).toContain(a);
+    ctx.service.flushUsage();
+    expect(useCount(a).use_count).toBe(0);
+    expect(ctx.service.getObservation(a)!.timestamp).toBe(before);
+  });
+
+  it("close() flushes pending usage", () => {
+    const a = add("closing");
+    ctx.service.recordUse([a]);
+    ctx.service.close();
+    const reopened = store; // closed — verify through a flag instead
+    void reopened;
+    expect(ctx.service.pendingUsage()).toBe(0);
+  });
+});
+
+describe("/context renders the Phase 10 restore (Task 9)", () => {
+  it("returns the same markdown as a direct restoreContext call", async () => {
+    const store = new MemoryStore(":memory:");
+    const ctx: SidecarContext = {
+      store,
+      service: new MemoryService(store),
+      specStore: new SpecStore(store),
+      wtStore: new WorktreeStore(store),
+    };
+    const project = mkdtempSync(join(tmpdir(), "sentinal-ctx-parity-"));
+    try {
+      const id = ctx.service.addObservation({
+        sessionId: "s",
+        projectPath: realpathSync(project),
+        timestamp: Date.now() - 1000,
+        type: "decision",
+        title: "Parity decision",
+        content: "c",
+        filePaths: [],
+        tags: [],
+        metadata: {},
+      }).id;
+      const { restoreContext } = await import("../memory/restore.js");
+      const direct = await restoreContext(ctx.service, {
+        projectPath: realpathSync(project),
+        workspacePath: realpathSync(project),
+      });
+      const r = await call(
+        ctx,
+        `/context?project=${encodeURIComponent(realpathSync(project))}`,
+      );
+      expect(r.data.markdown).toBe(direct.markdown);
+      expect(r.data.markdown).toContain(`#${id} [decision] Parity decision`);
+    } finally {
+      store.close();
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+});

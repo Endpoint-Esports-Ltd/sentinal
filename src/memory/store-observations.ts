@@ -20,10 +20,10 @@ import type {
   RawObservation,
 } from "./types.js";
 import { SEARCH_CONSTANTS } from "./types.js";
-import { MemoryStoreSessions } from "./store-sessions.js";
+import { MemoryStoreRetrieval } from "./store-retrieval.js";
 import { AUTO_CAPTURE_SOURCES } from "./dedupe-signature.js";
 
-export abstract class MemoryStoreObservations extends MemoryStoreSessions {
+export abstract class MemoryStoreObservations extends MemoryStoreRetrieval {
   // ─── Observations CRUD ────────────────────────────────────────────────
 
   insertObservation(obs: CreateObservation): Observation {
@@ -36,10 +36,13 @@ export abstract class MemoryStoreObservations extends MemoryStoreSessions {
         ? confidence
         : 1.0;
 
-    const stmt = this.db.prepare(`
-      INSERT INTO observations (session_id, project_path, timestamp, type, title, content, file_paths, tags, metadata, quality_score)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    const extra = this.retrievalInsert(obs); // V16: idents, valid_from
+    const cols = ["session_id", "project_path", "timestamp", "type", "title"]
+      .concat(["content", "file_paths", "tags", "metadata", "quality_score"])
+      .concat(extra.cols);
+    const stmt = this.db.prepare(
+      `INSERT INTO observations (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+    );
 
     const result = stmt.run(
       obs.sessionId,
@@ -52,9 +55,12 @@ export abstract class MemoryStoreObservations extends MemoryStoreSessions {
       JSON.stringify(obs.tags),
       JSON.stringify(obs.metadata),
       qualityScore,
+      ...extra.vals,
     );
 
-    return this.getObservation(Number(result.lastInsertRowid))!;
+    const id = Number(result.lastInsertRowid);
+    this.replaceEntities(id, obs);
+    return this.getObservation(id)!;
   }
 
   getObservation(id: number): Observation | null {
@@ -127,11 +133,12 @@ export abstract class MemoryStoreObservations extends MemoryStoreSessions {
       metadata,
     };
 
+    const idents = this.retrievalIdents(next); // V16, else null
     this.db
       .prepare(
         `UPDATE observations
          SET title = ?, content = ?, type = ?, file_paths = ?, tags = ?, metadata = ?,
-             timestamp = ?, quality_score = ?
+             timestamp = ?, quality_score = ?${idents === null ? "" : ", idents = ?"}
          WHERE id = ?`,
       )
       .run(
@@ -143,8 +150,10 @@ export abstract class MemoryStoreObservations extends MemoryStoreSessions {
         JSON.stringify(next.metadata),
         Date.now(),
         qualityScore,
+        ...(idents === null ? [] : [idents]),
         id,
       );
+    this.replaceEntities(id, next);
 
     return this.getObservation(id);
   }
@@ -266,16 +275,17 @@ export abstract class MemoryStoreObservations extends MemoryStoreSessions {
   // ─── FTS Search ───────────────────────────────────────────────────────
 
   searchFTS(query: string, filters: SearchFilters): Observation[] {
+    const fts = this.ftsSource(); // V16: v2 table + bm25 (title ×2)
     let sql = `
-      SELECT o.*, rank
-      FROM observations_fts fts
+      SELECT o.*
+      FROM ${fts.table} fts
       JOIN observations o ON o.id = fts.rowid
-      WHERE observations_fts MATCH ?
+      WHERE ${fts.table} MATCH ?
     `;
     const params: SQLQueryBindings[] = [query];
 
     sql += this.buildFilterClauses(filters, params);
-    sql += ` ORDER BY ${filters.orderBy === "date_desc" ? "o.timestamp DESC" : filters.orderBy === "date_asc" ? "o.timestamp ASC" : "rank"} `;
+    sql += ` ORDER BY ${filters.orderBy === "date_desc" ? "o.timestamp DESC" : filters.orderBy === "date_asc" ? "o.timestamp ASC" : fts.order} `;
     sql += ` LIMIT ? OFFSET ?`;
     params.push(filters.limit, filters.offset);
 
@@ -341,60 +351,5 @@ export abstract class MemoryStoreObservations extends MemoryStoreSessions {
     ).map((r) => this.deserializeObservation(r));
 
     return { anchor, before, after };
-  }
-
-  // ─── Helpers ──────────────────────────────────────────────────────────
-
-  private buildFilterClauses(
-    filters: SearchFilters,
-    params: SQLQueryBindings[],
-  ): string {
-    let sql = "";
-
-    if (filters.project) {
-      sql += ` AND o.project_path = ?`;
-      params.push(filters.project);
-    }
-    if (filters.type) {
-      sql += ` AND o.type = ?`;
-      params.push(filters.type);
-    }
-    if (filters.types && filters.types.length > 0) {
-      const placeholders = filters.types.map(() => "?").join(",");
-      sql += ` AND o.type IN (${placeholders})`;
-      params.push(...filters.types);
-    }
-    if (filters.dateStart) {
-      sql += ` AND o.timestamp >= ?`;
-      params.push(filters.dateStart);
-    }
-    if (filters.dateEnd) {
-      sql += ` AND o.timestamp <= ?`;
-      params.push(filters.dateEnd);
-    }
-    if (filters.tags && filters.tags.length > 0) {
-      for (const tag of filters.tags) {
-        sql += ` AND o.tags LIKE ?`;
-        params.push(`%"${tag}"%`);
-      }
-    }
-
-    return sql;
-  }
-
-  private deserializeObservation(row: RawObservation): Observation {
-    return {
-      id: row.id,
-      sessionId: row.session_id,
-      projectPath: row.project_path,
-      timestamp: row.timestamp,
-      type: row.type as ObservationType,
-      title: row.title,
-      content: row.content,
-      filePaths: JSON.parse(row.file_paths || "[]"),
-      tags: JSON.parse(row.tags || "[]"),
-      metadata: JSON.parse(row.metadata || "{}"),
-      qualityScore: row.quality_score ?? 1.0,
-    };
   }
 }
