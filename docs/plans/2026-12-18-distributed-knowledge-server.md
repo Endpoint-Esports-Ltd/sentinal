@@ -380,6 +380,14 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - **Writable-namespace listing (Phase 6 plan approval).** No endpoint lists the namespaces a caller
   can write to. `knowledge assign`/`push` combine the admin list, the 409 `writableNamespaces`,
   the default namespace and free entry. Add a caller-scoped listing endpoint.
+- **CLI ignores the D10 hard error for project-local server keys (Phase 8 E2E).** Agents and hooks
+  honour D10: a project-local `.sentinal/knowledge.json` that names `url`/`token*`/`login` keeps
+  the project local and raises one `knowledge-config` notification. `sentinal knowledge servers`
+  does not: it prints "local (no server covers this project)" and exits 0. In
+  `src/knowledge/client/resolve.ts`, `notifyOnce()` returns null when interactive, and
+  `describeResolution` (`src/cli/commands/knowledge/servers.ts`) renders that null as "no server".
+  Fix: the CLI should report the config error and exit non-zero. The `it.failing` case in
+  `tests/e2e/knowledge-routing.e2e.ts` covers it.
 - **OIDC discovery allow-list (Phase 6 code review).** `knowledge login` refuses OIDC discovery
   endpoints that are not on the issuer's host. Identity providers whose endpoints live on another
   host (e.g. Google) therefore cannot log in yet. Add an explicit per-server allow-list.
