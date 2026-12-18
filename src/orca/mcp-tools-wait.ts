@@ -24,6 +24,8 @@ import {
 } from "./dispatch.js";
 import {
   clip,
+  coordinatorDeps,
+  coordinatorHandleField,
   orcaFailure,
   orcaResponse,
   type OrcaToolState,
@@ -51,7 +53,7 @@ function messageRow(m: SettledMessage) {
 
 export function registerOrcaWaitTool(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
   state: OrcaToolState,
 ): void {
   server.tool(
@@ -60,8 +62,10 @@ export function registerOrcaWaitTool(
     {
       run_id: z.string().min(1),
       timeout_ms: z.number().int().positive().max(MAX_WAIT_MS).optional(),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       // Heartbeat-only deliveries are acked here and the wait continues with
       // the time left, so a heartbeat never ends the wait (or nags) early.
       const budget = args.timeout_ms ?? DEFAULT_WAIT_MS;

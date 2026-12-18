@@ -239,9 +239,28 @@ throws). Tests never run the real `orca` binary: inject the runner and replay
 `src/orca/__fixtures__/`. ⛔ **Never stop, release or remove on absence** — `unverifiable` liveness
 authorizes nothing; `orca_stop` refuses without a stall verdict (auth error, `exited`, idle past
 10 min without `worker_done`, or `never-started`). Every mutation sends a UUID `--retry-request`.
-The MCP server inherits `ORCA_TERMINAL_HANDLE` from the agent's Orca terminal; `ensureRun` refuses a
-Run bound to another coordinator. MCP tool calls must stay under ~60 s, which is why start and wait
-are split and bounded.
+`ensureRun` refuses a Run bound to another coordinator. MCP tool calls must stay under ~60 s, which
+is why start and wait are split and bounded.
+
+⛔ **The coordinator's identity comes from the caller** (issue #20,
+`docs/plans/2026-12-18-orca-coordinator-handle.md`). On Claude Code and OpenCode 1 the MCP server is
+the agent's child and inherits the right `ORCA_TERMINAL_HANDLE`. On **OpenCode 2** every
+`sentinal mcp-server` is spawned by the shared `opencode serve --service`, so it carries the handle
+of whichever terminal started that service, and Runs would bind there.
+
+- **The parameter.** Every `orca_*` tool takes an optional `coordinator_handle`
+  (`coordinatorHandleField`): the agent's own `$ORCA_TERMINAL_HANDLE`, read from its shell. The
+  skills read it once and pass it to every call.
+- **How it travels.** `coordinatorDeps` (`mcp-tools-shared.ts`) wraps the runner with
+  `withTerminalHandle` (`cli.ts`), so every `orca` the call spawns, however deeply nested, runs with
+  `ORCA_TERMINAL_HANDLE=<caller>`.
+- ⛔ **Never as a flag.** Orca fences an explicit `--from`/`--terminal` naming any terminal other
+  than the one attested by `ORCA_AGENT_LAUNCH_TOKEN` (`consumer_fenced`); the environment override
+  is accepted (verified live on Orca 1.4.313). `ensureRun` therefore no longer sends `--from`.
+- **Never forward the launch token**: it is a credential.
+- **Reporting.** `orca_status` returns `detection.serverHandle` and `detection.handleMismatch`, and
+  warns when the two differ. `orca_rebind` binds the Run to the caller's handle.
+- **Without the parameter**, behaviour is unchanged: the server's own handle, no override.
 
 ⛔ **OpenCode has no transcript** (issue #12, `docs/plans/2026-09-29-orca-dropped-prompt.md`):
 `worker-read --source auto` answers `source: "terminal"`, `fallbackReason: "provider_unsupported"`,

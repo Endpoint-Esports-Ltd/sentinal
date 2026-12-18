@@ -242,6 +242,27 @@ export function createOrcaRunner(config: OrcaRunnerConfig = {}): OrcaRunner {
 export const defaultOrcaRunner: OrcaRunner = createOrcaRunner();
 
 /**
+ * A runner whose every `orca` sees `ORCA_TERMINAL_HANDLE=<handle>` (issue #20).
+ *
+ * Orca resolves the caller from that variable. An explicit `--from` or
+ * `--terminal` for any terminal other than the one attested by
+ * `ORCA_AGENT_LAUNCH_TOKEN` is fenced (`consumer_fenced`), whereas this
+ * environment override is accepted (verified live on Orca 1.4.313). On
+ * OpenCode 2 the MCP server's own environment belongs to the shared service,
+ * so the coordinator's handle must come from the caller. A blank handle returns
+ * `base` unchanged.
+ */
+export function withTerminalHandle(
+  base: OrcaRunner,
+  handle: string | undefined,
+): OrcaRunner {
+  const h = handle?.trim();
+  if (!h) return base;
+  return (args, opts) =>
+    base(args, { ...opts, env: { ...opts?.env, ORCA_TERMINAL_HANDLE: h } });
+}
+
+/**
  * Orca 1.4.253 prints a CONCISE view for every `orca orchestration` command
  * unless `--full` is given ("Print the full record Orca returned instead of the
  * concise view"); every caller here reads the full record (`result.run`,

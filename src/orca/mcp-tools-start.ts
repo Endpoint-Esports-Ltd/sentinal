@@ -28,6 +28,8 @@ import { prewarmAgents } from "./dispatch-prewarm.js";
 import { opencodeLaunch, workerAllowDirs } from "./worker-access.js";
 import { startTask, type StartTaskResult } from "./dispatch.js";
 import {
+  coordinatorDeps,
+  coordinatorHandleField,
   orcaFailure,
   orcaResponse,
   type OrcaToolState,
@@ -204,7 +206,7 @@ function trackStart(
 
 export function registerOrcaStartTool(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
   state: OrcaToolState,
 ): void {
   server.tool(
@@ -228,8 +230,10 @@ export function registerOrcaStartTool(
         .describe(
           "Dispatch id of a STOPPED or FAILED attempt of this task (after orca_stop): starts a replacement with a fresh capability",
         ),
+      coordinator_handle: coordinatorHandleField,
     },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       const requestId = args.request_id ?? randomUUID();
       const done = state.finishedStarts.get(requestId);
       if (done) {

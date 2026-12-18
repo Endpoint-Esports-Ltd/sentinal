@@ -22,6 +22,8 @@ import { z } from "zod";
 import { runOrca, type OrcaRunner } from "./cli.js";
 import { err, mutate, type Failure } from "./dispatch-start.js";
 import {
+  coordinatorDeps,
+  coordinatorHandleField,
   orcaFailure,
   orcaResponse,
   type OrcaToolsDeps,
@@ -73,13 +75,17 @@ export async function abandonWorker(
 
 export function registerOrcaAbandonTool(
   server: McpServer,
-  deps: OrcaToolsDeps,
+  base: OrcaToolsDeps,
 ): void {
   server.tool(
     "orca_abandon",
     `DESTRUCTIVE: abandon a supervised Orca worker (worker-abandon) whose orca_stop ended stop_unknown — Orca could not prove the stop (e.g. the terminal was taken over). Refused unless worker-show reports stop_unknown. Fences the dispatch as failed without touching processes or files, so orca_start({ …, retry_of }) can start a replacement. Ask the user first. ${DIRECT}`,
-    { dispatch_id: z.string().min(1) },
+    {
+      dispatch_id: z.string().min(1),
+      coordinator_handle: coordinatorHandleField,
+    },
     async (args) => {
+      const deps = coordinatorDeps(base, args.coordinator_handle);
       const r = await abandonWorker(args.dispatch_id, { runner: deps.runner });
       if (!r.ok) {
         return orcaFailure(TITLE, r.error, { dispatch_id: args.dispatch_id });

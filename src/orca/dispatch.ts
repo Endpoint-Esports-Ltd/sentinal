@@ -13,7 +13,13 @@
  * `stopWorker` refuses without a positive `StallVerdict`.
  */
 
-import { runOrca, type OrcaError, type OrcaRunner } from "./cli.js";
+import {
+  defaultOrcaRunner,
+  runOrca,
+  withTerminalHandle,
+  type OrcaError,
+  type OrcaRunner,
+} from "./cli.js";
 import {
   err,
   mutate,
@@ -81,7 +87,14 @@ export async function ensureRun(
       "No coordinator handle: ORCA_TERMINAL_HANDLE is unset and none was given",
     );
   }
-  const from = o.coordinatorHandle ? ["--from", expected] : [];
+  // Act as `expected` through the environment, never `--from`: Orca fences an
+  // explicit caller flag naming any terminal but the attested one (issue #20).
+  const io = o.coordinatorHandle?.trim()
+    ? {
+        ...o,
+        runner: withTerminalHandle(o.runner ?? defaultOrcaRunner, expected),
+      }
+    : o;
   const mismatch = (run: OrcaRun, requestId?: string) => ({
     ...err(
       "coordinator_mismatch",
@@ -92,8 +105,8 @@ export async function ensureRun(
   });
 
   const cur = await runOrca<OrcaRunCurrentResult>(
-    ["orchestration", "run-current", ...from],
-    { runner: o.runner },
+    ["orchestration", "run-current"],
+    { runner: io.runner },
   );
   if (!cur.ok) return { ok: false, error: cur.error };
   const bound = cur.result?.run;
@@ -110,8 +123,8 @@ export async function ensureRun(
   }
   if (o.runId) {
     const used = await mutate<OrcaRunCreateResult>(
-      ["run-use", "--id", o.runId, ...from],
-      o,
+      ["run-use", "--id", o.runId],
+      io,
     );
     if (!used.ok) return used;
     const run = used.result?.run;
@@ -124,8 +137,8 @@ export async function ensureRun(
     return { ok: true, run, reused: true, requestId: used.requestId };
   }
   const made = await mutate<OrcaRunCreateResult>(
-    ["run-create", "--objective", o.objective, ...from],
-    o,
+    ["run-create", "--objective", o.objective],
+    io,
   );
   if (!made.ok) return made;
   const run = made.result?.run;
