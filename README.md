@@ -59,6 +59,7 @@ Both assistants can be used simultaneously — Sentinal detects which environmen
 - **Tool Redirection** — Hints on better tool choices (MCP alternatives, semantic search)
 - **Compact Resilience** — Preserves active plan state across context window compaction
 - **Persistent Semantic Memory** — Vector-based knowledge storage with automatic capture/restore and hybrid keyword+semantic search
+- **Shared Memory (Knowledge Server)** — Optional server that shares memory, spec history and notifications across checkouts, ephemeral agent jobs and teams ([guide](docs/knowledge-server.md))
 - **MCP Servers** — sentinal (49 tools across 8 domains), plus context7 (library docs), web-search, grep-mcp (GitHub code search), and web-fetch. See [MCP Servers](#mcp-servers) for where each target configures them.
 - **LSP Integration** — TypeScript language server for go-to-definition, references, and hover (`vtsls` for Claude Code, `typescript-language-server` for OpenCode 1; OpenCode 2 runs no language servers)
 - **Long-Running Sidecar** — Background process holding a warm DB + embeddings; hooks connect via Unix socket for sub-15ms response times
@@ -122,6 +123,17 @@ sentinal memory maintain <decay|prune|stats>  # Maintenance (prune needs --apply
 sentinal memory export       # Export to JSON or markdown (--format)
 sentinal memory repair       # Integrity check + index rebuild
 sentinal memory setup        # Provision semantic search native deps (~/.sentinal/deps)
+
+# ─── Knowledge server (shared memory — docs/knowledge-server.md) ──────────
+sentinal knowledge servers   # Configured servers and how this project resolves
+sentinal knowledge status    # Reachability, auth, outbox, dead letters (exit 1 when unreachable)
+sentinal knowledge flush     # Send queued writes now (--timeout 30s; exit 1 while any remain)
+sentinal knowledge login     # OAuth device-flow sign-in (logout to remove the token)
+sentinal knowledge assign    # Assign this project to a server namespace
+sentinal knowledge push      # Import local never-sent memory and specs
+sentinal knowledge promote <id>   # Make your private server observation team-visible
+sentinal knowledge dead-letters   # List / --requeue / --drop writes held back by the binding check
+sentinal knowledge-server …  # The server itself (serve, migrate, tokens, namespaces, projects)
 
 # ─── Spec & Worktree ───────────────────────────────────────────────────────
 sentinal spec list           # List all tracked specs
@@ -316,6 +328,35 @@ SENTINAL_NO_AUTO_SETUP=1   # Skip auto-setup at install/update and the sidecar's
 ### Self-Heal
 
 If a compiled sidecar starts without vector search because the deps are **missing**, it runs `memory setup` itself in the background, at most once per version, and then re-initializes vector search in the running sidecar. It does not attempt this when the deps exist but SQLite cannot load the extension (for example, macOS without Homebrew SQLite), when running from source, or when `SENTINAL_NO_AUTO_SETUP=1` is set.
+
+## Shared Memory — Knowledge Server
+
+By default memory, spec history and notifications live in the local `~/.sentinal/memory.db`. A
+**knowledge server** shares them across checkouts, machines and people: every clone of a
+repository, at any path, reads and writes the same project memory. That is what lets an
+**ephemeral agent job** (a CI runner or hosted agent whose home is discarded after each run)
+recall what earlier jobs learned, and a **team** share decisions while each person's auto-captured
+errors stay private.
+
+```bash
+export SENTINAL_KNOWLEDGE_URL=https://knowledge.example.com
+export SENTINAL_KNOWLEDGE_TOKEN=skt_…
+sentinal knowledge status        # reachable, auth, outbox
+sentinal knowledge flush         # agent teardown: exit 1 while anything is still queued
+```
+
+- The client runs inside the sidecar, so Claude Code hooks, the MCP tools and both OpenCode
+  plugins use it with no extra configuration.
+- Projects are identified by a **portable id** derived from the git remote, never by path.
+- Writes are sent at once and queued in a local outbox while the server is unreachable; retries
+  never duplicate (client uids). A write queued under one identity is never sent under another
+  (dead letters, `sentinal knowledge dead-letters`).
+- Several servers, OIDC sign-in (`sentinal knowledge login`), routing by origin and team
+  visibility are configured in `~/.sentinal/knowledge.json`.
+
+Guides: [client guide](docs/knowledge-server.md) (configuration, routing, team use, agent jobs,
+CLI, limits) and [operations guide](docs/knowledge-server-operations.md) (image, Postgres, Compose,
+Helm, tokens, OIDC, load results).
 
 ## Console Dashboard
 
@@ -907,7 +948,7 @@ your real `~/.claude`, `~/.config/opencode`, `~/.opencode`, or `~/.sentinal`.** 
 is enforced structurally (`assertEnvContained` proves every spawned process stays inside
 the sandbox) plus a content-hash backstop over the real dirs (`assertNoRealEscape`).
 
-Two layers:
+Layers:
 
 - **Layer A — deterministic (default, CI-safe, no LLM):** builds the CLI, then drives
   Sentinal's real entrypoints inside the sandbox — `sentinal install`, hook dispatch,
@@ -936,8 +977,18 @@ Two layers:
     sandbox `HOME`, so the Claude case **skips** for subscription-only auth. (A Docker
     container would not help — it has no macOS Keychain either.)
 
+- **Knowledge server — opt-in (Docker):** a real knowledge server (run from source against a
+  pgvector Postgres in a `phase8-` container) and agent jobs in sandboxes: ephemeral jobs, team
+  visibility, outages, killed jobs, dead letters, routing, and OpenCode 2 (real binary) / OpenCode
+  1 (bundle smoke). Skips with a reason without Docker, the `pgvector/pgvector:pg17` image or the
+  embedding model. Details: [client guide](docs/knowledge-server.md#running-the-end-to-end-tests).
+
+  ```bash
+  bun run e2e:knowledge   # SENTINAL_E2E_KNOWLEDGE=1
+  ```
+
 E2E files use `*.e2e.ts` / `*.spec-e2e.ts` names so a bare `bun test` never discovers
-them (they run only via `bun run e2e`).
+them (they run only via `bun run e2e`, `bun run e2e:real` or `bun run e2e:knowledge`).
 
 ### Pre-release gate
 

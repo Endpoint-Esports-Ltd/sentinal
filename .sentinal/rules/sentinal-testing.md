@@ -101,6 +101,40 @@ under `src/opencode/` follow the normal 400/600 limits.
 
 **Enforced by:** `PATH_EXEMPTIONS` in `src/utils/file-length.ts` — any path ending with `targets/opencode/plugins/sentinal.ts` returns `null` from `checkFileLength()`.
 
+## Knowledge server E2E (opt-in, Docker)
+
+`bun run e2e:knowledge` = `bun run build:cli && SENTINAL_E2E_KNOWLEDGE=1 bun test
+./tests/e2e/knowledge/harness.spec-e2e.ts ./tests/e2e/knowledge-*.e2e.ts` (~70 s warm). Never part
+of a bare `bun test` (`*.e2e.ts` / `*.spec-e2e.ts` names) nor of `bun run e2e`. Each file skips with
+its reason without `SENTINAL_E2E_KNOWLEDGE=1`, Docker, the `pgvector/pgvector:pg17` image
+(`SENTINAL_E2E_KNOWLEDGE_PULL=1` allows a pull) or the cached `Xenova/gte-small` model
+(`$TMPDIR/sentinal-e2e-knowledge-models`, `SENTINAL_E2E_KNOWLEDGE_MODEL_CACHE`). Helpers:
+`tests/e2e/knowledge/` (table in `sentinal-knowledge-server.md`).
+
+- **Isolation.** One `phase8-`-named Postgres container per file (`pg.ts` refuses other names;
+  removed by name, never `prune`); the server runs from source in its own temp home; each job is a
+  sandbox. `scrubKnowledgeEnv` drops inherited `SENTINAL_KNOWLEDGE*`, `SENTINAL_PROJECT_ID`,
+  `DATABASE_URL`, `PG*`, `OPENCODE*`; `assertKnowledgeEnvContained` refuses non-loopback URLs and
+  paths outside the temp root. Every file ends with `assertNoRealEscape`.
+- ⛔ **Never `Bun.spawnSync` a client CLI** while an in-process fake (fault proxy, IdP, fake model)
+  must answer it: spawnSync blocks the test's event loop, so the fake never answers and the CLI
+  times out. `job.cli()` / `job.hook()` are async for that reason.
+- ⛔ **Spawn MCP servers with `cwd` = the job's checkout** (`tests/e2e/knowledge/mcp.ts`). The
+  shared `McpTestClient` inherits the test's cwd (this repo), so the job's sidecar resolves the
+  real repository as its launch project — against the test servers, with stray notifications.
+- **Start the sidecar before driving hooks** (`job.startSidecar()`): a hook without one falls back
+  to a local store and never routes.
+- **Discovery beats `match`.** A project a server already holds is routed there by `/v1/locate`
+  even when another server's `match` covers it — use a fresh origin per routing case.
+- **Namespace rules need `displayName`.** A direct `POST …/observations` without it skips the rule
+  step (409 lists every writable namespace instead of the rule matches).
+- **OpenCode 2**: activate the location's plugin (`GET /api/plugin?location…` until `active`)
+  before creating the session, or `session.created` is missed. **OpenCode 1** is a bundle smoke
+  (`targets/opencode/dist/sentinal.mjs` + mock ctx in a `bun` subprocess), not a real binary.
+- A product bug the E2E finds is escalated and pinned with `it.failing` naming its follow-up
+  (today: "CLI ignores the D10 hard error for project-local server keys",
+  `knowledge-routing.e2e.ts`).
+
 ## Running a Single Test
 
 ```bash

@@ -235,16 +235,16 @@ each server's `match` routes a repository to the right one:
 {
   "servers": [
     {
-      "name": "endpoint",
-      "url": "https://knowledge.endpoint.example",
-      "tokenEnv": "ENDPOINT_KNOWLEDGE_TOKEN",
-      "match": { "origins": ["github.com/endpoint-esports-ltd/*"] }
+      "name": "acme",
+      "url": "https://knowledge.acme.example.com",
+      "tokenEnv": "ACME_KNOWLEDGE_TOKEN",
+      "match": { "origins": ["github.com/acme/*"] }
     },
     {
-      "name": "hcd",
-      "url": "https://knowledge.hcd.example",
+      "name": "globex",
+      "url": "https://knowledge.globex.example.com",
       "login": true,
-      "match": { "origins": ["github.com/hcd/*"] }
+      "match": { "origins": ["github.com/globex/*"] }
     }
   ]
 }
@@ -253,15 +253,16 @@ each server's `match` routes a repository to the right one:
 ### One namespace per organisation
 
 One server, one namespace per organisation (or team). Grants decide who sees what; one token or
-IdP role can span several namespaces. Helm values (`examples/values-namespaces.yaml`):
+IdP role can span several namespaces. Helm values (the same shape as
+`examples/values-namespaces.yaml`):
 
 ```yaml
 namespaces:
   - tenant: default
-    name: endpoint
-    origins: ["github.com/endpoint-esports-ltd/*"]
+    name: acme
+    origins: ["github.com/acme/*"]
   - tenant: default
-    name: hcd
+    name: globex
 ```
 
 Clients need a single server entry; discovery (`POST /v1/locate`) finds each project's namespace:
@@ -273,17 +274,17 @@ Clients need a single server entry; discovery (`POST /v1/locate`) finds each pro
       "name": "shared",
       "url": "https://knowledge.example.com",
       "tokenEnv": "SENTINAL_KNOWLEDGE_TOKEN",
-      "defaultNamespace": "endpoint"
+      "defaultNamespace": "acme"
     }
   ]
 }
 ```
 
 Tokens are scoped per namespace (_example_):
-`sentinal knowledge-server tokens create --file tokens.json --id hcd-ci --subject hcd-ci --scope knowledge:write --namespace hcd`.
+`sentinal knowledge-server tokens create --file tokens.json --id globex-ci --subject globex-ci --scope knowledge:write --namespace globex`.
 Move or assign projects with the admin CLI (app role, `DATABASE_URL`; _example_):
-`docker compose run --rm admin projects assign <projectId> hcd` /
-`… projects move <projectId> endpoint`; `… namespaces list` shows counts and rules.
+`docker compose run --rm admin projects assign <projectId> globex` /
+`… projects move <projectId> acme`; `… namespaces list` shows counts and rules.
 
 ## Zitadel (OIDC)
 
@@ -293,7 +294,7 @@ Run with `AUTH=oidc,tokens` (keep a static break-glass token): Helm
 1. **Project** `knowledge` with "assert roles on authentication" enabled. Its id is the
    `OIDC_AUDIENCE`.
 2. **Roles** `knowledge:<namespace>:<action>` (action `read`, `write` or `admin`; namespace `*`
-   for all), e.g. `knowledge:endpoint:write`, `knowledge:hcd:read`. Global roles `knowledge:read`
+   for all), e.g. `knowledge:acme:write`, `knowledge:globex:read`. Global roles `knowledge:read`
    / `knowledge:write` / `knowledge:admin` apply to the namespaces in `OIDC_NAMESPACES_CLAIM`.
    Roles granted by another organisation never apply in the user's own tenant.
 3. **Action for the tenant claim.** A personal access token's introspection carries no
@@ -312,7 +313,9 @@ Run with `AUTH=oidc,tokens` (keep a static break-glass token): Helm
    `OIDC_INTROSPECTION_CLIENT_ID` / `_SECRET` (needed for opaque tokens such as PATs).
 5. **Service users + personal access tokens** for agents and CI: grant the service user the
    roles, create a PAT, and give it to the agent as `SENTINAL_KNOWLEDGE_TOKEN`. Humans sign in
-   with the client's OAuth device flow (`login: true` in `knowledge.json`).
+   with `sentinal knowledge login [--route <server>]` (OAuth device flow) against a `knowledge.json`
+   server entry with `login: true` and `oidc: { issuer, clientId }` — see the
+   [client guide](knowledge-server.md#humans-knowledge-login).
 6. **Fallback** when a token carries no roles (e.g. role assertion turned off):
    `OIDC_SUBJECT_GRANTS_FILE` maps a subject to grants, consulted only when the claims grant
    nothing, and only for its own tenant (Helm `auth.oidc.subjectGrants`):
@@ -324,7 +327,7 @@ Run with `AUTH=oidc,tokens` (keep a static break-glass token): Helm
        "<service-user-id>": {
          "tenant": "<org-id>",
          "scopes": ["knowledge:read", "knowledge:write"],
-         "namespaces": ["endpoint"],
+         "namespaces": ["acme"],
          "projects": "*"
        }
      }
