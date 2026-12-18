@@ -122,3 +122,8 @@ Then:
   - tsc, the plugin typecheck and ESLint are clean.
   - Prettier flags only the git-ignored spike scripts.
   - Full `bun test`: 6510 pass, 73 skip, 0 fail.
+
+## Wave 5 dispatched (2026-12-18)
+
+- Phase 8: task `task_262181eea014`, dispatch `ctx_e6dd0a089ceb`, Sentinal pre-warmed terminal `term_972a60bb-e8a8-4dc6-82c6-8f4995cff833`. Its brief forbids self-approval: the Phase 6 and 7 workers self-approved when the `ask` timed out.
+- After Phase 8 comes master verification: the full checks, `spec_master_audit`, and one opt-in knowledge E2E run. Then ask the user before setting the master plan VERIFIED.
