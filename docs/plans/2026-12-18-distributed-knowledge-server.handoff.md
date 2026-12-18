@@ -1,0 +1,83 @@
+# Handoff — Distributed Knowledge Server (after Wave 2)
+
+Updated: 2026-12-18 · Master: `docs/plans/2026-12-18-distributed-knowledge-server.md` · Branch: `distributed-knowledge`
+
+## State
+
+Waves 1 and 2 are merged and VERIFIED (5 of 10 phases). `spec_master_audit` agrees: the 5 merged children are VERIFIED and ticked, and the remaining 5 are PENDING stubs.
+
+| Phase | Merge commit | Notes |
+| ----- | ------------ | ----- |
+| 1 Portable project id | `b9ac447` | All ports stripped; `pid1r_` ids portable + `forkAmbiguous`; no zero-remote trust of `.sentinal/project-id` |
+| 3 Auth & tenancy | `5f7ffca` | `Principal.grants` + `can()`; `tokensFileState()`; `resolveGrants` seam; `src/knowledge/auth/fake-idp.ts` for tests |
+| 9 Retrieval core + eval | `3af0d90` | transformers v3 3.8.1 recipe (`deps/hf3`, throwing sharp stub); synthetic eval corpus + gate |
+| 2 Protocol + server core | `7a4f5ba` | Postgres FORCE RLS; in-process embedder (Worker panics); polling instead of LISTEN; `serve --role all\|api\|embed` |
+| 10 Local retrieval upgrade | `20c43e2` | V16; v2 vectors + resumable re-embed; per-query fusion weights; private nDCG .374 → .897 (keyword-only .867) |
+
+Merged-tree check after Wave 2 (`be53d12`):
+- tsc and the plugin typecheck are clean.
+- ESLint is clean on tracked files.
+- 2750 tests pass, 0 fail (retrieval, knowledge, memory, sidecar, project, cli, eval).
+
+The git-ignored `.sentinal/spike-embed-2026-12-18/` holds the embedding spike's scripts and the PRIVATE evalset. Never commit it. Its scripts fail lint and prettier; exclude them with `--ignore-pattern` when linting locally.
+
+## Hold
+
+**Do not start any new workers until the user confirms the Sentinal fix for issue #20 is installed.** On OpenCode 2, `orca_*` MCP tools used the shared `opencode serve --service`'s `ORCA_TERMINAL_HANDLE`, so runs bound to the wrong terminal.
+
+Before dispatching, check that `orca_status` shows the same handle as `echo $ORCA_TERMINAL_HANDLE` in the coordinator's shell. Orca run `run_fb1ac3664f14` is bound to the coordinator terminal and has no active dispatches. Its objective still names Wave 1, which is harmless.
+
+## Next: Wave 3 (Phases 4 and 5)
+
+Dispatch both phases in parallel as Orca workers, the same way as Waves 1 and 2:
+- `orca_dispatch` with `prepare-child` worktrees, base `distributed-knowledge`.
+- `worktree_ensure` (owner external).
+- `orca_start` (agent opencode, pre-warmed).
+
+Each brief must say:
+- Run `/spec` on the stub.
+- Send the plan for approval with `ask`.
+- Implement with TDD.
+- Verify in full, including code review.
+- Commit the plan with its `.spec-review.json`.
+- Modify only the phase's own files.
+- Do not merge, push or edit the master plan.
+- No commands that need a permission prompt (no `pkill -f`; stop processes by PID or run them under `timeout`).
+- Run migrations and re-embeds only on DB copies; never touch `~/.sentinal/memory.db`.
+
+Plan approvals: approve plans within D1–D11 and the File ownership table; escalate deviations or added scope to the user.
+
+- **Phase 4: server specs, notifications, shared memory + HA.**
+  - Owns `src/knowledge/server/**`, new files in `src/knowledge/protocol/`, `src/cli/commands/knowledge-server*.ts`, `tests/load/**`.
+  - Carry-overs in its stub:
+    - Tokens-file metric and readiness.
+    - A real-Zitadel introspection check.
+    - Admin purge of private rows; the commit LSN.
+    - A p99 SLO gate measured on split api/embed replicas (Phase 2 measured 200–244 ms on a combined replica, against a 22–25 ms baseline).
+    - **Binding:** a server freshness profile like `LOCAL_FRESHNESS`, and adopting `src/retrieval/fusion.ts` per-query weights, then rerunning the server eval parity against Postgres.
+- **Phase 5: client remote backend.**
+  - Owns `src/knowledge/client/**`, new protocol files, `src/sidecar/memory-routes.ts` (+ new sidecar modules), `src/memory/migrations*.ts` (V17), `maintain-mcp-tools.ts`, `related-search.ts`.
+  - Carry-overs in its stub:
+    - `SENTINAL_PROJECT_ID` applies only to the launch project.
+    - Record usage from hook callers of `/memory/search`.
+    - Build on the V16 and v2 vector schema.
+
+Then:
+- **Wave 4:** Phases 6 and 7. Phase 6 carry-overs: split `src/memory/shared.ts` (410 lines); the doctor warning for the v3 embedder and re-embed status. Phase 7 carry-over: default HA topology with separate api and embed replicas.
+- **Wave 5:** Phase 8.
+
+## Merge procedure (per finished phase)
+
+1. The child plan reads `Status: VERIFIED` and its `.spec-review.json` exists in the phase worktree.
+2. `git diff --name-only distributed-knowledge...HEAD` shows only the phase's own files. Scan the diff for private content: personal paths, and the private evalset's queries.
+3. `worktree_sync` → `orca_release` (also close a Sentinal pre-warmed worker terminal that answers `retained`) → `orca_remove_worktree`.
+4. Tick the master plan's Progress Tracking and the Completed count; add carry-overs to later stubs; commit.
+5. At the end of a wave: typecheck, lint and test the merged tree, then `spec_master_audit`.
+
+## Lessons from Waves 1–2
+
+- If a `worker_done` is consumed elsewhere, it shows up as `active_dispatches` dropping with no report. Confirm with `orca orchestration worker-show --dispatch <id> --json` and `orca orchestration inbox --terminal run:<run> --full --json`.
+- An already-answered question fails with `answer_conflict`; correct it with `orca orchestration send --to dispatch:<id>`.
+- The Orca CLI prints several pretty-printed JSON documents; parse the last one.
+- Workers can stall behind a hung test run (seen: re-embed loop) or a permission prompt. Reject the prompt with `orca terminal send --terminal <h> --text $'\x1b'`, then message the worker.
+- Restarting the OpenCode service kills workers' model processes (exit 143). They resume when messaged.
