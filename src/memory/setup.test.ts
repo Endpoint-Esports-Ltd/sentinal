@@ -87,6 +87,112 @@ describe("memory setup", () => {
       expect(versions.transformers).toBe(
         rootPkg.dependencies["@xenova/transformers"]!,
       );
+      expect(versions.transformersV3).toBe(
+        rootPkg.dependencies["@huggingface/transformers"]!,
+      );
+    });
+  });
+
+  describe("runMemorySetup — @huggingface/transformers v3 (optional)", () => {
+    const v3Ok = async () => ({ ok: true, report: ["Bundled v3 (test)"] });
+
+    it("fast no-op only when v2 AND v3 are satisfied", async () => {
+      const calls: SpawnCall[] = [];
+      let v3Calls = 0;
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls }),
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => true,
+        v3SatisfiedFn: () => true,
+        v3Provisioner: async () => {
+          v3Calls++;
+          return { ok: true, report: [] };
+        },
+      });
+      expect(result.report).toContain("Already provisioned");
+      expect(calls).toHaveLength(0);
+      expect(v3Calls).toBe(0);
+    });
+
+    it("provisions only v3 when v2 is already fresh", async () => {
+      const calls: SpawnCall[] = [];
+      const seen: { depsDir: string; force?: boolean }[] = [];
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls }),
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => true,
+        v3SatisfiedFn: () => false,
+        forceV3: true,
+        v3Provisioner: async (o) => {
+          seen.push({ depsDir: o.depsDir, force: o.force });
+          return v3Ok();
+        },
+      });
+      expect(result.ok).toBe(true);
+      expect(calls).toHaveLength(0); // v2 install not re-run
+      expect(seen).toEqual([{ depsDir, force: true }]);
+      expect(result.report).toContain("Bundled v3 (test)");
+      expect(result.report).toContain("@huggingface/transformers: OK");
+    });
+
+    it("runs v3 after the v2 flow and keeps ok independent of v3", async () => {
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls: [] }),
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => false,
+        bundleBuilder: async () => ({
+          ok: true,
+          bundler: "bun" as const,
+          report: [],
+        }),
+        v3SatisfiedFn: () => false,
+        v3Provisioner: async () => ({ ok: false, report: ["v3 broke"] }),
+      });
+      expect(result.ok).toBe(true);
+      expect(result.report).toContain("v3 broke");
+      expect(result.report).toContain(
+        "@huggingface/transformers: MISSING (optional until the retrieval upgrade)",
+      );
+    });
+
+    it("forwards the v3 spawner's env (CUDA skip) to an injected spawner", async () => {
+      const seen: (Record<string, string> | undefined)[] = [];
+      await runMemorySetup({
+        depsDir,
+        spawner: (_cmd, _cwd, env) => {
+          seen.push(env);
+          return 0;
+        },
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => true,
+        v3SatisfiedFn: () => false,
+        v3Provisioner: async (o) => {
+          o.spawner!(["npm", "install"], {
+            cwd: o.depsDir,
+            env: { ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" },
+          });
+          return { ok: true, report: [] };
+        },
+      });
+      expect(seen).toEqual([{ ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" }]);
+    });
+
+    it("a thrown v3 provisioner never fails setup", async () => {
+      const result = await runMemorySetup({
+        depsDir,
+        spawner: recordingSpawner({ calls: [] }),
+        statusFn: async () => okStatus,
+        bundleFreshFn: () => true,
+        v3SatisfiedFn: () => false,
+        v3Provisioner: async () => {
+          throw new Error("boom");
+        },
+      });
+      expect(result.ok).toBe(true);
+      expect(result.report).toContain("boom");
     });
   });
 
@@ -94,6 +200,7 @@ describe("memory setup", () => {
     it("should fast no-op without spawning when deps resolve and the bundle is fresh", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        v3SatisfiedFn: () => true,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -224,6 +331,7 @@ describe("memory setup", () => {
     it("should prefer bun add with the deps dir as cwd", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        v3SatisfiedFn: () => true,
         depsDir,
         spawner: recordingSpawner({ calls }),
         statusFn: async () => okStatus,
@@ -255,6 +363,7 @@ describe("memory setup", () => {
     it("should fall back to npm install --prefix when bun is unavailable", async () => {
       const calls: SpawnCall[] = [];
       const result = await runMemorySetup({
+        v3SatisfiedFn: () => true,
         depsDir,
         spawner: recordingSpawner({ calls, missing: ["bun"] }),
         statusFn: async () => okStatus,

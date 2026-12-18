@@ -7,8 +7,12 @@ import {
   getDepsDir,
   resolveTransformers,
   resolveSqliteVecPath,
+  resolveTransformersV3,
   nativeDepsStatus,
+  HF3_BUNDLE_REL_PATH,
+  HF3_DIR_NAME,
 } from "./native-deps.js";
+import { readFileSync } from "node:fs";
 import { getSentinalHome } from "./db-path.js";
 
 describe("native-deps", () => {
@@ -225,6 +229,148 @@ describe("native-deps", () => {
       expect(status.transformers).toBe(false);
       expect(status.errors.length).toBeGreaterThan(0);
       expect(status.errors.join(" ")).toContain("dlopen failed");
+    });
+  });
+
+  describe("resolveTransformersV3", () => {
+    it("lives in its own hf3 directory (onnxruntime 1.21 must not clash with v2's 1.14)", () => {
+      expect(HF3_DIR_NAME).toBe("hf3");
+      expect(HF3_BUNDLE_REL_PATH).toBe(
+        join("hf3", "bundle", "transformers.bundle.mjs"),
+      );
+    });
+
+    it("returns the bare import when it resolves", async () => {
+      const mod = { pipeline: () => {}, env: {} };
+      const calls: string[] = [];
+      const out = await resolveTransformersV3({
+        depsDir: tmpDeps,
+        importer: async (spec) => {
+          calls.push(spec);
+          return mod;
+        },
+      });
+      expect(out as unknown).toBe(mod);
+      expect(calls).toEqual(["@huggingface/transformers"]);
+    });
+
+    it("falls back to the hf3 bundle (the only variant compiled binaries load)", async () => {
+      mkdirSync(join(tmpDeps, "hf3", "bundle"), { recursive: true });
+      writeFileSync(join(tmpDeps, HF3_BUNDLE_REL_PATH), "export {}");
+      const mod = { pipeline: () => {}, env: {} };
+      const calls: string[] = [];
+      const out = await resolveTransformersV3({
+        depsDir: tmpDeps,
+        importer: async (spec) => {
+          calls.push(spec);
+          if (spec === "@huggingface/transformers") {
+            throw new Error("Cannot find module");
+          }
+          return mod;
+        },
+      });
+      expect(out as unknown).toBe(mod);
+      expect(calls[1]!).toContain("hf3/bundle/transformers.bundle.mjs");
+    });
+
+    it("returns null with errors when neither resolves", async () => {
+      const errors: string[] = [];
+      const out = await resolveTransformersV3({
+        depsDir: tmpDeps,
+        errors,
+        importer: async () => {
+          throw new Error("Cannot find module");
+        },
+      });
+      expect(out).toBeNull();
+      expect(errors.join("\n")).toContain("transformers v3 bare import");
+      expect(errors.join("\n")).toContain("not found");
+    });
+
+    it("rejects a module without pipeline()", async () => {
+      const errors: string[] = [];
+      const out = await resolveTransformersV3({
+        depsDir: tmpDeps,
+        errors,
+        importer: async () => ({ default: {} }),
+      });
+      expect(out).toBeNull();
+      expect(errors.join(" ")).toContain("no pipeline");
+    });
+  });
+
+  describe("loadTransformers (Worker loader module export)", () => {
+    it("is exported so an embedder Worker can name native-deps.ts as its loader module", async () => {
+      const mod = await import("./native-deps.js");
+      expect(typeof mod.loadTransformers).toBe("function");
+    });
+  });
+
+  describe("nativeDepsStatus includeV3", () => {
+    const importer = async (spec: string) => {
+      if (spec === "@xenova/transformers") return { pipeline: () => {} };
+      if (spec === "@huggingface/transformers") throw new Error("missing");
+      return { getLoadablePath: () => "/x/vec0.dylib" };
+    };
+
+    it("omits transformersV3 unless asked (sidecar behaviour unchanged)", async () => {
+      const status = await nativeDepsStatus({ depsDir: tmpDeps, importer });
+      expect(status.transformersV3).toBeUndefined();
+      expect(status.hint).toBeNull();
+    });
+
+    it("reports transformersV3 when asked, without changing the hint", async () => {
+      const status = await nativeDepsStatus({
+        depsDir: tmpDeps,
+        importer,
+        includeV3: true,
+      });
+      expect(status.transformersV3).toBe(false);
+      expect(status.hint).toBeNull();
+    });
+  });
+
+  describe("compile externals", () => {
+    // Every module resolved at runtime by this file must be --external in
+    // EVERY `bun build --compile` — otherwise bun tries to bundle it and the
+    // native .node/.dylib breaks inside the binary.
+    const root = join(import.meta.dir, "..", "..");
+    const REQUIRED = [
+      "@xenova/transformers",
+      "@huggingface/transformers",
+      "sqlite-vec",
+    ];
+    const sources: Record<string, string> = {
+      "package.json build:cli": (
+        JSON.parse(readFileSync(join(root, "package.json"), "utf-8")) as {
+          scripts: Record<string, string>;
+        }
+      ).scripts["build:cli"]!,
+      "scripts/release-build.mjs": readFileSync(
+        join(root, "scripts", "release-build.mjs"),
+        "utf-8",
+      ),
+      "scripts/pre-release.mjs": readFileSync(
+        join(root, "scripts", "pre-release.mjs"),
+        "utf-8",
+      ),
+    };
+
+    for (const [where, text] of Object.entries(sources)) {
+      it(`${where} externalizes every runtime-resolved native dep`, () => {
+        const missing = REQUIRED.filter(
+          (dep) => !text.includes(`--external ${dep}`),
+        );
+        expect(missing).toEqual([]);
+      });
+    }
+
+    it("pins @huggingface/transformers exactly (spike-verified 3.8.1)", () => {
+      const pkg = JSON.parse(
+        readFileSync(join(root, "package.json"), "utf-8"),
+      ) as { dependencies: Record<string, string> };
+      expect(pkg.dependencies["@huggingface/transformers"]).toBe("3.8.1");
+      expect(pkg.dependencies["@xenova/transformers"]).toBeDefined();
     });
   });
 });

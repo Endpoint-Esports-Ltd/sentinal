@@ -36,12 +36,13 @@
     "registry": "https://npm.cloud.endpoint.gg/"
   },
   "scripts": {
+    "eval:retrieval": "bun tests/eval/run.ts",
     "build:claude": "tsc -p targets/claude-code/tsconfig.json",
     "build:claude:watch": "tsc -p targets/claude-code/tsconfig.json --watch",
     "build:opencode": "node scripts/build-opencode.mjs \"$(node -p \"require('./package.json').version\")\"",
     "deploy:opencode": "bun run build:opencode && cp targets/opencode/dist/sentinal.mjs ~/.config/opencode/plugins/sentinal.mjs && mkdir -p ~/.config/opencode/plugins/sentinal && cp targets/opencode/dist/sentinal-v2/index.js targets/opencode/dist/sentinal-v2/package.json ~/.config/opencode/plugins/sentinal/",
     "embed-assets": "bun run build:opencode && bun scripts/embed-assets.mjs",
-    "build:cli": "bun run embed-assets && bun build --compile src/cli/index.ts --outfile dist/sentinal --external @xenova/transformers --external sqlite-vec --define __SENTINAL_VERSION__=\"'$(node -p \"require('./package.json').version\")'\"",
+    "build:cli": "bun run embed-assets && bun build --compile src/cli/index.ts --outfile dist/sentinal --external @xenova/transformers --external @huggingface/transformers --external sqlite-vec --define __SENTINAL_VERSION__=\"'$(node -p \"require('./package.json').version\")'\"",
     "build:all": "bun run build:claude && bun run build:opencode",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
@@ -74,6 +75,7 @@
   ],
   "type": "module",
   "dependencies": {
+    "@huggingface/transformers": "3.8.1",
     "@modelcontextprotocol/sdk": "1.27.1",
     "@xenova/transformers": "^2.17.2",
     "commander": "^14.0.3",

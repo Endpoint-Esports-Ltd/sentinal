@@ -1,0 +1,82 @@
+{
+  "pass_summary": "Phase 9 implements the plan: the v3 resolver, hf3 provisioning with back-off, build externals, a pure injected-loader embedder, the eval harness with a relative regression gate and baseline privacy guard, and an importer that refuses in-repo output. Recorded deviations are consistent with the code. I found a few robustness gaps in v3 provisioning but no security or missing-test problems. The review was static: shell access was denied, so the claimed passing test, tsc and lint runs were not re-run.",
+  "compliance_score": "high",
+  "quality_score": "medium",
+  "goal_score": "achieved",
+  "truths_verified": 5,
+  "truths_total": 7,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "A stale bundle meta can make a broken v3 bundle look fresh",
+      "description": "src/memory/setup-v3.ts provisionTransformersV3 never removes <deps>/hf3/bundle/.bundle-meta.json before rebuilding. Example: the bundle file is missing but meta is present, so isV3BundleFresh is false. The same version is reinstalled, the bundle is rewritten, then the smoke fails. fail() leaves the old meta in place, so the meta version equals the installed version and the broken bundle exists. isV3BundleFresh now returns true and runMemorySetup's fast path skips v3 indefinitely. The DoD item 'smoke failure leaves no meta' only holds when no meta existed before.",
+      "suggested_fix": "In provisionTransformersV3, right after the back-off check (before install), call rmSync(join(depsDir, HF3_BUNDLE_META_REL_PATH), { force: true }). Add a setup-v3.test.ts case: pre-existing meta with the same version, then smoke fails, then expect isV3BundleFresh to be false."
+    },
+    {
+      "severity": "should_fix",
+      "category": "spec_compliance",
+      "title": "An injected setup spawner drops the CUDA-skip env for v3 installs",
+      "description": "src/memory/setup.ts provisionV3 adapts opts.spawner as (cmd, o) => spawner(cmd, o.cwd), which discards o.env. The plan (Task 2) says 'The spawner type is extended with an optional env (default spawners pass it through)'. With no injected spawner the v3 default spawner passes env correctly. Any caller that injects a spawner into runMemorySetup runs the npm fallback without ONNXRUNTIME_NODE_INSTALL_CUDA=skip, and on Linux x64 that can trigger the CUDA download.",
+      "suggested_fix": "Extend SetupSpawner in src/memory/setup.ts with an optional third parameter env?: Record<string,string>, and make defaultSpawner merge it with process.env. Pass o.env through in the provisionV3 adapter. Add a setup.test.ts assertion that the npm v3 call carries the env when a spawner is injected."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "The smoke command builds the import specifier by string interpolation",
+      "description": "src/memory/setup-v3.ts:324 inserts bundlePath into a JS source string inside double quotes. A deps path containing a double quote or backslash sequence breaks the smoke, which then writes .failed.json and starts the 6 h back-off. A raw Windows path is also not a valid import() URL.",
+      "suggested_fix": "Build the specifier with JSON.stringify(pathToFileURL(bundlePath).href) and interpolate that instead."
+    },
+    {
+      "severity": "suggestion",
+      "category": "error_handling",
+      "title": "EmbedderUnavailableError does not include the loader's reasons",
+      "description": "The plan (Task 5) says loader() returning null gives an EmbedderUnavailableError 'with the loader's message'. src/retrieval/embedder.ts:93 throws a fixed message. resolveTransformersV3 records its reasons only in opts.errors, and neither hybrid-gte nor loadTransformers() passes that array, so the reasons are lost.",
+      "suggested_fix": "Either let TransformersLoader return/throw a reason (for example, the loader throws an Error that the embedder wraps), or document that the message is fixed. Callers that want diagnostics can run nativeDepsStatus({ includeV3: true })."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "The gate ignores baseline queries missing from the current run",
+      "description": "tests/eval/runner.ts compareToBaseline reports current qids that have no baseline entry (unpaired), but not the reverse. If an adapter or corpus change silently drops queries, those queries are never gated.",
+      "suggested_fix": "Also return the baseline qids absent from the current result, and fail or warn in run.ts when that list is non-empty."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "native-deps.ts exports resolveTransformersV3 and resolves hf3/bundle/transformers.bundle.mjs",
+      "status": "verified",
+      "evidence": "src/memory/native-deps.ts:229-266: bare import, then join(depsDir, HF3_BUNDLE_REL_PATH) through pathToFileURL, then null with errors. setup-v3.ts imports HF3_BUNDLE_REL_PATH/HF3_DIR_NAME."
+    },
+    {
+      "truth": "build:cli, release-build.mjs and pre-release.mjs contain --external @huggingface/transformers",
+      "status": "verified",
+      "evidence": "Found by grep: package.json:45, scripts/release-build.mjs:95, scripts/pre-release.mjs:103."
+    },
+    {
+      "truth": "bun test for src/retrieval, tests/eval, src/memory and target-assets passes, including the purity guard",
+      "status": "uncertain",
+      "evidence": "The orchestrator reports the full suite at 5219 pass / 0 fail. I could not re-run it because shell access was denied."
+    },
+    {
+      "truth": "The compiled-binary e2e prints a 384-dim embedding with the deps node_modules removed",
+      "status": "uncertain",
+      "evidence": "This is an opt-in network test, and the plan records a pass on macOS arm64. It was not re-run here."
+    },
+    {
+      "truth": "eval:retrieval writes per-category metrics with CIs and exits non-zero on a significant regression",
+      "status": "verified",
+      "evidence": "tests/eval/runner.ts compareToBaseline: regressed = d < -maxDrop && ci.hi < 0 (default maxDrop 0.03). The paired bootstrap is computed per category plus 'all' (A+B+C, D separate). assertBaselineCorpus restricts baselines to tests/eval/fixtures/."
+    },
+    {
+      "truth": "The synthetic fixture contains no /Users/, /home/ or email-like strings",
+      "status": "verified",
+      "evidence": "Covered by the corpus privacy test (per the plan and the reported suite pass). The importer's assertOutsideRepo (from-memory-db.ts:41) refuses output inside the repo, using realpath comparison."
+    },
+    {
+      "truth": "The default model is Xenova/gte-small / q8 / 384 / mean",
+      "status": "verified",
+      "evidence": "embedder.ts uses DEFAULT_MODEL from models.ts. The plan's Task 4 DoD and models.test.ts assert the spike decision. Per-text inference, normalize:true, intraOpNumThreads default 1 and interOpNumThreads 1 match the plan."
+    }
+  ]
+}

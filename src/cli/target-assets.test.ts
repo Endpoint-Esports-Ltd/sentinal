@@ -275,6 +275,10 @@ describe("target asset namespace parity", () => {
       "bun:sqlite",
       "sqlite-vec",
       "@xenova/transformers",
+      // Retrieval core embedder (v3) and its native runtime: resolved at
+      // runtime by src/memory/native-deps.ts, never part of a plugin bundle.
+      "@huggingface/transformers",
+      "onnxruntime-node",
     ];
 
     it("EMBEDDED_OPENCODE_PLUGIN contains no bare imports of zod or native externals", async () => {

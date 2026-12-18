@@ -1,0 +1,63 @@
+{
+  "review_summary": "The plan covers every function in the master's Retrieval core API, stays inside Phase 9's file ownership, and turns the loading spike into concrete design. Four gaps need fixing before approval: compiled binaries would install an unpinned (latest) v3, a private-corpus run could write private data into the committed baselines directory, the core's transformers module type lives in src/memory (which the purity guard forbids), and a permanently failing v3 install would defeat setup's fast no-op path.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "untested_assumption",
+      "title": "Compiled binaries install an unpinned (latest) @huggingface/transformers",
+      "description": "Task 2 says 'readPinnedVersions() gains transformersV3 (from dependencies[\"@huggingface/transformers\"])'. But readPinnedVersions (src/memory/setup.ts:64-77) reads ../../package.json and returns null inside a compiled binary ('install then falls back to latest'). The real user path, `sentinal memory setup` from the installed binary, would therefore run `bun add @huggingface/transformers` with no version and get whatever is latest, possibly a v4 with a different dist entry, onnxruntime layout or sharp handling. Every spike finding (dist/transformers.node.mjs, napi-v3 bin path, truthy sharp stub, onnxruntime 1.21) is tied to 3.8.x. package.json also uses a caret ('^3.8.1').",
+      "suggested_fix": "Add a hardcoded fallback constant (e.g. TRANSFORMERS_V3_VERSION = \"3.8.1\") in setup-v3.ts, used when package.json is unreadable, or bake it with --define at build time. Pin it exactly ('3.8.1', not '^3.8.1') for the hf3 install. Add a test: when readPinnedVersions returns null, the spawned command still contains @huggingface/transformers@3.8.1."
+    },
+    {
+      "severity": "must_fix",
+      "category": "requirement_coverage",
+      "title": "--update-baseline can write private-corpus data into the committed baselines directory",
+      "description": "User constraint: 'never commit private memory content'. Task 11's from-memory-db.ts refuses an --out inside the repo, but Task 10's runner writes `tests/eval/baselines/<corpus>.<adapter>.json` (per-query metrics) for any --corpus on --update-baseline. Per-query records usually carry the query text or ids, and tests/eval/baselines/ is committed. Running it on an imported private corpus would put private queries into a tracked path. tests/eval/out/ is gitignored, but baselines are not.",
+      "suggested_fix": "In run.ts, refuse --update-baseline (and baseline paths inside the repo) unless the corpus file lives under tests/eval/fixtures/. Private corpora write baselines next to the corpus, outside the repo. Store only query ids + metrics in baselines, never query text. Add a runner test for the refusal."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "The embedder's transformers module type is defined in src/memory, which the purity guard forbids",
+      "description": "Task 1 defines `TransformersV3Module` in src/memory/native-deps.ts. Task 5's createEmbedder needs that shape for `loader()`. Task 9's purity guard fails on any src/memory import except sanitize.ts and dedupe-signature.ts. The guard also forbids `@huggingface/transformers` static imports, and the plan doesn't say whether `import type` counts. The implementer will either break purity or duplicate the type.",
+      "suggested_fix": "Define the structural `TransformersV3Module` (pipeline, env, tokenizer surface used by chunking) in src/retrieval/types.ts. native-deps.ts imports it from there, since memory→retrieval is the allowed direction. State explicitly that the guard treats `import type` from @huggingface/transformers as forbidden too, or as allowed."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "A v3 install that keeps failing makes every setup and self-heal re-run the network install",
+      "description": "Task 2: 'fast path requires v2 fresh and v3 fresh; when only v3 is stale it provisions v3 alone'. setup.ts:209-216 says the fast path exists because 'auto-setup runs on every install/update, so the common case must cost milliseconds', and the sidecar self-heals through it. Offline users, or platforms where the v3 install or bundling fails, would pay a bun/npm install attempt (seconds to minutes, holding the lock) on every run, even though v3 is 'optional' in this phase.",
+      "suggested_fix": "Record a failure marker (e.g. hf3/.failed with version + timestamp) and skip v3 re-provisioning for a backoff window (e.g. 24 h) unless `sentinal memory setup` is run explicitly or the pinned version changes. Alternatively, only provision v3 from the explicit CLI path until Phase 10. Add a test that a recent failure marker keeps the fast path."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "embedDocuments return shape and buildSessionContext signature differ from the master contract and aren't fed back",
+      "description": "The master contract says `embedDocuments(texts)` and `buildSessionContext({core, recent, hybrid, entityHits}, budget)`. The plan returns Float32Array[][] (chunks per document) and takes an options object `{budgetTokens, diversify, lambda, vectors?, maxItems}`. These are listed only as an Assumption. Phases 2 and 10 are planned in parallel or later from the master text, and a mismatch shows up only at integration.",
+      "suggested_fix": "Add a DoD item: after approval, update the master plan's 'Retrieval core API' bullet with the exact signatures (embedDocuments → Float32Array[][], ≤ maxChunks; buildSessionContext options object). Alternatively, accept a bare number as `budget` for contract compatibility. Also export a `maxPool(scores)` helper so both consumers pool chunks the same way."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Freshness formula leaves the use bonus's place unclear",
+      "description": "Task 8: 'score * (1 + maxRecencyBoost * recencyFactor) * max(minMultiplier, quality * decay * validity)' followed by '+use bonus min(0.2, 0.05·log2(1+useCount))'. It doesn't say whether the bonus is added to the quality term, to the multiplier, or to the final score. Adding it to an RRF score of about 0.02 would dominate ranking completely. qualityScore is optional in RetrievalObservation, and its default isn't stated either.",
+      "suggested_fix": "Write the full formula, e.g. `mult = max(0.1, (quality ?? 1) * decay * validity * (1 + useBonus))`, and give the default for a missing qualityScore. Add a test showing that the use bonus can never reorder two items whose RRF scores differ by more than a stated margin."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "Worker loaderModule file URL in compiled binaries",
+      "description": "Task 6 passes `loaderModule` as a file URL that the Worker dynamically imports. Inside a compiled binary, the sidecar's or server's real loader lives in $bunfs, not on disk. The plan defers compiled Worker wiring to Phase 2 but doesn't flag that this design may need an entrypoint, not a URL.",
+      "suggested_fix": "Note in Out of Scope/Risks that Phase 2 must verify loaderModule resolution under `bun build --compile` (likely as an extra entrypoint), so the contract is not taken as proven."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "build-opencode.mjs EXTERNALS left unchanged — state why",
+      "description": "scripts/build-opencode.mjs:59 externalizes @xenova/transformers but is not Phase 9-owned. The plan correctly forbids @huggingface/transformers in both OpenCode bundles through the guard, but doesn't say that the plugin never imports the retrieval embedder. If a later phase imports src/retrieval/embedder from the plugin path, the guard fails with no externals entry to fall back on.",
+      "suggested_fix": "Add a note: the OpenCode bundles must not reach src/retrieval/embedder*.ts (the injected loader keeps the import out). The bundle guard is the enforcement."
+    }
+  ]
+}

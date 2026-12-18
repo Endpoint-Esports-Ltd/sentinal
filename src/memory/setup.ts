@@ -21,15 +21,32 @@ import type { NativeDepsStatus, ResolveOptions } from "./native-deps.js";
 import { loadCustomSqlite } from "./vector-store.js";
 import { buildTransformersBundle, isBundleFresh } from "./setup-bundle.js";
 import type { BundleBuildOptions, BundleBuildResult } from "./setup-bundle.js";
+import {
+  TRANSFORMERS_V3_VERSION,
+  isV3BundleFresh,
+  provisionTransformersV3,
+  runV3Step,
+  v3BackoffRemaining,
+} from "./setup-v3.js";
+import type { ProvisionV3Options, ProvisionV3Result } from "./setup-v3.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-/** Runs a command, returns its exit code. Throws on spawn failure (ENOENT). */
-export type SetupSpawner = (cmd: string[], cwd: string) => number;
+/**
+ * Runs a command, returns its exit code. Throws on spawn failure (ENOENT).
+ * `env` holds extra variables merged over process.env (v3's CUDA skip).
+ */
+export type SetupSpawner = (
+  cmd: string[],
+  cwd: string,
+  env?: Record<string, string>,
+) => number;
 
 export interface PinnedVersions {
   sqliteVec: string | null;
   transformers: string | null;
+  /** `@huggingface/transformers` (retrieval core); never null — pinned fallback. */
+  transformersV3: string;
 }
 
 export interface MemorySetupOptions {
@@ -47,6 +64,15 @@ export interface MemorySetupOptions {
   bundleBuilder?: (opts: BundleBuildOptions) => Promise<BundleBuildResult>;
   /** Injectable bundle freshness check for tests. Default: isBundleFresh. */
   bundleFreshFn?: (depsDir: string) => boolean;
+  /**
+   * True when v3 needs no work (bundle fresh, or a failed attempt is still
+   * backing off). Default: isV3BundleFresh || v3BackoffRemaining.
+   */
+  v3SatisfiedFn?: (depsDir: string) => boolean;
+  /** Injectable v3 provisioner for tests. Default: provisionTransformersV3. */
+  v3Provisioner?: (opts: ProvisionV3Options) => Promise<ProvisionV3Result>;
+  /** Ignore the v3 failure back-off (explicit user runs). */
+  forceV3?: boolean;
 }
 
 export interface MemorySetupResult {
@@ -71,9 +97,17 @@ export function readPinnedVersions(): PinnedVersions {
     return {
       sqliteVec: pkg.dependencies?.["sqlite-vec"] ?? null,
       transformers: pkg.dependencies?.["@xenova/transformers"] ?? null,
+      transformersV3:
+        pkg.dependencies?.["@huggingface/transformers"] ??
+        TRANSFORMERS_V3_VERSION,
     };
   } catch {
-    return { sqliteVec: null, transformers: null };
+    // Compiled binary: never install an unpinned v3.
+    return {
+      sqliteVec: null,
+      transformers: null,
+      transformersV3: TRANSFORMERS_V3_VERSION,
+    };
   }
 }
 
@@ -84,8 +118,16 @@ function pinned(name: string, version: string | null): string {
 // ─── Spawning ────────────────────────────────────────────────────────────────
 
 /** Default spawner: run synchronously with inherited stdio. */
-function defaultSpawner(cmd: string[], cwd: string): number {
-  const result = spawnSync(cmd[0]!, cmd.slice(1), { stdio: "inherit", cwd });
+function defaultSpawner(
+  cmd: string[],
+  cwd: string,
+  env?: Record<string, string>,
+): number {
+  const result = spawnSync(cmd[0]!, cmd.slice(1), {
+    stdio: "inherit",
+    cwd,
+    env: env ? { ...process.env, ...env } : process.env,
+  });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }
@@ -200,6 +242,12 @@ export async function runMemorySetup(
   const sqliteLoader = opts.sqliteLoader ?? loadCustomSqlite;
   const bundleBuilder = opts.bundleBuilder ?? buildTransformersBundle;
   const bundleFreshFn = opts.bundleFreshFn ?? isBundleFresh;
+  const v3SatisfiedFn =
+    opts.v3SatisfiedFn ??
+    ((dir: string) =>
+      isV3BundleFresh(dir) ||
+      (!opts.forceV3 && v3BackoffRemaining(dir, Date.now()) !== null));
+  const v3Provisioner = opts.v3Provisioner ?? provisionTransformersV3;
 
   const lines: string[] = ["Memory Setup", "============", ""];
   lines.push(`Deps dir: ${depsDir}`);
@@ -210,7 +258,10 @@ export async function runMemorySetup(
   // installed version — auto-setup runs on every install/update, so the
   // common case must cost milliseconds.
   const preStatus = await statusFn({ depsDir });
-  if (preStatus.transformers && preStatus.sqliteVec && bundleFreshFn(depsDir)) {
+  const v2Fresh =
+    preStatus.transformers && preStatus.sqliteVec && bundleFreshFn(depsDir);
+  const v3Satisfied = v3SatisfiedFn(depsDir);
+  if (v2Fresh && v3Satisfied) {
     lines.push("", "Already provisioned — nothing to do.");
     return { ok: true, report: lines.join("\n") };
   }
@@ -222,9 +273,31 @@ export async function runMemorySetup(
     return { ok: false, report: lines.join("\n") };
   }
   try {
-    return await provision();
+    if (v2Fresh) {
+      // Only v3 is stale: never re-run the v2 install.
+      await provisionV3();
+      return { ok: true, report: lines.join("\n") };
+    }
+    const result = await provision();
+    if (!v3Satisfied) {
+      await provisionV3();
+      return { ...result, report: lines.join("\n") };
+    }
+    return result;
   } finally {
     releaseLock(depsDir);
+  }
+
+  async function provisionV3(): Promise<void> {
+    const spawner = opts.spawner;
+    lines.push(
+      ...(await runV3Step(v3Provisioner, {
+        depsDir,
+        force: opts.forceV3,
+        version: readPinnedVersions().transformersV3,
+        ...(spawner ? { spawner: (cmd, o) => spawner(cmd, o.cwd, o.env) } : {}),
+      })),
+    );
   }
 
   async function provision(): Promise<MemorySetupResult> {
