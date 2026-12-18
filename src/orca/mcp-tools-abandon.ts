@@ -24,6 +24,7 @@ import { err, mutate, type Failure } from "./dispatch-start.js";
 import {
   coordinatorDeps,
   coordinatorHandleField,
+  handleArg,
   orcaFailure,
   orcaResponse,
   type OrcaToolsDeps,
@@ -94,7 +95,7 @@ export function registerOrcaAbandonTool(
         TITLE,
         [
           `- Abandoned ${args.dispatch_id} (${r.result?.state ?? "?"}; processes and files untouched).`,
-          `- Next: orca_start({ task_id, worktree, agent, retry_of: "${args.dispatch_id}" }) starts a replacement with a fresh capability. The old terminal is retained by Orca; it is not closed.`,
+          `- Next: orca_start({ task_id, worktree, agent, retry_of: "${args.dispatch_id}"${handleArg(args.coordinator_handle)} }) starts a replacement with a fresh capability. The old terminal is retained by Orca; it is not closed.`,
         ],
         {
           ok: true,

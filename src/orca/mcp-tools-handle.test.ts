@@ -355,3 +355,110 @@ describe("without coordinator_handle (Claude Code, OpenCode 1) — preserved", (
     expect(s.data.detection.handleMismatch).toBe(false);
   });
 });
+
+// Follow-up to issue #20: every "Next:" hint a tool prints must carry the
+// caller's handle, or an agent copying the hint calls the next tool as the
+// MCP server's (stale) terminal — and `orca_rebind` would rebind the Run there.
+describe("hints carry coordinator_handle (issue #20 follow-up)", () => {
+  const H = `coordinator_handle: "${ME}"`;
+  const fenced: OrcaRunOutput = out(
+    JSON.stringify({
+      id: "x",
+      ok: false,
+      error: {
+        code: "consumer_fenced",
+        message: `This caller is not bound to Run ${RUN}`,
+      },
+    }),
+    1,
+  );
+
+  function withCheck(
+    reply: OrcaRunOutput,
+    serverEnv = { ORCA_TERMINAL_HANDLE: STALE },
+  ) {
+    const orca = fakeOrca(serverEnv);
+    const runner: OrcaRunner = async (args, opts) =>
+      args[1] === "check" && !args.includes("--ack")
+        ? reply
+        : orca.runner(args, opts);
+    return capture({ runner, env: serverEnv });
+  }
+
+  it("orca_wait's fenced hint rebinds as the caller", async () => {
+    const { call } = withCheck(fenced);
+    const r = await call("orca_wait", {
+      run_id: RUN,
+      timeout_ms: 1000,
+      coordinator_handle: ME,
+    });
+    expect(r.data.error.code).toBe("consumer_fenced");
+    expect(r.text).toContain(`orca_rebind({ run_id: "${RUN}", ${H} })`);
+  });
+
+  it("orca_wait fenced WITHOUT a handle says to retry with your own handle before any rebind", async () => {
+    const { call } = withCheck(fenced);
+    const r = await call("orca_wait", { run_id: RUN, timeout_ms: 1000 });
+    expect(r.text).toContain(STALE);
+    expect(r.text).toContain("$ORCA_TERMINAL_HANDLE");
+    expect(r.text).toMatch(/retry orca_wait with coordinator_handle/i);
+    expect(r.text).not.toContain("orca_rebind({ run_id })");
+  });
+
+  it("orca_wait's ack hint carries the handle", async () => {
+    const { call } = withCheck(out(fixture("check-worker-done.json")));
+    const r = await call("orca_wait", {
+      run_id: RUN,
+      timeout_ms: 1000,
+      coordinator_handle: ME,
+    });
+    expect(r.text).toMatch(
+      /orca_ack\([^)]*coordinator_handle: "term_coordinator-me"/,
+    );
+  });
+
+  it("orca_dispatch's next step carries the handle", async () => {
+    const { call } = setup();
+    const r = await call("orca_dispatch", {
+      objective: "w",
+      agent: "opencode",
+      coordinator_handle: ME,
+      tasks: [{ key: "a", title: "A", spec: "do A", worktree: "current" }],
+    });
+    expect(r.data.tasks[0].next).toContain(H);
+  });
+
+  it("orca_start's next step carries the handle", async () => {
+    const { call } = setup();
+    const r = await call("orca_start", {
+      task_id: "task_x",
+      worktree: "current",
+      agent: "claude",
+      coordinator_handle: ME,
+    });
+    expect(r.text).toMatch(
+      /Next: orca_wait\([^)]*coordinator_handle: "term_coordinator-me"/,
+    );
+  });
+
+  it("orca_abandon's next step carries the handle", async () => {
+    const { call } = setup();
+    const r = await call("orca_abandon", {
+      dispatch_id: DISPATCH,
+      coordinator_handle: ME,
+    });
+    expect(r.text).toMatch(
+      /Next: orca_start\(\{[^}]*coordinator_handle: "term_coordinator-me"/,
+    );
+  });
+
+  it("without a handle the hints are unchanged (no coordinator_handle)", async () => {
+    const { call } = setup({ ORCA_TERMINAL_HANDLE: STALE });
+    const r = await call("orca_dispatch", {
+      objective: "w",
+      agent: "opencode",
+      tasks: [{ key: "a", title: "A", spec: "do A", worktree: "current" }],
+    });
+    expect(r.data.tasks[0].next).not.toContain("coordinator_handle");
+  });
+});

@@ -30,6 +30,7 @@ import { startTask, type StartTaskResult } from "./dispatch.js";
 import {
   coordinatorDeps,
   coordinatorHandleField,
+  handleArg,
   orcaFailure,
   orcaResponse,
   type OrcaToolState,
@@ -69,6 +70,7 @@ function formatStart(
   requestId: string,
   taskId: string,
   retryOf?: string,
+  handle?: string,
 ) {
   switch (r.status) {
     case "started":
@@ -90,7 +92,7 @@ function formatStart(
               ]
             : []),
           ...(r.deliveryConfirmed || r.prewarm ? [] : [UNCONFIRMED]),
-          "- Next: orca_wait(run_id) until its worker_done arrives.",
+          `- Next: orca_wait({ run_id${handleArg(handle)} }) until its worker_done arrives.`,
         ],
         {
           ok: true,
@@ -238,7 +240,13 @@ export function registerOrcaStartTool(
       const done = state.finishedStarts.get(requestId);
       if (done) {
         state.finishedStarts.delete(requestId);
-        return formatStart(done, requestId, args.task_id, args.retry_of);
+        return formatStart(
+          done,
+          requestId,
+          args.task_id,
+          args.retry_of,
+          args.coordinator_handle,
+        );
       }
       // A request id this process is not running and never finished: a
       // replay after a restart (pre-warm then asks request-show instead).
@@ -305,7 +313,13 @@ export function registerOrcaStartTool(
         if (r === "pending")
           return pending(requestId, args.task_id, args.retry_of);
         state.finishedStarts.delete(requestId);
-        const res = formatStart(r, requestId, args.task_id, args.retry_of);
+        const res = formatStart(
+          r,
+          requestId,
+          args.task_id,
+          args.retry_of,
+          args.coordinator_handle,
+        );
         return r.status === "started" && r.startPath === "prewarmed"
           ? withAccess(res, launch, args.agent)
           : res;

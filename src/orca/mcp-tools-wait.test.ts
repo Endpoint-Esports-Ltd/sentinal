@@ -335,7 +335,9 @@ describe("orca_wait — heartbeats", () => {
     expect(r.data.messages).toEqual([]);
     expect(r.data.worker_done.length).toBe(1);
     expect(r.data.delivery_id).toBe("delivery_aa54dfdecfad");
-    expect(r.text).toContain("orca_ack(delivery_id=delivery_aa54dfdecfad)");
+    expect(r.text).toContain(
+      'orca_ack({ delivery_id: "delivery_aa54dfdecfad" })',
+    );
     expect(r.text).not.toContain("**heartbeat**");
   });
 
@@ -360,15 +362,20 @@ describe("orca_wait — heartbeats", () => {
     );
   });
 
-  it("hints orca_rebind on consumer_fenced", async () => {
+  // Issue #20 follow-up: without the caller's handle, a bare
+  // orca_rebind({ run_id }) would bind the Run to the MCP server's terminal —
+  // on OpenCode 2 another one. The hint says to retry with your handle first.
+  it("on consumer_fenced without a handle, hints a retry with your own handle before any rebind", async () => {
     const s = checkSeq([fenced]);
     const { call } = capture({ runner: s.runner, env: {} });
     const r = await call("orca_wait", { run_id: "run_hb" });
     expect(r.data.ok).toBe(false);
     expect(r.data.error.code).toBe("consumer_fenced");
+    expect(r.text).toContain("retry orca_wait with coordinator_handle");
     expect(r.text).toContain(
-      "This Run is bound to another coordinator terminal (e.g. after an Orca restart). If that terminal is gone, call orca_rebind({ run_id }) to bind it here.",
+      'orca_rebind({ run_id: "run_hb", coordinator_handle: "<yours>" })',
     );
+    expect(r.text).not.toContain("orca_rebind({ run_id })");
   });
 });
 
