@@ -343,13 +343,29 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - [x] Phase 9: Retrieval core + eval harness (Wave 1)
 - [x] Phase 2: Knowledge protocol + server core (Wave 2)
 - [x] Phase 10: Local retrieval upgrade (Wave 2)
-- [ ] Phase 4: Server: specs, notifications, shared memory + HA (Wave 3)
+- [x] Phase 4: Server: specs, notifications, shared memory + HA (Wave 3)
 - [x] Phase 5: Client remote backend (Wave 3)
 - [ ] Phase 6: Client sync + knowledge CLI (Wave 4)
 - [ ] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
 - [ ] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
 
-**Total Phases:** 10 | **Completed:** 6 | **Remaining:** 4
+**Total Phases:** 10 | **Completed:** 7 | **Remaining:** 3
+
+## Deferred follow-ups
+
+- **Search SLO miss (binding, user decision 2026-12-18: accept and defer).** Phase 4's load suite
+  on a shared laptop failed the search SLOs: 1k p50 ≈ 45 ms (target 30), 10k p95 ≈ 133 ms (80),
+  100k p95 1.2–3.3 s (150). The cause is matching and scoring very common query terms. The targets
+  above are **unchanged**. Follow-up work: common-term pruning (MaxScore-style, or term statistics
+  replacing the per-query `st` count). It needs `src/knowledge/server/search/**`, which no
+  remaining phase owns, so it becomes a follow-up plan after this master. Phase 7 re-measures on
+  dedicated hardware first.
+- **Filtered vector candidates (Phase 4 code review).** The HNSW route takes the top
+  `limit × 4` chunks before the type/author/validity/visibility filters, so a filtered search on a
+  project over 30k rows can return fewer vector candidates than `limit`. Candidate fix: an
+  iterative scan with the filters applied, or an exact fallback when filters are set.
+- **Session recall boundary (Phase 4 eval).** Private session recall: server .884 vs local .916,
+  paired CI [−.092, .000]. Accepted at the boundary; revisit with the session-context work.
 
 ## Out of Scope
 

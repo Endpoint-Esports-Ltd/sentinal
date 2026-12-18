@@ -65,3 +65,10 @@ Wave: 4
   - Per-route stats in `memory_maintain stats` and remote maintenance (decay/prune through the server admin endpoints, `knowledge:admin`).
   - `knowledge push` backfills rows that existed before a project was routed. The sweep only covers rows after the routing watermark.
   - `knowledge login` writes `$SENTINAL_HOME/knowledge-tokens/<name>.json` `{accessToken, expiresAt?}` (mode 0600), which Phase 5's `bearerFor` reads.
+
+- **Carry-overs from Phase 4 (merged `deb942a`; see its Implementation Notes and `src/knowledge/server/HA.md`):**
+  - Sync specs, notifications and shared memory against Phase 4's endpoints, using the schemas in `src/knowledge/protocol/server-{specs,notifications,team,admin}.ts` (now exported from the protocol barrel).
+  - Handle the Phase 4 error codes in `server-errors.ts`. On 503 `WRITE_TIMEOUT`, retry with the **same uid**; a write that did commit replays as 200. On `NOT_CAUGHT_UP`, retry. On `MODEL_NOT_READY`, back off.
+  - Read-your-writes: send `MIN_LSN_HEADER` with the last `LSN_HEADER` value the client saw (`server-team.ts`).
+  - Remote `memory_maintain` and stats go through the server's admin maintain endpoint (`MaintainRequestSchema`, `knowledge:admin`), replacing Phase 5's local skip.
+  - The `knowledge` client CLI never imports or edits `knowledge-server*.ts`; those are the server admin CLI (Phase 4).

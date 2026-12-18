@@ -1,4 +1,4 @@
-# Handoff — Distributed Knowledge Server (after Wave 2)
+# Handoff — Distributed Knowledge Server (after Wave 3)
 
 Updated: 2026-12-18 · Master: `docs/plans/2026-12-18-distributed-knowledge-server.md` · Branch: `distributed-knowledge`
 
@@ -91,3 +91,10 @@ Then:
 ## Wave 3 progress
 
 - Phase 5 merged `3befb99`: V17 outbox and cache, D10 resolution and locate, write-through, SWR context, team visibility, local-mode invariance. Full suite: 5961 pass, 0 fail. Its approved out-of-ownership edits: sidecar server/shutdown/session-routes wiring, `recordUse` in the hook callers, and `SCHEMA_VERSION` 17 in `src/memory/types.ts`.
+- Phase 4 merged `deb942a`. It added server specs, notifications, shared memory, team endpoints, namespaces/aliases/tokens admin CLI, static + OIDC auth, caching, BM25 keyword rank, the k6 load suite, the recall canary and HA guards. The full suite with Postgres had 6167 pass, 0 fail.
+  - Search quality: on the synthetic corpus the server ≥ local on every set. On the private corpus every gap is within its CI; sessions sit at the boundary, CI [−.092, .000].
+  - Search SLOs fail on a shared laptop. User decision: accept and defer. See the master plan's "Deferred follow-ups"; Phase 7 re-measures on dedicated hardware.
+  - Fixed: `POST /observations` hung on a `--role all` replica (a plain pooled `Bun.SQL` query under event-loop stalls). Guards added: `WRITE_TIMEOUT_MS` (503 `WRITE_TIMEOUT`) and a shutdown force-exit.
+  - At merge the coordinator wired `server-*` and `client-config` into `src/knowledge/protocol/index.ts`, and added carry-overs to Phase 6, 7 and 8.
+- Wave 3 is complete. Next: the merged-tree checks, `spec_master_audit`, then Wave 4 (Phases 6 and 7).
+- Lesson: when a worker ends its turn, Orca reloads the shared OpenCode service, which interrupts the coordinator's in-flight tool calls. After a `worker_done`, re-check `worker-show` (release may already be done) and re-ack with an explicit `run_id`.

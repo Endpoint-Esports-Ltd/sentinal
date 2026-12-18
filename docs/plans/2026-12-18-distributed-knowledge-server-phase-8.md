@@ -45,3 +45,5 @@ Wave: 5
   - `docs/knowledge-server.md`: user configuration for Multica-style agent frameworks (env vars, `knowledge.json` servers, discovery, flush on teardown). Include client samples for both setups, one namespace per org and one server per org, matching Phase 7's operator samples.
   - `.sentinal/rules/sentinal-knowledge-server.md`: a developer rule covering the architecture, contracts and gotchas.
   - Updates to `sentinal-mcp-servers.md`, `sentinal-sidecar.md` and `sentinal-project.md` wherever behaviour changed.
+
+- **Carry-overs from Phase 4 (merged `deb942a`):** the outage scenario also covers a write that times out server-side (503 `WRITE_TIMEOUT`) and is retried with the same uid without duplicating. `sentinal-knowledge-server.md` records the `Bun.SQL` rule from HA.md: no plain pooled queries on hot paths (`sql.begin` / `withScope` only).
