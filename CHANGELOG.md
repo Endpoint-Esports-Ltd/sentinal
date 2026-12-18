@@ -1,3 +1,11 @@
+## [1.49.3](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.2...v1.49.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **orca:** tool hints carry the caller's coordinator_handle ([#20](https://github.com/Endpoint-Esports-Ltd/sentinal/issues/20) follow-up) ([75f5944](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/75f5944050a2f64f9a0e87c61542b697e33b0e8a))
+* **sidecar:** a compiled binary autostarts its sidecar from itself; gate D4a on OpenCode 1 ([e4c3bc9](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/e4c3bc93f4320f179e6ea5c7d28ba67b8b140f24))
+
 ## [1.49.2](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.1...v1.49.2) (2026-12-18)
 
 
