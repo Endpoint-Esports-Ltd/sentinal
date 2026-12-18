@@ -15,6 +15,21 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    # Postgres + pgvector for the knowledge server's opt-in *.pg.test.ts files
+    # (SENTINAL_TEST_PG_URL below). The tests create and drop their own
+    # databases and roles, so the superuser is only used by the harness.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +48,8 @@ jobs:
       - run: bun run lint
       - run: bun run format:check
       - run: bun test --timeout 30000
+        env:
+          SENTINAL_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
 
   release:
     name: Release

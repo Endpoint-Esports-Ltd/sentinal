@@ -40,6 +40,7 @@ import { registerStatuslineCommand } from "./commands/statusline.js";
 import { registerUsageCommand } from "./commands/usage.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerProjectCommand } from "./commands/project-id.js";
+import { registerKnowledgeServerCommand } from "./commands/knowledge-server.js";
 
 // ─── Version ─────────────────────────────────────────────────────────────────
 
@@ -172,6 +173,10 @@ registerDoctorCommand(program);
 
 registerProjectCommand(program);
 
+// ─── knowledge-server ──────────────────────────────────────────────────────
+
+registerKnowledgeServerCommand(program, version);
+
 // ─── Update check (non-blocking) ────────────────────────────────────────────
 
 async function maybeCheckForUpdate(): Promise<void> {
@@ -182,6 +187,7 @@ async function maybeCheckForUpdate(): Promise<void> {
     "mcp-server",
     "hook",
     "sidecar",
+    "knowledge-server",
     // memory: `memory setup` must call Database.setCustomSQLite() BEFORE any
     // Database opens — the update check's MemoryStore would poison it.
     "memory",

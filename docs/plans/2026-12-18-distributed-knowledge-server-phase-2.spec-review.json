@@ -1,0 +1,75 @@
+{
+  "pass_summary": "Phase 2 matches the plan, and the three approval conditions are implemented and grep-guarded. 1) sentinal.role is set only in withEmbedScope (tx.ts), and the schema keeps the embed exception off UPDATE/DELETE. 2) There is a Bun.sleep(0) yield between chunks (provider.ts) and between documents (queue.ts), serve has --role all|api|embed (roleFetch limits embed to health routes), and the p99 measured during a 32-doc batch is recorded in deviation 14. 3) pgArray in tx.ts is the only .array( call under src/knowledge/server. This was a static review only: the shell was denied, so no tests (unit or PG) were run and the changed-file list and line counts could not be checked mechanically.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 4,
+  "truths_total": 7,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Test execution not verified by this review",
+      "description": "The shell tool was denied in the review session. Neither `bun test src/knowledge src/cli/commands/knowledge-server` nor the opt-in PG suites (`SENTINAL_TEST_PG_URL=… bun test src/knowledge/server/storage/pg/ src/knowledge/server/http.pg.test.ts`) were run. The 'no files outside the allowed list' constraint (`git diff --name-only 0562843..HEAD`) and the 400-line limit could not be checked mechanically either. Every file spot-checked was inside the allowed directories.",
+      "suggested_fix": "Before VERIFIED, the orchestrator should run the unit suite, the PG suites against the local Docker PG, `git diff --name-only 0562843..HEAD | grep -vE '^(src/knowledge/(protocol|server)/|src/cli/(index.ts|commands/knowledge-server)|\\.github/workflows/release.yml|docs/plans/)'` (expect empty), and a wc -l check of the non-test files."
+    },
+    {
+      "severity": "suggestion",
+      "category": "security",
+      "title": "Startup and queue error messages are not passed through redactSecrets",
+      "description": "src/knowledge/server/serve.ts:96-98 rethrows `cannot reach the database: ${e.message}`. src/knowledge/server/embed/queue.ts:62 and :92 log raw error messages. app.ts redacts request errors (deviation 11), but these paths do not. A driver connection error could include the host or user from DATABASE_URL. The plan's constraint is that DB URLs are never logged.",
+      "suggested_fix": "Wrap these messages with the same redactSecrets helper app.ts uses, or strip anything matching a postgres:// URL, in serve.ts and embed/queue.ts."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "Per-task DoD checkboxes left unchecked while Status is COMPLETE",
+      "description": "Every task's Definition of Done list in the plan still shows `- [ ]`, while Progress Tracking shows 10/10 done and Status is COMPLETE.",
+      "suggested_fix": "Tick the DoD items that verification confirms, or note which ones were checked manually (for example the compiled `dist/sentinal knowledge-server --help` check in Task 9)."
+    },
+    {
+      "severity": "suggestion",
+      "category": "risk_mitigation",
+      "title": "Measured --role all p99 (200–244 ms) is ~10x baseline; make sure Phase 4 picks it up",
+      "description": "Deviation 14 records the condition-2 measurement and gives sound guidance (split api/embed replicas). The number is well above the 22–25 ms baseline because one ~510-token chunk is ~180 ms of synchronous ONNX on the main thread. Under --role all, the yield cannot shrink a gap below one chunk.",
+      "suggested_fix": "Make sure the master plan or Phase 4 stub references deviation 14 as an SLO input. Consider the intra-op-threads knob (measured 99 ms gap at 2 threads) as a Phase 4 config option."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "KnowledgeStorage: every method's first parameter is a scope, and only embed/queue.ts constructs queue/job scopes",
+      "status": "uncertain",
+      "evidence": "The guards.test.ts grep guard ('should build queue and job scopes only in the embed queue') exists. storage/types.ts and the scope-less-call test were not read or run."
+    },
+    {
+      "truth": "PG storage suite passes, including the unset-tenant, owner-bypass, private-invisible-to-admin and cross-tenant tests",
+      "status": "uncertain",
+      "evidence": "migrate.pg.test.ts covers unset tenant and owner bypass, role=embed with the wrong tenant or no tenant (lines 134-139), and app-role membership in the owner role (lines 180-188). The tests were not run because the shell was denied."
+    },
+    {
+      "truth": "Unknown project and unreadable-namespace project return a byte-identical 404 PROJECT_NOT_FOUND",
+      "status": "uncertain",
+      "evidence": "Implemented through project-access.ts per the plan. The route test was not inspected or run."
+    },
+    {
+      "truth": "session-context ETag has the form W/\"gen-<n>-<hex>-<yyyymmdd>\", with 304 on a match",
+      "status": "verified",
+      "evidence": "session-context.ts:80 returns `W/\"gen-${generation}-${hash}-${day}\"`."
+    },
+    {
+      "truth": "import-graph test fails if bun:sqlite is reachable from the server",
+      "status": "verified",
+      "evidence": "import-graph.test.ts has a planted-fixture test (lines 25-48) and checks the real entry points (lines 54-62)."
+    },
+    {
+      "truth": "knowledge-server --help lists serve and migrate, driven by KNOWLEDGE_SERVER_SUBCOMMANDS",
+      "status": "verified",
+      "evidence": "knowledge-server.ts iterates KNOWLEDGE_SERVER_SUBCOMMANDS. cli/index.ts:43 and :178 register it. The tests assert the names match the list."
+    },
+    {
+      "truth": "release.yml has a pgvector service and sets SENTINAL_TEST_PG_URL",
+      "status": "verified",
+      "evidence": "release.yml:23 has image pgvector/pgvector:pg17, and :52 sets SENTINAL_TEST_PG_URL."
+    }
+  ]
+}
