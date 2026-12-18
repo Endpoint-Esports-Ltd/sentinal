@@ -132,12 +132,24 @@ export async function autoStartDashboard(
 
 /**
  * Find the sentinal CLI as a spawn-ready command array.
- * Compiled binary: ["/path/to/sentinal"]
+ * Installed binary: ["$SENTINAL_HOME/bin/sentinal"]
+ * Running as a compiled binary (argv[1] in Bun's `/$bunfs/`): [execPath]
  * Source/dev mode: ["bun", "/path/to/src/cli/index.ts"]
+ *
+ * The compiled case matters outside an install (a downloaded release, the
+ * pre-release gate's sandbox, a dev `dist/` build): `__dirname` is baked in
+ * at BUILD time, so the source fallback named a path on the build machine —
+ * missing for CI binaries (no sidecar autostart), the repo's own source for
+ * local builds. Same convention as `sidecar restart` and `serve`.
  */
-export function findSentinalCmd(): string[] | null {
+export function findSentinalCmd(
+  opts: { argv1?: string; execPath?: string } = {},
+): string[] | null {
   const binPath = join(getSentinalHome(), "bin", "sentinal");
   if (existsSync(binPath)) return [binPath];
+
+  const argv1 = opts.argv1 ?? process.argv[1] ?? "";
+  if (argv1.startsWith("/$bunfs/")) return [opts.execPath ?? process.execPath];
 
   // Fallback to src CLI (development mode — needs bun to run .ts)
   try {
