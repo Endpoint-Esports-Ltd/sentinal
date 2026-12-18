@@ -27,6 +27,7 @@ import type {
 } from "../protocol/index.js";
 import type { Core, RouteCtx } from "./backend.js";
 import { contextKey, type CachedRow } from "./cache.js";
+import { recordRemoteUse, withSharedMemory } from "./backend-team.js";
 import { isHandle } from "./handles.js";
 import type { OutboxRow } from "./outbox.js";
 
@@ -37,6 +38,15 @@ export type RoutedSearchResult = SearchResult & {
   remote?: true;
   pending?: true;
 };
+
+export interface SearchOptions {
+  type?: ObservationType;
+  limit?: number;
+  /** Server-side author filter (Phase 6). */
+  author?: string;
+  /** Mark the hits used on the server, in the background (Deviation 7). */
+  recordUse?: boolean;
+}
 
 const SEARCH_TIMEOUT_MS = 300;
 const CONTEXT_TIMEOUT_MS = 2000;
@@ -122,7 +132,7 @@ export async function searchRemote(
   core: Core,
   r: RouteCtx,
   query: string,
-  opts: { type?: ObservationType; limit?: number } = {},
+  opts: SearchOptions = {},
 ): Promise<RoutedSearchResult[]> {
   const limit = opts.limit ?? 20;
   if (query.trim() !== "") {
@@ -133,14 +143,24 @@ export async function searchRemote(
           query: query.slice(0, 2000),
           limit: Math.min(50, Math.max(1, limit)),
           ...(opts.type ? { types: [opts.type] } : {}),
+          ...(opts.author ? { author: opts.author.slice(0, 500) } : {}),
         },
         { timeoutMs: SEARCH_TIMEOUT_MS, retries: 0 },
       );
       core.cache.putRows(r.scope, r.projectId, res.results);
+      if (opts.recordUse) {
+        recordRemoteUse(
+          core,
+          r,
+          res.results.slice(0, limit).map((x) => x.id),
+        );
+      }
       const seen = new Set(res.results.map((x) => x.uid));
-      const pending = pendingHits(core, r, query, opts.type).filter(
-        (p) => !seen.has(p.uid),
-      );
+      const pending = opts.author
+        ? []
+        : pendingHits(core, r, query, opts.type).filter(
+            (p) => !seen.has(p.uid),
+          );
       const hits = res.results.map((x) => hitOf(core, r, x));
       return [...pending.map(({ uid: _u, ...p }) => p), ...hits].slice(
         0,
@@ -194,8 +214,14 @@ function render(
   core: Core,
   r: RouteCtx,
   body: ContextResponse,
+  workspace: string,
 ): Pick<RestoredContext, "markdown" | "hasMemory"> {
   core.cache.putRows(r.scope, r.projectId, body.items);
+  recordRemoteUse(
+    core,
+    r,
+    body.items.map((i) => i.id),
+  );
   const uidOf = new Map(body.items.map((i) => [i.id, i.uid]));
   const text = body.text
     .split("\n")
@@ -218,7 +244,8 @@ function render(
     .pendingCreates(r.route, r.projectId)
     .map((p) => `- [${String(p.payload.type)}] ${String(p.payload.title)}`);
   if (text === "" && pending.length === 0) {
-    return { markdown: "", hasMemory: false };
+    const shared = withSharedMemory("", workspace);
+    return { markdown: shared, hasMemory: shared !== "" };
   }
   const parts = [
     "## Sentinal Memory Context",
@@ -233,7 +260,10 @@ function render(
       ...pending,
     );
   }
-  return { markdown: parts.join("\n"), hasMemory: true };
+  return {
+    markdown: withSharedMemory(parts.join("\n"), workspace),
+    hasMemory: true,
+  };
 }
 
 export async function contextRemote(
@@ -261,7 +291,7 @@ export async function contextRemote(
         })
         .catch(() => {}),
     );
-    return render(core, r, cached.body as ContextResponse);
+    return render(core, r, cached.body as ContextResponse, input.workspace);
   }
   try {
     const res = await r.http.sessionContext(r.projectId, req, null, {
@@ -270,7 +300,7 @@ export async function contextRemote(
     });
     if (res.status === 200) {
       core.cache.putContext(key, r.scope, r.projectId, res.etag, res.body);
-      return render(core, r, res.body);
+      return render(core, r, res.body, input.workspace);
     }
   } catch {
     /* offline: local restore */
@@ -288,6 +318,7 @@ export async function timelineRemote(
   core: Core,
   anchor: number,
   depth: number,
+  opts: { author?: string } = {},
 ): Promise<TimelineResult | null> {
   if (!isHandle(anchor)) return null;
   const empty = { anchor, entries: [], totalBefore: 0, totalAfter: 0 };
@@ -304,7 +335,12 @@ export async function timelineRemote(
     const d = Math.min(50, Math.max(0, depth));
     const rows = await srv.http.timeline(
       h.projectId,
-      { anchor: h.remoteId, before: d, after: d },
+      {
+        anchor: h.remoteId,
+        before: d,
+        after: d,
+        ...(opts.author ? { author: opts.author.slice(0, 500) } : {}),
+      },
       { timeoutMs: CONTEXT_TIMEOUT_MS, retries: 0 },
     );
     core.cache.putRows(srv.scope, h.projectId, rows);

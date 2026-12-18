@@ -5,6 +5,7 @@
  *   GET  /context?project=     restore memory context for a session
  *   POST /memory/search|timeline|get|update|delete, GET /memory/stats
  *                              MCP delegation
+ *   POST /memory/share         share (promote) a knowledge-server handle
  *
  * Dispatched from `handleSidecarRequest` (routes.ts) inside its try/catch.
  */
@@ -25,6 +26,12 @@ import {
 import { restoreContext } from "../memory/restore.js";
 import type { ObservationType } from "../memory/types.js";
 import { knowledgeClient, knowledgeFor } from "./knowledge-context.js";
+import { storeVisibility } from "../knowledge/client/backend-team.js";
+
+const visibilityOf = (v: unknown): "team" | "private" | undefined =>
+  v === "team" || v === "private" ? v : undefined;
+const authorOf = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, 500) : undefined;
 
 /** Ids of the `#<id> [type]` lines a restore rendered (usage, Phase 10). */
 export function renderedIds(markdown: string): number[] {
@@ -63,6 +70,12 @@ export async function handleMemoryRoute(
   if (path === "/memory/delete" && method === "POST") {
     return handleMemoryDelete(req, ctx);
   }
+  if (path === "/memory/share" && method === "POST") {
+    const body = await readBody<{ id: number; shared?: boolean }>(req);
+    const client = knowledgeClient(ctx);
+    if (!client?.owns(body.id)) return ok({ status: "local" });
+    return ok(await client.share(body.id, { shared: body.shared !== false }));
+  }
   if (path === "/memory/stats" && method === "GET") {
     return handleMemoryStats(ctx);
   }
@@ -82,6 +95,10 @@ async function handleAddObservation(
     filePaths?: string[];
     tags?: string[];
     metadata?: Record<string, unknown>;
+    /** Phase 6 (D11): explicit visibility; stored locally for local rows. */
+    visibility?: string;
+    /** Phase 6: the server's curated flag (shareable types only). */
+    shared?: boolean;
   }>(req);
 
   const projectPath = normalizeProjectKey(body.projectPath);
@@ -103,10 +120,18 @@ async function handleAddObservation(
   // client version's auto-captures collapse server-side. Eligible
   // observations gain `deduplicated` in the response; others are unchanged.
   // A project routed to a knowledge server is written there too (Phase 5).
+  const visibility = visibilityOf(body.visibility);
   const route = await knowledgeFor(ctx, projectPath);
   const r = route
-    ? await knowledgeClient(ctx)!.addObservation(route, input)
+    ? await knowledgeClient(ctx)!.addObservation(route, input, {
+        visibility,
+        shared: body.shared === true,
+      })
     : ctx.service.addObservationDeduped(input);
+  // Deviation 5: kept on a local row too, so a later `push` honours it.
+  if (!route && visibility && !r.deduplicated) {
+    storeVisibility(ctx.store.getRawDb(), r.observation.id, visibility);
+  }
   return ok(
     r.deduplicable
       ? { ...r.observation, deduplicated: r.deduplicated }
@@ -161,6 +186,7 @@ async function handleMemorySearch(
     type?: string;
     limit?: number;
     recordUse?: boolean;
+    author?: string;
   }>(req);
   // D3 — reads fail open: blank/absent = all projects; supplied = canonical.
   const project = normalizeProjectFilter(body.project);
@@ -168,9 +194,13 @@ async function handleMemorySearch(
   const limit = body.limit ?? 20;
   const route = project ? await knowledgeFor(ctx, project) : null;
   if (route) {
-    // Remote usage of search hits is Phase 6's.
     return ok(
-      await knowledgeClient(ctx)!.search(route, body.query, { type, limit }),
+      await knowledgeClient(ctx)!.search(route, body.query, {
+        type,
+        limit,
+        author: authorOf(body.author),
+        recordUse: body.recordUse === true,
+      }),
     );
   }
   const results = await ctx.service.search(body.query, {
@@ -193,9 +223,15 @@ async function handleMemoryTimeline(
     anchor: number;
     depth?: number;
     project?: string;
+    author?: string;
   }>(req);
   const d = body.depth ?? 5;
-  const remote = await knowledgeClient(ctx)?.timeline(body.anchor, d);
+  const author = authorOf(body.author);
+  const remote = await knowledgeClient(ctx)?.timeline(
+    body.anchor,
+    d,
+    author ? { author } : undefined,
+  );
   if (remote) return ok(remote);
   const project = normalizeProjectFilter(body.project);
   const result = ctx.service.timeline(body.anchor, d, d, project);

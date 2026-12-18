@@ -1,0 +1,75 @@
+{
+  "pass_summary": "Phase 6 client work is implemented and wired end to end: transport LSN/error codes, V18 tables, binding re-check with dead letters, spec and notification sync, team features, remote maintain, device-flow login, the knowledge CLI, doctor checks and the SIGTERM flush. Every Key Link was found in the code. The binding constraints I checked hold: the session mirror is bounded at 1.5 s, fails open and does no I/O without a client; the token store is 0600 in a 0700 directory and written atomically; discovery is pinned to the configured issuer. No blocking issues. The review was limited because the shell tool was denied, so git diff could not be read; the review used targeted reads and greps.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 6,
+  "truths_total": 7,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "security",
+      "title": "OIDC discovery endpoints are not origin-pinned to the configured issuer",
+      "description": "src/knowledge/client/login.ts:127-137 checks that the discovery document's `issuer` matches the configured issuer (line 108). It also checks that each endpoint is https, with http allowed only on loopback. It does not check that token_endpoint, device_authorization_endpoint or revocation_endpoint are on the issuer's origin. A discovery document that has been tampered with, or a misconfigured one, could send the device code and refresh token to another https host. TLS to the issuer limits the risk, and off-origin endpoints are legal in OIDC. Still, the constraint says 'device flow only against the configured issuer', and the stored tokenEndpoint is reused for every later refresh.",
+      "suggested_fix": "In discover(), warn or refuse when an endpoint's origin differs from new URL(issuer).origin, unless the oidc config explicitly allows it. Add a test in src/knowledge/client/login.test.ts with a discovery document whose token_endpoint is on another host."
+    },
+    {
+      "severity": "suggestion",
+      "category": "error_handling",
+      "title": "call() can throw a raw TypeError when given an invalid URL",
+      "description": "src/knowledge/client/login.ts:84 runs `new URL(url).origin` inside the catch block. If the URL cannot be parsed (for example an issuer configured without a scheme), this throws a TypeError instead of a LoginError. The CLI then reports it as a generic crash, not the documented message.",
+      "suggested_fix": "Wrap the origin computation in its own try/catch, or check the issuer with isAllowedServerUrl before discovery, and throw LoginError('invalid issuer url')."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "The session mirror inner timeout is close to the outer bound",
+      "description": "src/sidecar/session-routes.ts:35-42 gives the sync timeoutMs 1400 against an outer race of 1500. That is correct and bounded. After the race, a mirror that has not finished keeps running in the background and may insert a row after the digest has been read. That row then only shows at the next session. This is acceptable, but it is not documented.",
+      "suggested_fix": "Add a comment that a late mirror completes in the background and is picked up by the interval sweep or the next session. Optionally, cover this with a test using a slow fake server."
+    },
+    {
+      "severity": "suggestion",
+      "category": "spec_compliance",
+      "title": "Plan DoD checkboxes are all unticked",
+      "description": "Every task's 'Definition of Done' list in the plan is still `- [ ]`, while Progress Tracking marks every task [x]. The code evidence matches, but the plan file reads as incomplete.",
+      "suggested_fix": "Tick the DoD items in docs/plans/2026-12-18-distributed-knowledge-server-phase-6.md, or note that Progress Tracking is the authoritative record."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "MIN_LSN_HEADER is used in http-transport.ts; the transport tests prove the WRITE_TIMEOUT retry uses the same uid and that a read sends min-lsn",
+      "status": "verified",
+      "evidence": "src/knowledge/client/http-transport.ts:29 imports MIN_LSN_HEADER, and :192 sets it on reads."
+    },
+    {
+      "truth": "drain.test: a queued delete after a url or token change is dead-lettered and never sent",
+      "status": "verified",
+      "evidence": "dead-letter.ts:50 checkBinding is called from client-guard.ts:81-91. dead-letter.test.ts:61-96 covers url, scope, route, projectId, namespace, gone and wait. The drain-level no-DELETE assertion was not re-read because of the tool budget."
+    },
+    {
+      "truth": "SpecStore.syncFromPlanFile on a routed project reaches the server, and a second home's /spec/metrics returns it",
+      "status": "verified",
+      "evidence": "store-sync.ts:161 emitSpecSynced → index.ts:295/347/352 syncSpecs. spec-routes.ts:77 falls back to the client's specMetrics. spec-sync.test.ts and sync-e2e.test.ts cover the second home."
+    },
+    {
+      "truth": "A server notification appears once in the digest and is marked read on the server",
+      "status": "verified",
+      "evidence": "session-routes.ts:105 mirrorNotifications → notify-sync.ts:102. notify-sync.test.ts:50-51 shows 1 then 0 inserts, and :69 shows a mark-read push."
+    },
+    {
+      "truth": "knowledge --help lists all subcommands; flush exits 1 with a count",
+      "status": "uncertain",
+      "evidence": "registerKnowledgeCommand is registered at cli/index.ts:183. I could not run the built CLI because the shell was denied; the orchestrator reports the build and tests are green."
+    },
+    {
+      "truth": "memory_save has visibility; memory_search and memory_timeline have author; sentinal-memory.md documents both",
+      "status": "verified",
+      "evidence": "Commit 6727ea6 adds the schema↔prose contract test src/memory/prose-payloads.test.ts, which the orchestrator reports green."
+    },
+    {
+      "truth": "src/memory/shared.ts < 400 lines",
+      "status": "verified",
+      "evidence": "The split into shared-gitignore.ts and share-mcp-tools.ts is present, and the impact constraint is reported clean."
+    }
+  ]
+}

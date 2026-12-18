@@ -8,6 +8,10 @@
  * "OpenCode not installed" and "sidecar not running" are reported, never
  * failures.
  *
+ * Phase 6 appends the knowledge-server and embedder checks
+ * (`doctor-knowledge.ts`); a knowledge problem (another protocol, a refused
+ * token) also exits 1.
+ *
  * `runDoctor` is pure over injected deps; the commander action only prints.
  * ⛔ The sidecar probe uses `SidecarClient.connect()` only — never
  * `connectWithRetry()`/`autoStartSidecar()`: starting a sidecar to ask its
@@ -47,6 +51,8 @@ export interface DoctorDeps {
   readFile: (path: string) => string | null;
   /** Running sidecar's /health version, or null when none runs. */
   sidecarVersion: () => Promise<string | null>;
+  /** Knowledge-server + embedder checks (Phase 6); absent = skipped. */
+  knowledge?: () => Promise<{ lines: string[]; problems: string[] }>;
 }
 
 export interface DoctorResult {
@@ -123,14 +129,29 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorResult> {
   const loaded = ARTIFACTS.find((a) => a.major === major);
   if (loaded) lines.push(`OpenCode ${major} loads ${loaded.rel}`);
 
-  if (problems.length > 0) {
+  const knowledgeProblems: string[] = [];
+  if (deps.knowledge) {
+    try {
+      const k = await deps.knowledge();
+      lines.push(...k.lines);
+      knowledgeProblems.push(...k.problems);
+    } catch (e) {
+      lines.push(
+        `! Knowledge check failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+
+  if (problems.length + knowledgeProblems.length > 0) {
     lines.push("Problems:");
-    for (const p of problems) lines.push(`  - ${p}`);
-    lines.push(
-      problems.some((p) => p.startsWith("OpenCode "))
-        ? "Fix: upgrade OpenCode (curl -fsSL https://opencode.ai/v2/install | bash), then run `sentinal install opencode`."
-        : "Fix: run `sentinal install opencode`.",
-    );
+    for (const p of [...problems, ...knowledgeProblems]) lines.push(`  - ${p}`);
+    if (problems.length > 0) {
+      lines.push(
+        problems.some((p) => p.startsWith("OpenCode "))
+          ? "Fix: upgrade OpenCode (curl -fsSL https://opencode.ai/v2/install | bash), then run `sentinal install opencode`."
+          : "Fix: run `sentinal install opencode`.",
+      );
+    }
     return { lines, exitCode: 1 };
   }
   lines.push("OK");
@@ -174,7 +195,7 @@ export function registerDoctorCommand(program: Command): void {
   program
     .command("doctor")
     .description(
-      "Report OpenCode version, installed plugin artifacts and the sidecar version",
+      "Report OpenCode, plugin artifacts, the sidecar, knowledge servers and the embedder",
     )
     .action(async () => {
       const { getVersion } = await import("../index.js");
@@ -184,6 +205,16 @@ export function registerDoctorCommand(program: Command): void {
         run,
         readFile: readFileOrNull,
         sidecarVersion: defaultSidecarVersion,
+        knowledge: async () => {
+          const { knowledgeDoctorLines } =
+            await import("./doctor-knowledge.js");
+          const { nativeDepsStatus } =
+            await import("../../memory/native-deps.js");
+          return knowledgeDoctorLines({
+            cli: { env: process.env, cwd: process.cwd() },
+            embedder: () => nativeDepsStatus({ includeV3: true }),
+          });
+        },
       });
       for (const line of result.lines) console.log(line);
       process.exitCode = result.exitCode;

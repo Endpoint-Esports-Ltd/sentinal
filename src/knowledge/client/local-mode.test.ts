@@ -2,6 +2,8 @@
  * Local mode is unchanged (Phase 5, Task 10): with no knowledge server
  * configured, attaching the knowledge client makes zero network calls and
  * every memory route answers exactly what a sidecar without it answers.
+ * Phase 6 adds `/memory/share`, `/spec/metrics` and the `POST /session`
+ * notification mirror to the script.
  */
 import { describe, it, expect, afterEach, spyOn } from "bun:test";
 import { realpathSync, rmSync } from "node:fs";
@@ -15,6 +17,7 @@ import {
   detachKnowledge,
 } from "../../sidecar/knowledge-context.js";
 import { handleSidecarRequest } from "../../sidecar/routes.js";
+import { handleSpecMetricsRequest } from "../../sidecar/spec-routes.js";
 import type { SidecarContext } from "../../sidecar/server.js";
 
 let tmp = "";
@@ -57,14 +60,16 @@ function makeCtx(project: string): SidecarContext {
 }
 
 async function call(ctx: SidecarContext, path: string, body?: unknown) {
-  const res = await handleSidecarRequest(
+  const req = () =>
     new Request(`http://localhost${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }),
-    ctx,
-  );
+    });
+  // `/spec/metrics` is a standalone handler (server.ts), not in the dispatcher.
+  const res =
+    (await handleSpecMetricsRequest(req(), ctx)) ??
+    (await handleSidecarRequest(req(), ctx));
   return { status: res.status, json: (await res.json()) as unknown };
 }
 
@@ -123,6 +128,10 @@ describe("local mode (no knowledge server)", () => {
       ["/memory/update", { id: 3, title: "routing note v2" }],
       ["/memory/delete", { id: 1 }],
       ["/memory/stats"],
+      // Phase 6 routes.
+      ["/memory/share", { id: 2, shared: true }],
+      [`/spec/metrics?spec_id=some-plan&project=${q}`],
+      ["/session", { id: "s-local", projectPath: project }],
     ];
     for (const [path, body] of script) {
       const a = await call(plain, path, body);

@@ -45,7 +45,10 @@ import {
   registerSaveTool,
   registerUpdateDeleteTools,
 } from "./write-mcp-tools.js";
-import { registerMaintainTool } from "./maintain-mcp-tools.js";
+import {
+  registerMaintainTool,
+  type MaintainRemoteDeps,
+} from "./maintain-mcp-tools.js";
 import { registerStatsTool } from "./stats-mcp-tools.js";
 
 export { formatMemoryStats } from "./stats-mcp-tools.js";
@@ -54,11 +57,17 @@ export { formatMemoryStats } from "./stats-mcp-tools.js";
 type SearchRow = Pick<
   SearchResult,
   "id" | "title" | "type" | "timestamp" | "estimatedTokens"
->;
+> & { author?: string };
+
+/** Deviation 5 of the Phase 6 plan: local rows carry no author. */
+const NO_AUTHOR_NOTE =
+  "Note: local observations have no author — the `author` filter applies to knowledge-server projects only.";
 
 export interface MemoryToolsDeps {
   client?: SidecarClient | null;
   store?: MemoryStore | null;
+  /** Test seam: remote `memory_maintain` (Phase 6). */
+  knowledge?: MaintainRemoteDeps;
 }
 
 /**
@@ -102,7 +111,7 @@ export function registerMemoryTools(
     return service;
   }
 
-  const { client = null, store = null } = deps;
+  const { client = null, store = null, knowledge = {} } = deps;
   const service = store ? new MemoryService(store) : null;
 
   registerSearchTool(server, service, client);
@@ -114,7 +123,7 @@ export function registerMemoryTools(
   // Unconditional (M6b): in sidecar mode (store null) the maintain handler
   // opens a scoped direct MemoryStore per call — see ./maintain-mcp-tools.ts
   // for why there is deliberately no sidecar route.
-  registerMaintainTool(server, store);
+  registerMaintainTool(server, store, knowledge);
   registerSharedTools(server, { client, service });
   return service;
 }
@@ -148,15 +157,30 @@ function registerSearchTool(
         .max(100)
         .optional()
         .describe("Max results (default 20)"),
+      author: z
+        .string()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Knowledge-server projects: only this author's observations"),
     },
-    async ({ query, project: rawProject, scope, type, limit }, extra) => {
+    async (
+      { query, project: rawProject, scope, type, limit, author },
+      extra,
+    ) => {
       const effectiveScope =
         scope ?? (rawProject && rawProject.trim() !== "" ? "project" : "all");
       const progressExtra = extra as ProgressExtra | undefined;
       const max = limit ?? 20;
       const searchOne = (project: string | undefined): Promise<SearchRow[]> =>
         client
-          ? client.memorySearch({ query, project, type, limit: max })
+          ? client.memorySearch({
+              query,
+              project,
+              type,
+              limit: max,
+              ...(author ? { author } : {}),
+            })
           : Promise.resolve(
               service!.search(query, {
                 project,
@@ -196,6 +220,8 @@ function registerSearchTool(
       );
       await emitProgress(progressExtra, { progress: 1, message: "done" });
       const notes = warnings.map((w) => `⚠️ ${w}`);
+      const withAuthor = results.some((r) => typeof r.author === "string");
+      if (author && !withAuthor) notes.push(NO_AUTHOR_NOTE);
 
       if (results.length === 0) {
         return mcpText(
@@ -204,16 +230,19 @@ function registerSearchTool(
       }
 
       const labelled = effectiveScope === "related";
+      const authorHead = withAuthor ? " Author |" : "";
+      const authorSep = withAuthor ? "--------|" : "";
       const header = labelled
-        ? "| ID | Project | Date | Type | Title | ~Tokens |"
-        : "| ID | Date | Type | Title | ~Tokens |";
+        ? `| ID | Project | Date | Type | Title |${authorHead} ~Tokens |`
+        : `| ID | Date | Type | Title |${authorHead} ~Tokens |`;
       const separator = labelled
-        ? "|---:|---------|------|------|-------|--------:|"
-        : "|---:|------|------|-------|--------:|";
+        ? `|---:|---------|------|------|-------|${authorSep}--------:|`
+        : `|---:|------|------|-------|${authorSep}--------:|`;
       const rows = results.map((r) => {
         const date = new Date(r.timestamp).toISOString().split("T")[0];
         const project = labelled ? ` ${r.project ?? ""} |` : "";
-        return `| ${r.id} |${project} ${date} | ${r.type} | ${r.title} | ${r.estimatedTokens} |`;
+        const by = withAuthor ? ` ${r.author ?? ""} |` : "";
+        return `| ${r.id} |${project} ${date} | ${r.type} | ${r.title} |${by} ${r.estimatedTokens} |`;
       });
 
       const text = [
@@ -251,12 +280,23 @@ function registerTimelineTool(
         .optional()
         .describe("How many observations before/after (default 5)"),
       project: z.string().optional().describe("Filter by project path"),
+      author: z
+        .string()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Knowledge-server projects: only this author's observations"),
     },
-    async ({ anchor, depth, project: rawProject }) => {
+    async ({ anchor, depth, project: rawProject, author }) => {
       const project = normalizeProjectFilter(rawProject);
       const d = depth ?? 5;
       const result = client
-        ? await client.memoryTimeline({ anchor, depth: d, project })
+        ? await client.memoryTimeline({
+            anchor,
+            depth: d,
+            project,
+            ...(author ? { author } : {}),
+          })
         : service!.timeline(anchor, d, d, project);
 
       if (result.entries.length === 0) {

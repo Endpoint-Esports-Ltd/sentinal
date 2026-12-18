@@ -16,6 +16,10 @@
  *   (even in another process) always send the same uid.
  * - `flushAll({timeoutMs})` = sweep, wake, drain until empty or the deadline:
  *   `{sent, remaining}`. Phase 6's `sentinal knowledge flush` wraps it.
+ * - Phase 6 (security): with `check`, every row is re-checked before it is
+ *   sent (`dead-letter.ts`): `wait` backs it off unsent, a dead letter is
+ *   handed to `deadLetter` and never sent. A dead-lettered create is never
+ *   re-swept.
  */
 import type { Database } from "bun:sqlite";
 import { newUuidV7 } from "../protocol/index.js";
@@ -25,7 +29,8 @@ import type {
   ObservationWriteResponse,
 } from "../protocol/index.js";
 import { KnowledgeHttpError, type KnowledgeHttp } from "./http.js";
-import type { OutboxRow, OutboxStore } from "./outbox.js";
+import type { CheckResult, DeadLetterReason } from "./dead-letter.js";
+import type { Binding, OutboxRow, OutboxStore } from "./outbox.js";
 
 export interface DrainDeps {
   outbox: OutboxStore;
@@ -43,12 +48,19 @@ export interface DrainDeps {
   /** Absolute epoch ms after which no new request starts. */
   deadline?: number;
   batch?: number;
+  /** Drain-time re-check of the row's binding (Phase 6). */
+  check?: (row: OutboxRow) => Promise<CheckResult>;
+  /** Move a row that failed the check out of the outbox. */
+  deadLetter?: (row: OutboxRow, reason: DeadLetterReason) => void;
+  /** Called once per pass after rows were dead-lettered. */
+  onDeadLettered?: (rows: Array<{ row: OutboxRow; reason: string }>) => void;
 }
 
 export interface DrainResult {
   sent: number;
   failed: number;
   remaining: number;
+  deadLettered: number;
 }
 
 const REQUEST_TIMEOUT_MS = 5000;
@@ -69,10 +81,32 @@ export async function drainOutbox(deps: DrainDeps): Promise<DrainResult> {
   const { outbox } = deps;
   let sent = 0;
   let failed = 0;
+  const moved: Array<{ row: OutboxRow; reason: string }> = [];
   const stopped = new Set<string>();
   for (const row of outbox.due(deps.batch ?? 200, now())) {
     if (deps.deadline !== undefined && now() >= deps.deadline) break;
     if (stopped.has(row.route)) continue;
+    if (deps.check) {
+      let verdict: CheckResult;
+      try {
+        verdict = await deps.check(row);
+      } catch {
+        verdict = { wait: true };
+      }
+      if ("deadLetter" in verdict) {
+        try {
+          deps.deadLetter?.(row, verdict.deadLetter);
+          moved.push({ row, reason: verdict.deadLetter });
+        } catch {
+          outbox.markFailed(row.id, "dead-letter move failed");
+        }
+        continue;
+      }
+      if ("wait" in verdict) {
+        outbox.markFailed(row.id, "waiting for the project's route");
+        continue;
+      }
+    }
     const http = deps.http(row.route);
     if (!http) continue;
     const left =
@@ -136,7 +170,19 @@ export async function drainOutbox(deps: DrainDeps): Promise<DrainResult> {
       }
     }
   }
-  return { sent, failed, remaining: outbox.count() };
+  if (moved.length > 0) {
+    try {
+      deps.onDeadLettered?.(moved);
+    } catch {
+      /* a report must never break the drain */
+    }
+  }
+  return {
+    sent,
+    failed,
+    remaining: outbox.count(),
+    deadLettered: moved.length,
+  };
 }
 
 /** The row's uid, assigning one if it has none. `null`: no such row. */
@@ -169,6 +215,8 @@ export interface SweepDeps {
     uid: string,
     state: SyncState,
   ) => Record<string, unknown> | null;
+  /** The binding for rows swept now (Phase 6); absent = unbound. */
+  bindingFor?: (state: SyncState) => Binding | null;
 }
 
 /** Enqueue routed projects' unsynced rows above their watermark. */
@@ -199,19 +247,28 @@ export function sweepUnsynced(deps: SweepDeps): number {
       .all(s.project_path, s.watermark_id) as Array<{ id: number }>;
     for (const { id } of ids) {
       const uid = ensureObservationUid(db, id);
-      if (!uid || outbox.hasCreate(s.route, uid)) continue;
-      const payload = deps.payloadFor(id, uid, {
+      if (
+        !uid ||
+        outbox.hasCreate(s.route, uid) ||
+        outbox.isDeadLettered(s.route, uid)
+      ) {
+        continue;
+      }
+      const state = {
         projectPath: s.project_path,
         route: s.route,
         projectId: s.project_id,
-      });
+      };
+      const payload = deps.payloadFor(id, uid, state);
       if (!payload) continue;
+      const binding = deps.bindingFor?.(state) ?? undefined;
       outbox.enqueueCreate({
         route: s.route,
         projectId: s.project_id,
         uid,
         payload,
         localId: id,
+        ...(binding ? { binding } : {}),
       });
       n++;
     }
@@ -222,13 +279,18 @@ export function sweepUnsynced(deps: SweepDeps): number {
 export interface FlushDeps extends DrainDeps {
   db?: Database;
   payloadFor?: SweepDeps["payloadFor"];
+  bindingFor?: SweepDeps["bindingFor"];
   timeoutMs: number;
 }
 
-/** Sweep, then drain until empty or the timeout: `{sent, remaining}`. */
-export async function flushAll(
-  deps: FlushDeps,
-): Promise<{ sent: number; remaining: number }> {
+export interface FlushResult {
+  sent: number;
+  remaining: number;
+  deadLettered: number;
+}
+
+/** Sweep, then drain until empty or the timeout. */
+export async function flushAll(deps: FlushDeps): Promise<FlushResult> {
   const now = deps.now ?? Date.now;
   const deadline = now() + Math.max(0, deps.timeoutMs);
   if (deps.db && deps.payloadFor) {
@@ -237,6 +299,7 @@ export async function flushAll(
         db: deps.db,
         outbox: deps.outbox,
         payloadFor: deps.payloadFor,
+        bindingFor: deps.bindingFor,
       });
     } catch {
       /* a failed sweep must not stop the drain */
@@ -244,11 +307,17 @@ export async function flushAll(
   }
   deps.outbox.wake();
   let sent = 0;
+  let deadLettered = 0;
   for (;;) {
     const r = await drainOutbox({ ...deps, deadline });
     sent += r.sent;
-    if (r.sent === 0 || r.remaining === 0 || now() >= deadline) {
-      return { sent, remaining: r.remaining };
+    deadLettered += r.deadLettered;
+    if (
+      (r.sent === 0 && r.deadLettered === 0) ||
+      r.remaining === 0 ||
+      now() >= deadline
+    ) {
+      return { sent, remaining: r.remaining, deadLettered };
     }
   }
 }

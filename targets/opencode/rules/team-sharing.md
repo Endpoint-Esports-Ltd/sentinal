@@ -46,6 +46,8 @@ paths: ["my-product/**"]
 
 Use `memory_share` MCP tool to promote valuable observations (decisions, discoveries, patterns) to `.sentinal/project-memory.json`. This file is committed to git and automatically restored for all team members at session start — sharing institutional knowledge without writing skills.
 
+**With a team knowledge server** (see `sentinal knowledge servers`), observations of a routed project are shared through the server instead: team-visible by default, `visibility="private"` to keep one to yourself, and `memory_share` promotes a private one to team and marks it shared. The committed `.sentinal/project-memory.json` still works and is restored alongside.
+
 ### Workflow
 
 1. Create asset in `.sentinal/rules/` or `.sentinal/skills/`

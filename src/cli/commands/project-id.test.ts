@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTmpDir } from "../../test-helpers.js";
-import { formatProjectId } from "./project-id.js";
+import { formatProjectId, knowledgeResolution } from "./project-id.js";
 import type { PortableProjectId } from "../../project/portable-id.js";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -97,6 +97,7 @@ describe("sentinal project id (CLI)", () => {
           "--json",
           "--cwd",
           dir,
+          "--no-resolve",
           "--skip-update-check",
         ],
         { env, stdout: "pipe", stderr: "pipe" },
@@ -122,13 +123,56 @@ describe("sentinal project id (CLI)", () => {
       git(dir, "init", "-q", "-b", "main");
       const r = Bun.spawnSync(
         ["bun", cliEntry, "project", "id", "--cwd", dir, "--skip-update-check"],
-        { env, stdout: "pipe", stderr: "pipe" },
+        {
+          // Isolated home: no knowledge.json → resolution is local, offline.
+          env: { ...env, SENTINAL_HOME: join(dir, ".home") },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
       );
       expect(r.exitCode).toBe(0);
       expect(r.stdout.toString()).toContain("Source:        path");
+      expect(r.stdout.toString()).toContain(
+        "Knowledge:     local (no knowledge server configured)",
+      );
       expect(r.stderr.toString()).toContain("warning:");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe("project id knowledge row", () => {
+  it("should add a Knowledge row when given", () => {
+    const out = formatProjectId(base, "env/default via match");
+    expect(out).toContain("Knowledge:     env/default via match");
+    expect(formatProjectId(base)).not.toContain("Knowledge:");
+  });
+
+  it("should resolve against a fake server and say local without one", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const { fakeServer } =
+      await import("../../knowledge/client/fake-server.js");
+    const { clearHttpRegistry } =
+      await import("../../knowledge/client/http.js");
+    const { cliTestDeps } = await import("./knowledge/cli-fixture.js");
+    const tmp = realpathSync(makeTmpDir());
+    try {
+      const repo = join(tmp, "repo");
+      mkdirSync(repo);
+      const cli = cliTestDeps(tmp, repo, await fakeServer());
+      const routed = await knowledgeResolution(cli);
+      expect(routed.text).toContain("env/(auto-assign) via default");
+      expect(routed.json).toMatchObject({ kind: "routed", server: "env" });
+      const local = await knowledgeResolution({
+        ...cli,
+        env: { SENTINAL_HOME: tmp },
+      });
+      expect(local.text).toBe("local (no knowledge server configured)");
+      expect(local.json).toEqual({ kind: "local" });
+    } finally {
+      clearHttpRegistry();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

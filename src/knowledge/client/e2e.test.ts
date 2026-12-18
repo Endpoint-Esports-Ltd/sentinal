@@ -90,7 +90,7 @@ describe("knowledge client end to end", () => {
     expect(a.pending()).toBe(1);
 
     srv = serve(port);
-    expect(await a.flushAll(5000)).toEqual({ sent: 1, remaining: 0 });
+    expect(await a.flushAll(5000)).toMatchObject({ sent: 1, remaining: 0 });
     const after = await b.search(routeB, "written offline", { limit: 5 });
     expect(after.map((x) => x.title)).toContain("written offline");
   }, 30_000);

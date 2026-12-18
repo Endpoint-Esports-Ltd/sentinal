@@ -12,6 +12,8 @@
  */
 
 import type { Command } from "commander";
+import { describeResolution } from "./knowledge/servers.js";
+import { openKnowledge, type CliDeps } from "./knowledge/context.js";
 import {
   portableProjectId,
   type IdFileStatus,
@@ -31,14 +33,61 @@ function portability(r: PortableProjectId): string {
   return r.forkAmbiguous ? "yes (shared by forks)" : "yes";
 }
 
+export type KnowledgeJson =
+  | { kind: "local" }
+  | {
+      kind: "routed";
+      server: string;
+      namespace: string | null;
+      via: string;
+      projectId: string;
+    }
+  | { kind: "unresolved"; candidates: string[]; hits: Record<string, string> };
+
+/**
+ * How the project resolves to a knowledge server (Phase 6). The client runs
+ * on an in-memory store — `project id` never opens the memory DB.
+ */
+export async function knowledgeResolution(
+  cli: CliDeps,
+): Promise<{ text: string; json: KnowledgeJson }> {
+  const ctx = await openKnowledge({ ...cli, dbPath: ":memory:" });
+  try {
+    const text = await describeResolution(ctx);
+    const r = ctx.op
+      ? await ctx.op.resolve(ctx.projectKey).catch(() => null)
+      : null;
+    const json: KnowledgeJson = !r
+      ? { kind: "local" }
+      : r.kind === "routed"
+        ? {
+            kind: "routed",
+            server: r.server.name,
+            namespace: r.namespace,
+            via: r.via,
+            projectId: r.projectId,
+          }
+        : { kind: "unresolved", candidates: r.candidates, hits: r.hits };
+    return { text, json };
+  } finally {
+    await ctx.close();
+  }
+}
+
 /** Human-readable report (warnings are NOT included — print them separately). */
-export function formatProjectId(r: PortableProjectId): string {
+export function formatProjectId(
+  r: PortableProjectId,
+  knowledge?: string,
+): string {
   const rows: Array<[string, string]> = [
     ["Project ID:", r.id],
     ["Source:", r.source],
     ["Display name:", r.displayName ?? "(none)"],
     ["Portable:", portability(r)],
     ["ID file:", ID_FILE_LABELS[r.idFile] ?? r.idFile],
+    ...(knowledge !== undefined
+      ? ([["Knowledge:", knowledge]] as Array<[string, string]>)
+      : []),
   ];
   return rows.map(([k, v]) => `${k.padEnd(15)}${v}`).join("\n");
 }
@@ -55,12 +104,24 @@ export function registerProjectCommand(program: Command): void {
     )
     .option("--json", "Output as JSON")
     .option("--cwd <path>", "Directory inside the repository", process.cwd())
-    .action((opts: { json?: boolean; cwd: string }) => {
+    .option("--no-resolve", "Skip the knowledge-server resolution (offline)")
+    .action(async (opts: { json?: boolean; cwd: string; resolve: boolean }) => {
       const result = portableProjectId(opts.cwd);
+      const k = opts.resolve
+        ? await knowledgeResolution({ env: process.env, cwd: opts.cwd }).catch(
+            () => null,
+          )
+        : null;
       if (opts.json) {
-        console.log(JSON.stringify(result, null, 2));
+        console.log(
+          JSON.stringify(
+            k ? { ...result, knowledge: k.json } : result,
+            null,
+            2,
+          ),
+        );
       } else {
-        console.log(formatProjectId(result));
+        console.log(formatProjectId(result, k?.text));
       }
       for (const w of result.warnings) console.error(`warning: ${w}`);
     });

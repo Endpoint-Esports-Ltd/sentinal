@@ -28,6 +28,15 @@ import { EmbeddingService } from "./embeddings.js";
 import { mcpText } from "../mcp/helpers.js";
 import { requiredEnum } from "../utils/schema.js";
 import { decayQualityScores } from "./maintenance.js";
+import {
+  remoteMaintain,
+  type RemoteMaintainDeps,
+} from "../knowledge/client/admin.js";
+
+/** Test seam for the remote half (Phase 6); production uses process.env. */
+export type MaintainRemoteDeps = Partial<
+  Omit<RemoteMaintainDeps, "db" | "action" | "threshold" | "dryRun">
+>;
 
 /**
  * Projects routed to a knowledge server (V17 `knowledge_sync_state`): their
@@ -48,10 +57,26 @@ function routedProjects(db: Database): { paths: string[]; routes: string[] } {
   }
 }
 
-function serverNote(routes: string[]): string {
-  return routes.length === 0
+/**
+ * Phase 6: the routed projects' maintenance runs on their server
+ * (`POST …/admin/maintain`, `remoteMaintain`), one line per project.
+ */
+async function serverNote(
+  db: Database,
+  args: MaintainArgs,
+  remote: MaintainRemoteDeps,
+): Promise<string> {
+  const lines = await remoteMaintain({
+    env: process.env,
+    ...remote,
+    db,
+    action: args.action,
+    threshold: args.prune_threshold,
+    dryRun: args.dry_run ?? false,
+  });
+  return lines.length === 0
     ? ""
-    : `\n\nRows of projects routed to a knowledge server were left untouched. Server-side maintenance for ${routes.join(", ")} requires knowledge:admin on the server.`;
+    : `\n\nRows of projects routed to a knowledge server were left untouched locally. Knowledge server:\n${lines.join("\n")}`;
 }
 
 const ROLLBACK = new Error("dry-run rollback");
@@ -106,6 +131,7 @@ interface MaintainArgs {
 export function registerMaintainTool(
   server: McpServer,
   store: MemoryStore | null,
+  remote: MaintainRemoteDeps = {},
 ): void {
   server.tool(
     "memory_maintain",
@@ -131,7 +157,9 @@ export function registerMaintainTool(
       const owned = store ? null : await openScopedStore();
       const activeStore = store ?? owned!;
       try {
-        return runMaintainAction(activeStore, args);
+        const text = runMaintainAction(activeStore, args);
+        const note = await serverNote(activeStore.getRawDb(), args, remote);
+        return mcpText(text + note);
       } finally {
         owned?.close();
       }
@@ -156,11 +184,10 @@ async function openScopedStore(): Promise<MemoryStore> {
 function runMaintainAction(
   store: MemoryStore,
   { action, prune_threshold, dry_run }: MaintainArgs,
-): ReturnType<typeof mcpText> {
+): string {
   const dryRun = dry_run ?? false;
   const db = store.getRawDb();
   const routed = routedProjects(db);
-  const note = serverNote(routed.routes);
   const notRouted =
     routed.paths.length === 0
       ? ""
@@ -169,9 +196,7 @@ function runMaintainAction(
   if (action === "decay") {
     const result = decayExcluding(store, routed.paths, dryRun);
     const prefix = dryRun ? "[DRY RUN] " : "";
-    return mcpText(
-      `${prefix}Quality decay complete: ${result.decayed} observations would decay, ${result.updated} updated.${note}`,
-    );
+    return `${prefix}Quality decay complete: ${result.decayed} observations would decay, ${result.updated} updated.`;
   }
 
   if (action === "prune") {
@@ -183,9 +208,7 @@ function runMaintainAction(
           `SELECT COUNT(*) as count FROM observations WHERE quality_score < ?${notRouted}`,
         )
         .get(threshold, ...routed.paths) as { count: number };
-      return mcpText(
-        `[DRY RUN] Would prune ${row.count} observations with quality_score < ${threshold}.${note}`,
-      );
+      return `[DRY RUN] Would prune ${row.count} observations with quality_score < ${threshold}.`;
     }
 
     // Collect the doomed IDs first, then delete through the store so each
@@ -203,9 +226,7 @@ function runMaintainAction(
       }
     ).count;
 
-    return mcpText(
-      `Pruned ${pruned} observations with quality_score < ${threshold}. ${countAfter} remaining.${note}`,
-    );
+    return `Pruned ${pruned} observations with quality_score < ${threshold}. ${countAfter} remaining.`;
   }
 
   // stats action
@@ -230,5 +251,5 @@ function runMaintainAction(
   }
   lines.push("", `**Total:** ${total} observations`);
 
-  return mcpText(lines.join("\n") + note);
+  return lines.join("\n");
 }

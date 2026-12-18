@@ -78,7 +78,10 @@ describe.skipIf("skip" in env)("knowledge client against Postgres", () => {
       srv.stop(true);
       await client.addObservation(route, input("pg offline"));
       srv = serve(port);
-      expect(await client.flushAll(5000)).toEqual({ sent: 1, remaining: 0 });
+      expect(await client.flushAll(5000)).toMatchObject({
+        sent: 1,
+        remaining: 0,
+      });
       const [got] = await client.get([w.id]);
       expect(got).toMatchObject({ title: "pg decision", author: "alice" });
     } finally {

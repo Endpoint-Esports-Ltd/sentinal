@@ -1,0 +1,148 @@
+{
+  "review_summary": "The plan covers every binding Phase 6 item: spec/notification/shared sync, the full knowledge CLI, WRITE_TIMEOUT/NOT_CAUGHT_UP/MODEL_NOT_READY handling, MIN_LSN, remote maintain, SIGTERM flush, push backfill, the login store path, the doctor v3/re-embed checks and the shared.ts split. Its unowned sidecar files are mostly declared as deviations. Two parts of the security drain-time re-check fall short of the binding rule ('same server identity, tenant and project, else dead-letter'): creates are exempt from the scope check, and the project is never re-checked by id. The plan also has a latent bug: a login-token refresh changes the scope hash, so it would dead-letter every queued patch or delete.",
+  "alignment_score": "medium",
+  "risk_level": "high",
+  "must_fix": [
+    {
+      "title": "Token refresh changes principalScope and dead-letters every legitimate queued patch/delete",
+      "detail": "Deviation 4 binds each outbox row to scope = principalScope(url, bearer) (src/knowledge/client/token.ts:106, sha256(url+\\n+bearer)). Task 9 refreshes login tokens that expire within 5 minutes, on start and on every drain tick. Each refresh issues a new bearer, so the scope changes, and the drain re-check then moves every queued patch/delete of that route to dead letters. This is Pre-Mortem #2, and no DoD tests it: Task 2's DoD only covers 'same url + same token'. For OIDC login users, any write queued across a refresh needs a manual `dead-letters --requeue`.",
+      "location": "Deviation 4; Task 2 Key Decisions/DoD; Task 9 (login-refresh.ts)",
+      "suggested_fix": "Make the binding identity stable across a refresh of the same login. Either (a) store the login's stable identity (issuer + sub/client) in the token store and use it as the binding scope for login credentials, or (b) when a refresh of the same login file succeeds, atomically rewrite the old scope to the new one in knowledge_outbox_binding. Add a Task 2/9 DoD: 'queued delete, then login refresh (same issuer/subject), then drain → sent, not dead-lettered'."
+    },
+    {
+      "title": "Creates are exempt from the tenant (scope) re-check, which contradicts the binding carry-over",
+      "detail": "The binding carry-over requires 'same server identity, tenant and project, else dead-letter'. Deviation 4 dead-letters only patch/delete on a scope change and lets creates drain after a token rotation on the same url. The plan itself says scope is the client's only tenant proxy, and admits a different token 'may be another tenant'. A queued create (possibly visibility: private, or auto-captured error/fix content) would then be written into whichever tenant the new token belongs to, for example a user who switched to a different account on a shared multi-tenant server. Idempotency by uid does not prevent this: the uid has never been seen in the other tenant. The 'Phase 5 approval' cited (phase-5.md:61, 'queued writes still drain after a token rotation') predates this security carry-over and does not override it.",
+      "location": "Deviation 4; Task 2 DoD bullet 2 ('queued create + token rotation → sent')",
+      "suggested_fix": "Apply the scope check to all kinds, after fixing the refresh problem above so routine refreshes do not trip it. Let `dead-letters --requeue` re-bind deliberately. If the coordinator still wants creates to survive a rotation, list this explicitly as a security deviation that needs sign-off, and require at least that the new token's locate/meta answer the same tenant before draining. Update the Task 2 DoD accordingly."
+    },
+    {
+      "title": "The 'same project' part of the re-check is not implemented",
+      "detail": "The binding stores only {url, scope}. The project check is limited to 'the cached association now names another server'. Several changes slip through: the same server with the project re-assigned to another namespace; the local key now resolving to a different portable project id (origin remote changed, fork disambiguation, a --map during push); or a row whose projectId no longer matches the project key's current resolution. In any of these, a queued delete or patch targets remote id N in the wrong project.",
+      "location": "Deviation 4; Task 2 (knowledge_outbox_binding schema, checkBinding)",
+      "suggested_fix": "Add project_id (and namespace when known) to knowledge_outbox_binding. In checkBinding, compare them with the current association/resolution for the row's project key, and dead-letter on any difference. Add a DoD case: 'association moved to another namespace / project id changed → dead letter, no request sent'."
+    }
+  ],
+  "should_fix": [
+    {
+      "title": "New src/memory files are outside the Phase 6 ownership row and not declared as deviations",
+      "detail": "Row 6 of the master plan's ownership table owns only `src/memory/shared.ts`, `write-mcp-tools.ts` and `mcp-tools.ts` under src/memory. Task 7 creates `src/memory/shared-gitignore.ts` and `src/memory/share-mcp-tools.ts`, and Task 14 creates `src/memory/prose-payloads.test.ts`. The new sidecar test files (`src/sidecar/memory-routes-remote.test.ts`, spec-routes/session-routes tests) and `src/cli/commands/sidecar-shutdown.test.ts` are also not covered. The phase brief says anything outside owned files must be listed for the coordinator.",
+      "location": "Deviations section 1; Tasks 7, 13, 14",
+      "suggested_fix": "Add these files to Deviation 1. Or keep the split inside owned paths, for example by justifying the new files as part of the owned shared.ts split."
+    },
+    {
+      "title": "index.ts facade will breach 400 lines; `client-sync.ts` is in Risks but in no task",
+      "detail": "The Risks table gives index.ts at 371 lines and names `client-sync.ts` as the mitigation. No task's Files list creates `client-sync.ts`, yet Tasks 2, 4, 5, 6 and 9 all add wiring to index.ts (listener plus debounce, notification interval, refresh, sync tables, team methods, specMetrics). That will likely cross 400, and the file-checker blocks at 600.",
+      "location": "Risks table; Tasks 2/4/5/6/9 Files",
+      "suggested_fix": "Add `src/knowledge/client/client-sync.ts` (+ test) to Task 4's Files as the home for the sync orchestration (spec listener, notification interval, refresh tick). Add a DoD item: 'wc -l src/knowledge/client/index.ts < 400'."
+    },
+    {
+      "title": "MIN_LSN excluded from search, which defeats read-your-writes for memory_save then memory_search",
+      "detail": "Task 1 sends x-sentinal-min-lsn on GETs and read POSTs but excludes search, session-context and locate. The carry-over's read-your-writes is mostly about an agent saving and then searching or restoring. The plan gives no reason for the exclusion, such as the server ignoring the header on those routes or a latency SLO.",
+      "location": "Task 1 Key Decisions (LSN bullet)",
+      "suggested_fix": "Either send MIN_LSN on search and session-context too (with NOT_CAUGHT_UP retry), or state why they are excluded (server behaviour or the search SLO) and record it as a coordinator question. Add a DoD: 'save then search after a write carries the header' (or the documented exception)."
+    },
+    {
+      "title": "Spec-sync trigger in the real sidecar path is not in any DoD",
+      "detail": "Pre-Mortem #1 names the risk (listener on a different module instance), and its trigger is a sidecar integration test where POST /spec/sync produces PUT …/specs/…. Task 4's DoD tests syncFromPlanFile directly, not through the sidecar route.",
+      "location": "Task 4 DoD",
+      "suggested_fix": "Add a DoD: 'sidecar POST /spec/sync on a routed project → fake server receives PUT /v1/projects/{pid}/specs/{slug} within the debounce'."
+    },
+    {
+      "title": "remoteMaintain DB access in the MCP process may be null in production",
+      "detail": "Task 8 runs remoteMaintain({db, …}) from `memory_maintain` and reads distinct knowledge_sync_state rows. In production the MCP process usually has store = null because the sidecar runs (the sidecar-path-blindness skill covers this). The plan does not say where `db` comes from on that path. If it comes from `store`, the remote maintain does nothing in production while tests pass.",
+      "location": "Task 8 Key Decisions",
+      "suggested_fix": "State the source of routed projects on the client path: a sidecar route, or opening the memory DB read-only by path. Add a test that registers the tool with {client, store: null} and asserts a POST …/admin/maintain is sent."
+    },
+    {
+      "title": "Dead-letter notifications need a project key and a source",
+      "detail": "The 'knowledge-dead-letter' warning notification has to carry a projectPath (D5). Otherwise it is filtered out of the session digest unless its source is in GLOBAL_NOTIFICATION_SOURCES. The plan names the source but not the project key, and does not say where the notification is written when the outbox is a separate file.",
+      "location": "Task 2 Key Decisions (onDeadLetter)",
+      "suggested_fix": "Specify: written to the memory DB's notifications table with projectPath = the row's local project key and source 'knowledge-dead-letter'. Add a test that the digest shows it once."
+    }
+  ],
+  "suggestions": [
+    {
+      "title": "Requeue of a delete/patch should show what it re-targets",
+      "detail": "`dead-letters --requeue <id>` re-binds a row to the current {url, scope, project}. For a delete, that sends DELETE of remote id N under a possibly different principal, which is the exact case the security rule protects against.",
+      "location": "Deviation 4; Task 10 dead-letters",
+      "suggested_fix": "Print the target url, project and remote id, and require --yes (or the interactive confirmation) to requeue a patch or delete."
+    },
+    {
+      "title": "Concurrent token refresh by the sidecar and the CLI",
+      "detail": "Both the sidecar drain tick and every `knowledge` CLI command refresh. With IdPs that rotate refresh tokens, two concurrent refreshes can invalidate each other.",
+      "location": "Task 9 / Deviation 8",
+      "suggested_fix": "Re-read the store after taking a file lock (or before the request) and skip the refresh if another process already refreshed. Test two concurrent refreshes."
+    },
+    {
+      "title": "`knowledge dead-letters` is an extra subcommand",
+      "detail": "Reasonable and needed for re-binding, but it lies outside the master plan's command list. It is already flagged as Deviation 11.",
+      "location": "Deviation 11",
+      "suggested_fix": "Keep it. Make sure Truth 5 and the Phase 8 docs carry-over mention it."
+    }
+  ],
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "risk_quality",
+      "title": "Token refresh changes principalScope and dead-letters queued patch/delete",
+      "description": "See must_fix[0].",
+      "suggested_fix": "Use a stable login identity for the binding scope, or rewrite bindings on refresh, and add a refresh DoD."
+    },
+    {
+      "severity": "must_fix",
+      "category": "requirement_coverage",
+      "title": "Creates exempt from tenant/scope re-check",
+      "description": "See must_fix[1].",
+      "suggested_fix": "Dead-letter all kinds on a scope change, or get explicit security sign-off."
+    },
+    {
+      "severity": "must_fix",
+      "category": "requirement_coverage",
+      "title": "Project re-check only compares server, not project id/namespace",
+      "description": "See must_fix[2].",
+      "suggested_fix": "Bind project_id/namespace and compare them at drain time."
+    },
+    {
+      "severity": "should_fix",
+      "category": "scope_alignment",
+      "title": "Unowned new files not declared as deviations",
+      "description": "See should_fix[0].",
+      "suggested_fix": "List them in Deviation 1."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "index.ts length; client-sync.ts in no task",
+      "description": "See should_fix[1].",
+      "suggested_fix": "Create client-sync.ts in Task 4 and add a line-count DoD."
+    },
+    {
+      "severity": "should_fix",
+      "category": "requirement_coverage",
+      "title": "MIN_LSN not sent on search",
+      "description": "See should_fix[2].",
+      "suggested_fix": "Include search and context, or justify the exclusion."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Sidecar spec-sync trigger not in DoD",
+      "description": "See should_fix[3].",
+      "suggested_fix": "Add a sidecar /spec/sync → PUT DoD."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "remoteMaintain db source with store=null",
+      "description": "See should_fix[4].",
+      "suggested_fix": "Specify the source and test with store=null."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Dead-letter notification project/source",
+      "description": "See should_fix[5].",
+      "suggested_fix": "Specify projectPath and source, and test the digest."
+    }
+  ]
+}

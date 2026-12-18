@@ -23,6 +23,8 @@ Sentinal provides these MCP tools for direct memory operations:
 
 **Team sharing:** Use `memory_share` to promote valuable observations to `.sentinal/project-memory.json` — this file is committed to git and automatically restored for all team members.
 
+**Knowledge server (team memory).** When `sentinal knowledge servers` shows the project routed to a server, saved observations go to the team: `memory_save(…, visibility="private")` keeps one to yourself; `memory_search(…, author="<name>")` narrows to one author; `memory_share(ids)` promotes your private observation to team and marks it shared. Writes made offline are queued and sent later — `sentinal knowledge status` shows the queue, `sentinal knowledge flush` sends it, `sentinal knowledge assign` picks a namespace for a new project, `sentinal knowledge push` imports older local memory, and `sentinal knowledge dead-letters` lists writes held back because the project's route or credentials changed (never sent or deleted automatically). `sentinal knowledge login` signs in to a server that uses single sign-on.
+
 See also `mcp-servers.md` → the `memory` tools (`memory_search` → `memory_timeline` → `memory_get`) for the 3-step read workflow.
 
 Use `<private>` tags to exclude content from storage. Web viewer at the Sentinal dashboard.

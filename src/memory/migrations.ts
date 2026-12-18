@@ -26,6 +26,7 @@ import { migrateV14 } from "./migrations-v14.js";
 import { migrateV15 } from "./migrations-v15.js";
 import { migrateV16 } from "./migrations-v16.js";
 import { migrateV17 } from "./migrations-v17.js";
+import { migrateV18 } from "./migrations-v18.js";
 
 // ─── Migration Runner ─────────────────────────────────────────────────────────
 
@@ -87,4 +88,5 @@ const STEPS: ReadonlyArray<readonly [number, Step]> = [
   [15, (db) => migrateV15(db)],
   [16, (db) => migrateV16(db)],
   [17, (db) => migrateV17(db)],
+  [18, (db) => migrateV18(db)],
 ];

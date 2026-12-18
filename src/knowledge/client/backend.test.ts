@@ -314,7 +314,10 @@ describe("flushAll", () => {
     server.setDown(true);
     const r = await client.addObservation(route, input("later"));
     server.setDown(false);
-    expect(await client.flushAll(2000)).toEqual({ sent: 1, remaining: 0 });
+    expect(await client.flushAll(2000)).toMatchObject({
+      sent: 1,
+      remaining: 0,
+    });
     const [remote] = await client.get([r.id]);
     expect(remote).toMatchObject({ title: "later", author: "alice" });
   });

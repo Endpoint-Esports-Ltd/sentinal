@@ -146,3 +146,49 @@ describe("runDoctor", () => {
     );
   });
 });
+
+describe("runDoctor knowledge section", () => {
+  const ok = {
+    files: {
+      [V2]: bundle("1.48.0"),
+    },
+  };
+
+  it("appends the knowledge lines and stays OK without problems", async () => {
+    const r = await runDoctor({
+      ...deps(ok),
+      knowledge: async () => ({
+        lines: ["Knowledge: local mode (no server configured)"],
+        problems: [],
+      }),
+    });
+    expect(r.lines).toContain("Knowledge: local mode (no server configured)");
+    expect(r.exitCode).toBe(0);
+    expect(r.lines.at(-1)).toBe("OK");
+  });
+
+  it("exits 1 on a knowledge problem without blaming the plugin install", async () => {
+    const r = await runDoctor({
+      ...deps(ok),
+      knowledge: async () => ({
+        lines: ["Knowledge:"],
+        problems: ["knowledge server env speaks protocol 2"],
+      }),
+    });
+    expect(r.exitCode).toBe(1);
+    const out = r.lines.join("\n");
+    expect(out).toContain("knowledge server env speaks protocol 2");
+    expect(out).not.toContain("sentinal install opencode");
+  });
+
+  it("reports a throwing knowledge check as a warning line", async () => {
+    const r = await runDoctor({
+      ...deps(ok),
+      knowledge: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.lines.join("\n")).toContain("! Knowledge check failed: boom");
+  });
+});

@@ -99,6 +99,44 @@ export function bearerFor(
 }
 
 /**
+ * What stands for the principal in its scope (Phase 6, security
+ * carry-over): the bearer, except for a `login` server whose store names a
+ * login identity — `issuer|sub|tenant` from the id_token, else the `loginId`
+ * of that login. An OIDC refresh rotates the access token but not the
+ * identity, so handles, cache rows and outbox bindings survive it; a login
+ * as another user or tenant changes it.
+ */
+export function scopeSubject(
+  server: Pick<
+    ServerConfig,
+    "name" | "token" | "tokenEnv" | "tokenFile" | "login"
+  >,
+  deps: BearerDeps,
+): string | null {
+  const bearer = bearerFor(server, deps).token;
+  if (!server.login || server.token || server.tokenEnv || server.tokenFile) {
+    return bearer;
+  }
+  if (bearer === null) return null;
+  const raw = safeRead(deps.readFile, loginStorePath(deps.home, server.name));
+  try {
+    const v = JSON.parse(raw ?? "") as {
+      identity?: unknown;
+      loginId?: unknown;
+    };
+    if (typeof v.identity === "string" && v.identity !== "") {
+      return `login:${v.identity}`;
+    }
+    if (typeof v.loginId === "string" && v.loginId !== "") {
+      return `login:${v.loginId}`;
+    }
+  } catch {
+    /* fall back to the bearer */
+  }
+  return bearer;
+}
+
+/**
  * The cache scope of a principal on a server: the client cannot see its
  * tenant or subject, so the bearer stands in for them. Switching token or
  * server switches the scope, so another principal's cached rows never show.

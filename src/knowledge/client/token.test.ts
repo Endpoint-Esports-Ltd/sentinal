@@ -1,5 +1,10 @@
 import { describe, it, expect } from "bun:test";
-import { bearerFor, loginStorePath, principalScope } from "./token.js";
+import {
+  bearerFor,
+  loginStorePath,
+  principalScope,
+  scopeSubject,
+} from "./token.js";
 
 const files = (m: Record<string, string>) => (p: string) => m[p] ?? null;
 const server = { name: "team", url: "https://k.example", discover: true };
@@ -87,5 +92,56 @@ describe("principalScope", () => {
     expect(principalScope("https://a", "other")).not.toBe(a);
     expect(principalScope("https://a", null)).not.toBe(a);
     expect(principalScope("https://a", "tok")).toBe(a);
+  });
+});
+
+describe("scopeSubject (Phase 6: stable across a login refresh)", () => {
+  const login = { ...server, login: true as const };
+  const store = (v: Record<string, unknown>) =>
+    deps({
+      readFile: files({ [loginStorePath("/sh", "team")]: JSON.stringify(v) }),
+    });
+
+  it("should be the bearer for a non-login credential", () => {
+    expect(scopeSubject({ ...server, token: "tok" }, deps())).toBe("tok");
+  });
+
+  it("should keep the same subject when only the access token changes", () => {
+    const a = scopeSubject(
+      login,
+      store({ accessToken: "a1", identity: "https://idp|u1|t1" }),
+    );
+    const b = scopeSubject(
+      login,
+      store({ accessToken: "a2", identity: "https://idp|u1|t1" }),
+    );
+    expect(a).toBe(b);
+    expect(a).not.toContain("a1");
+  });
+
+  it("should change with the subject or the tenant", () => {
+    const base = scopeSubject(
+      login,
+      store({ accessToken: "a", identity: "https://idp|u1|t1" }),
+    );
+    expect(
+      scopeSubject(
+        login,
+        store({ accessToken: "a", identity: "https://idp|u2|t1" }),
+      ),
+    ).not.toBe(base);
+    expect(
+      scopeSubject(
+        login,
+        store({ accessToken: "a", identity: "https://idp|u1|t2" }),
+      ),
+    ).not.toBe(base);
+  });
+
+  it("should use the loginId without an identity, else the bearer", () => {
+    expect(
+      scopeSubject(login, store({ accessToken: "a", loginId: "L1" })),
+    ).toBe("login:L1");
+    expect(scopeSubject(login, store({ accessToken: "a" }))).toBe("a");
   });
 });

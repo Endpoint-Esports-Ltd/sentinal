@@ -27,9 +27,9 @@ import {
   type SearchResponse,
   type SessionContextRequest,
 } from "../protocol/index.js";
+import { SyncEndpoints } from "./http-sync.js";
 import {
   KnowledgeHttpError,
-  RouteTransport,
   type CallOptions,
   type HttpDeps,
   type RouteRef,
@@ -57,7 +57,7 @@ const IndexRowsResponse = z.object({
 export type SessionContextResult =
   { status: 200; body: ContextResponse; etag: string | null } | { status: 304 };
 
-export class KnowledgeHttp extends RouteTransport {
+export class KnowledgeHttp extends SyncEndpoints {
   private compatible: Promise<MetaResponse> | null = null;
 
   // ─── Endpoints ──────────────────────────────────────────────────────────
@@ -129,7 +129,7 @@ export class KnowledgeHttp extends RouteTransport {
       `${p(pid)}/observations?ids=${ids.join(",")}`,
       undefined,
       ObservationsResponse,
-      o,
+      { ...o, read: true },
     );
     return r.observations;
   }
@@ -159,10 +159,19 @@ export class KnowledgeHttp extends RouteTransport {
 
   search(
     pid: string,
-    req: { query: string; limit?: number; types?: string[]; files?: string[] },
+    req: {
+      query: string;
+      limit?: number;
+      types?: string[];
+      files?: string[];
+      author?: string;
+    },
     o?: CallOptions,
   ): Promise<SearchResponse> {
-    return this.call("POST", `${p(pid)}/search`, req, SearchResponseSchema, o);
+    return this.call("POST", `${p(pid)}/search`, req, SearchResponseSchema, {
+      ...o,
+      read: true,
+    });
   }
 
   async sessionContext(
@@ -175,7 +184,7 @@ export class KnowledgeHttp extends RouteTransport {
       "POST",
       `${p(pid)}/session-context`,
       req,
-      o,
+      { ...o, read: true },
       etag ? { "if-none-match": etag } : undefined,
     );
     if (res.status === 304) return { status: 304 };
@@ -185,7 +194,7 @@ export class KnowledgeHttp extends RouteTransport {
 
   async timeline(
     pid: string,
-    q: { anchor?: number; before?: number; after?: number },
+    q: { anchor?: number; before?: number; after?: number; author?: string },
     o?: CallOptions,
   ): Promise<ObservationIndex[]> {
     const qs = new URLSearchParams();
@@ -197,19 +206,16 @@ export class KnowledgeHttp extends RouteTransport {
       `${p(pid)}/timeline?${qs}`,
       undefined,
       IndexRowsResponse,
-      o,
+      { ...o, read: true },
     );
     return r.observations;
   }
 
   stats(pid: string, o?: CallOptions) {
-    return this.call(
-      "GET",
-      `${p(pid)}/stats`,
-      undefined,
-      StatsResponseSchema,
-      o,
-    );
+    return this.call("GET", `${p(pid)}/stats`, undefined, StatsResponseSchema, {
+      ...o,
+      read: true,
+    });
   }
 }
 

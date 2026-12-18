@@ -237,7 +237,7 @@ describe("flushAll", () => {
       payloadFor: (_l, uid) => wire({ uid, title: "swept" }),
       timeoutMs: 2000,
     });
-    expect(r).toEqual({ sent: 1, remaining: 0 });
+    expect(r).toMatchObject({ sent: 1, remaining: 0 });
     expect(outbox.count()).toBe(0);
   });
 
@@ -253,7 +253,89 @@ describe("flushAll", () => {
     });
     const t0 = Date.now();
     const r = await flushAll({ ...deps, timeoutMs: 200 });
-    expect(r).toEqual({ sent: 0, remaining: 1 });
+    expect(r).toMatchObject({ sent: 0, remaining: 1 });
     expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe("drain-time re-check (Phase 6)", () => {
+  const binding = {
+    url: "http://k.test",
+    scope: "s1",
+    projectKey: "/repo",
+    projectId: PID_A,
+    namespace: null,
+  };
+
+  it("should dead-letter a refused row without sending it and send an accepted one", async () => {
+    const { server, outbox, deps } = await setup();
+    const moved: Array<{ uid: string | null; reason: string }> = [];
+    const ok = newUuidV7();
+    const bad = newUuidV7();
+    for (const uid of [ok, bad]) {
+      outbox.enqueueCreate({
+        route: "team",
+        projectId: PID_A,
+        uid,
+        payload: wire({ uid }),
+        binding,
+      });
+    }
+    outbox.enqueueDelete({
+      route: "team",
+      projectId: PID_A,
+      targetRemoteId: 77,
+      binding,
+    });
+    const r = await drainOutbox({
+      ...deps,
+      check: async (row) =>
+        row.uid === ok ? { ok: true } : { deadLetter: "url-changed" },
+      deadLetter: (row, reason) => {
+        moved.push({ uid: row.uid, reason });
+        outbox.markSent(row.id);
+      },
+    });
+    expect(r).toMatchObject({ sent: 1, deadLettered: 2, remaining: 0 });
+    expect(moved.map((m) => m.reason)).toEqual(["url-changed", "url-changed"]);
+    expect(server.calls.filter((c) => c.startsWith("DELETE"))).toEqual([]);
+    expect(
+      server.calls.filter((c) => c.endsWith("/observations")),
+    ).toHaveLength(1);
+  });
+
+  it("should keep a row that must wait, backed off and unsent", async () => {
+    const { server, outbox, deps } = await setup();
+    const uid = newUuidV7();
+    outbox.enqueueCreate({
+      route: "team",
+      projectId: PID_A,
+      uid,
+      payload: wire({ uid }),
+      binding,
+    });
+    const r = await drainOutbox({
+      ...deps,
+      check: async () => ({ wait: true }),
+    });
+    expect(r).toMatchObject({ sent: 0, deadLettered: 0, remaining: 1 });
+    expect(server.calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+    expect(outbox.due(10)).toHaveLength(0);
+  });
+
+  it("should never re-sweep a dead-lettered create", async () => {
+    const { s, outbox } = await setup();
+    const db = s.getRawDb();
+    const id = addLocal(s, "row");
+    const uid = ensureObservationUid(db, id)!;
+    db.prepare(
+      `INSERT INTO knowledge_dead_letter (route, project_id, kind, uid, payload, reason, queued_at, moved_at)
+       VALUES ('team', ?, 'create', ?, '{}', 'url-changed', 1, 1)`,
+    ).run(PID_A, uid);
+    db.prepare(
+      "INSERT INTO knowledge_sync_state VALUES ('/repo', 'team', ?, 0, 1)",
+    ).run(PID_A);
+    const n = sweepUnsynced({ db, outbox, payloadFor: () => ({}) });
+    expect(n).toBe(0);
   });
 });

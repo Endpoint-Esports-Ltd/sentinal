@@ -279,3 +279,68 @@ describe("resolveProject", () => {
     });
   });
 });
+
+describe("resolution provenance (Phase 6)", () => {
+  it("should say how a project resolved", async () => {
+    const located = await setup({
+      servers: [srv("a"), srv("b")],
+      assignedOn: { b: [PID_A] },
+    });
+    expect(await located.resolver.resolveProject("/repo")).toMatchObject({
+      via: "locate",
+    });
+    located.resolver.forget();
+    expect(await located.resolver.resolveProject("/repo")).toMatchObject({
+      via: "cache",
+    });
+    const only = await setup({ servers: [srv("a")] });
+    expect(await only.resolver.resolveProject("/repo")).toMatchObject({
+      via: "default",
+    });
+    const matched = await setup({
+      servers: [srv("a", { match: { projectIds: [PID_A] } }), srv("b")],
+    });
+    expect(await matched.resolver.resolveProject("/repo")).toMatchObject({
+      via: "match",
+    });
+    const selected = await setup({
+      servers: [srv("a"), srv("b", { match: { projectIds: [PID_A] } })],
+      files: { "/repo/.sentinal/knowledge.json": '{"server":"b"}' },
+    });
+    expect(await selected.resolver.resolveProject("/repo")).toMatchObject({
+      via: "project-file",
+    });
+  });
+
+  it("should report locate hits on an unresolved project", async () => {
+    const { resolver } = await setup({
+      servers: [srv("a"), srv("b")],
+      assignedOn: { a: [PID_A], b: [PID_A] },
+    });
+    expect(await resolver.resolveProject("/repo")).toMatchObject({
+      kind: "unresolved",
+      hits: { a: "default", b: "default" },
+    });
+  });
+
+  it("should remember the writable namespaces of a PROJECT_UNASSIGNED answer", async () => {
+    const { resolver } = await setup({ servers: [srv("a")] });
+    expect(resolver.writableFor("/repo")).toEqual([]);
+    resolver.markUnassigned("/repo", ["x", "y"]);
+    expect(resolver.writableFor("/repo")).toEqual(["x", "y"]);
+  });
+});
+
+describe("peek / isUnassigned (Phase 6 guard)", () => {
+  it("should peek a memoized resolution without I/O and track unassigned keys", async () => {
+    const { resolver, servers } = await setup({ servers: [srv("a")] });
+    expect(resolver.peek("/repo")).toBeUndefined();
+    await resolver.resolveProject("/repo");
+    const calls = servers.get("a")!.calls.length;
+    expect(resolver.peek("/repo")).toMatchObject({ kind: "routed" });
+    expect(servers.get("a")!.calls.length).toBe(calls);
+    expect(resolver.isUnassigned("/repo")).toBe(false);
+    resolver.markUnassigned("/repo", []);
+    expect(resolver.isUnassigned("/repo")).toBe(true);
+  });
+});

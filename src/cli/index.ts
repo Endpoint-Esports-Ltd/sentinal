@@ -41,6 +41,7 @@ import { registerUsageCommand } from "./commands/usage.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerProjectCommand } from "./commands/project-id.js";
 import { registerKnowledgeServerCommand } from "./commands/knowledge-server.js";
+import { registerKnowledgeCommand } from "./commands/knowledge.js";
 
 // ─── Version ─────────────────────────────────────────────────────────────────
 
@@ -177,6 +178,10 @@ registerProjectCommand(program);
 
 registerKnowledgeServerCommand(program, version);
 
+// ─── knowledge (client) ────────────────────────────────────────────────────
+
+registerKnowledgeCommand(program);
+
 // ─── Update check (non-blocking) ────────────────────────────────────────────
 
 async function maybeCheckForUpdate(): Promise<void> {
@@ -188,6 +193,8 @@ async function maybeCheckForUpdate(): Promise<void> {
     "hook",
     "sidecar",
     "knowledge-server",
+    // knowledge: opens the memory store (same reason as memory, below).
+    "knowledge",
     // memory: `memory setup` must call Database.setCustomSQLite() BEFORE any
     // Database opens — the update check's MemoryStore would poison it.
     "memory",

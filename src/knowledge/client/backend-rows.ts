@@ -16,6 +16,7 @@ import {
   type ServerHandle,
 } from "./backend.js";
 import { isHandle, type HandleRow } from "./handles.js";
+import type { Binding } from "./outbox.js";
 import { toPatchPayload, type LocalPatch } from "./payload.js";
 
 function fromRemote(o: RemoteObservation, handle: number): RoutedObservation {
@@ -120,6 +121,12 @@ export async function getObservations(
   });
 }
 
+/** Phase 6: the binding for a queued patch/delete of a handle. */
+function bound(core: Core, h: HandleRow): { binding?: Binding } {
+  const b = core.bind?.(h.route, h.projectId);
+  return b ? { binding: b } : {};
+}
+
 function rootsFor(core: Core, projectId: string): string {
   const r = core.db
     .prepare(
@@ -164,6 +171,7 @@ export async function updateObservation(
       core.outbox.enqueuePatch({
         route: h.route,
         projectId: h.projectId,
+        ...bound(core, h),
         uid: h.uid,
         patch: wire,
       });
@@ -182,6 +190,7 @@ export async function updateObservation(
         core.outbox.enqueuePatch({
           route: h.route,
           projectId: h.projectId,
+          ...bound(core, h),
           targetRemoteId: h.remoteId,
           patch: wire,
         });
@@ -217,6 +226,7 @@ export async function deleteObservation(
     core.outbox.enqueueDelete({
       route: h.route,
       projectId: h.projectId,
+      ...bound(core, h),
       uid: h.uid,
     });
     dropLocal();
@@ -235,6 +245,7 @@ export async function deleteObservation(
       core.outbox.enqueueDelete({
         route: h.route,
         projectId: h.projectId,
+        ...bound(core, h),
         targetRemoteId: h.remoteId,
       });
     }

@@ -12,12 +12,30 @@
  *   the network unless `force` (the drainer's probe). The first success after
  *   a failure fires `onReconnect`.
  * - `Accept-Encoding: gzip`; `keepalive` connections.
+ * - Phase 4 codes (Phase 6): `WRITE_TIMEOUT` (503) is retried like any 503
+ *   with the identical body — the same uid, so a write that did commit
+ *   replays; `NOT_CAUGHT_UP` is retried at least once (even with
+ *   `retries: 0`) and never marks the route down; `MODEL_NOT_READY` is
+ *   transient but neither retried at once nor marks the route down.
+ * - Read-your-writes: the highest `x-sentinal-lsn` seen is sent back as
+ *   `x-sentinal-min-lsn` on project-scoped reads (`read: true`).
  *
  * ⛔ Error messages are redacted; the bearer never appears in one.
  */
 import { z } from "zod";
 import { redactSecrets } from "../auth/index.js";
-import { ErrorBodySchema } from "../protocol/index.js";
+import {
+  LSN_HEADER,
+  MIN_LSN_HEADER,
+  NamespaceSchema,
+  ServerErrorBodySchema,
+  type ServerErrorCode,
+} from "../protocol/index.js";
+import { LsnTracker } from "./lsn.js";
+
+const ErrorBody = ServerErrorBodySchema.extend({
+  writableNamespaces: z.array(NamespaceSchema).optional(),
+});
 
 export type FetchFn = (
   input: string | URL | Request,
@@ -25,7 +43,7 @@ export type FetchFn = (
 ) => Promise<Response>;
 
 export type HttpErrorCode =
-  | z.infer<typeof ErrorBodySchema>["error"]
+  | ServerErrorCode
   | "NETWORK"
   | "TIMEOUT"
   | "INCOMPATIBLE"
@@ -75,7 +93,11 @@ export interface RouteRef {
   url: string;
 }
 
-type InternalOptions = CallOptions & { skipCompat?: boolean };
+/** Endpoint-layer options: `read` sends `x-sentinal-min-lsn`. */
+export type InternalOptions = CallOptions & {
+  skipCompat?: boolean;
+  read?: boolean;
+};
 
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 const MAX_DOWN_MS = 60_000;
@@ -90,6 +112,8 @@ export abstract class RouteTransport {
   private downMs = 0;
   private failed = false;
   private readonly reconnectCbs: Array<() => void> = [];
+  /** Highest commit LSN seen on this route (read-your-writes). */
+  readonly lsn = new LsnTracker();
 
   constructor(
     readonly route: RouteRef,
@@ -164,17 +188,34 @@ export abstract class RouteTransport {
     }
     if (!o.skipCompat) await this.ensureCompatible({ force: o.force });
     const retries = o.retries ?? 2;
+    const minLsn = o.read ? this.lsn.min() : null;
+    const headers = minLsn ? { ...extra, [MIN_LSN_HEADER]: minLsn } : extra;
+    let notCaughtUp = 0;
     for (let attempt = 0; ; attempt++) {
       try {
-        const res = await this.once(method, path, body, o, extra);
+        const res = await this.once(method, path, body, o, headers);
+        this.lsn.see(res.headers.get(LSN_HEADER));
+        if (res.ok || res.status === 304) {
+          this.markUp();
+          return res;
+        }
+        const err = await this.toError(res);
+        if (err.code === "NOT_CAUGHT_UP") {
+          // A standby behind our last write: never a route failure.
+          if (notCaughtUp++ < Math.max(1, retries)) {
+            await this.backoff(notCaughtUp - 1);
+            continue;
+          }
+          throw err;
+        }
+        if (err.code === "MODEL_NOT_READY") throw err;
         if (RETRY_STATUS.has(res.status) && attempt < retries) {
           await this.backoff(attempt);
           continue;
         }
         if (res.status >= 500) this.markDown();
         else this.markUp();
-        if (!res.ok && res.status !== 304) throw await this.toError(res);
-        return res;
+        throw err;
       } catch (err) {
         if (err instanceof KnowledgeHttpError && err.status > 0) throw err;
         const e =
@@ -242,9 +283,9 @@ export abstract class RouteTransport {
   }
 
   private async toError(res: Response): Promise<KnowledgeHttpError> {
-    let parsed: z.infer<typeof ErrorBodySchema> | null = null;
+    let parsed: z.infer<typeof ErrorBody> | null = null;
     try {
-      const r = ErrorBodySchema.safeParse(await res.json());
+      const r = ErrorBody.safeParse(await res.json());
       if (r.success) parsed = r.data;
     } catch {
       /* not JSON */

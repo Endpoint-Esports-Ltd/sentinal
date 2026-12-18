@@ -22,8 +22,13 @@ import type { ClientConfig, ServerConfig } from "./config.js";
 import { ensureObservationUid } from "./drain.js";
 import type { HandleStore } from "./handles.js";
 import { KnowledgeHttpError, type KnowledgeHttp } from "./http.js";
-import type { OutboxStore } from "./outbox.js";
+import type { Binding, OutboxStore } from "./outbox.js";
 import { toCreatePayload, type PayloadContext } from "./payload.js";
+import {
+  sharedFlag,
+  storeVisibility,
+  type WriteOptions,
+} from "./backend-team.js";
 import type { ReadCache } from "./cache.js";
 
 export interface ServerHandle {
@@ -45,6 +50,8 @@ export interface Core {
   now: () => number;
   server(name: string): ServerHandle | null;
   markUnassigned(projectId: string, writable: string[]): void;
+  /** Phase 6: the binding of a row queued now (drain-time re-check). */
+  bind?(route: string, projectId: string): Binding | null;
   /** Keep a background promise alive until `idle()`. */
   track(p: Promise<unknown>): void;
 }
@@ -102,7 +109,7 @@ export function payloadContext(
   };
 }
 
-function ensureSyncState(core: Core, r: RouteCtx): void {
+export function ensureSyncState(core: Core, r: RouteCtx): void {
   const max = core.db
     .prepare("SELECT COALESCE(MAX(id), 0) AS m FROM observations")
     .get() as { m: number };
@@ -172,6 +179,7 @@ export async function addObservation(
   core: Core,
   r: RouteCtx,
   input: CreateObservation,
+  opts: WriteOptions = {},
 ): Promise<WriteResult> {
   ensureSyncState(core, r);
   const res = core.service.addObservationDeduped(input);
@@ -210,8 +218,10 @@ export async function addObservation(
     };
   }
   const uid = ensureObservationUid(core.db, local.id)!;
-  const payload = toCreatePayload(
-    local,
+  // Phase 6: an explicit visibility is the row's own, so it wins at send.
+  if (opts.visibility) storeVisibility(core.db, local.id, opts.visibility);
+  const created = toCreatePayload(
+    { ...local, visibility: opts.visibility ?? null },
     uid,
     payloadContext(core, r.projectKey, r.workspace, {
       server: r.server,
@@ -219,6 +229,7 @@ export async function addObservation(
       namespace: r.namespace,
     }),
   );
+  const payload = { ...created, ...sharedFlag(local.type, opts) };
   const handle = core.handles.forPending(
     r.scope,
     r.route,
@@ -233,6 +244,13 @@ export async function addObservation(
     uid,
     payload: payload as Record<string, unknown>,
     localId: local.id,
+    binding: {
+      url: r.server.url,
+      scope: r.scope,
+      projectKey: r.projectKey,
+      projectId: r.projectId,
+      namespace: r.namespace,
+    },
   });
   if (!r.http.isDown()) await sendNow(core, r, uid);
   const remoteId = core.handles.get(handle)?.remoteId ?? null;
@@ -243,4 +261,23 @@ export async function addObservation(
     remoteId,
     observation: { ...local, id: handle, remoteId },
   };
+}
+
+/** A local row as a create body for `srv` (null when it cannot be built). */
+export function payloadContextPayload(
+  core: Core,
+  obs: Parameters<typeof toCreatePayload>[0],
+  uid: string,
+  projectPath: string,
+  srv: ServerHandle,
+): Record<string, unknown> | null {
+  try {
+    return toCreatePayload(
+      obs,
+      uid,
+      payloadContext(core, projectPath, projectPath, { server: srv.server }),
+    ) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }

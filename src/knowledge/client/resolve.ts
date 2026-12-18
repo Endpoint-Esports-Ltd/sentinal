@@ -42,13 +42,20 @@ export type Resolution =
       projectId: string;
       displayName: string | null;
       viaAutoAssign: boolean;
+      /** How it resolved (Phase 6: `servers`, `project id`). */
+      via: ResolutionVia;
     }
   | {
       kind: "unresolved";
       projectId: string;
       displayName: string | null;
       candidates: string[];
+      /** Locate hits: server name → namespace (Phase 6 prompts). */
+      hits: Record<string, string>;
     };
+
+export type ResolutionVia =
+  "cache" | "locate" | "match" | "default" | "project-file";
 
 export interface Notice {
   source: string;
@@ -77,6 +84,12 @@ export interface Resolver {
   ): Promise<Resolution | null>;
   /** A write answered 409 PROJECT_UNASSIGNED: local-only for this process. */
   markUnassigned(projectKey: string, writableNamespaces: string[]): void;
+  /** The namespaces the last PROJECT_UNASSIGNED answer named (Phase 6). */
+  writableFor(projectKey: string): string[];
+  /** A write for the project answered PROJECT_UNASSIGNED in this process. */
+  isUnassigned(projectKey: string): boolean;
+  /** The memoized resolution, without I/O (`undefined`: not memoized). */
+  peek(projectKey: string): Resolution | null | undefined;
   forget(projectKey?: string): void;
 }
 
@@ -92,6 +105,7 @@ export function createResolver(deps: ResolverDeps): Resolver {
   const now = deps.now ?? Date.now;
   const memo = new Map<string, Memo>();
   const notified = new Set<string>();
+  const writable = new Map<string, string[]>();
   const servers = deps.config.servers;
 
   const notifyOnce = (n: Notice, interactive: boolean) => {
@@ -133,6 +147,7 @@ export function createResolver(deps: ResolverDeps): Resolver {
     const project = { projectId: pid.id, displayName: pid.displayName };
 
     let candidates = servers;
+    let selected = false;
     const sel = readProjectSelection(projectKey, deps.readFile);
     if (sel.error) {
       notifyOnce(
@@ -150,6 +165,7 @@ export function createResolver(deps: ResolverDeps): Resolver {
       const chosen = servers.find((s) => s.name === sel.server);
       if (chosen && serverCoversProject(chosen, project)) {
         candidates = [chosen];
+        selected = true;
       } else {
         notifyOnce(
           {
@@ -167,11 +183,13 @@ export function createResolver(deps: ResolverDeps): Resolver {
       server: ServerConfig,
       namespace: string | null,
       viaAutoAssign: boolean,
+      via: ResolutionVia,
     ): Resolution => ({
       kind: "routed",
       server,
       namespace,
       viaAutoAssign,
+      via,
       ...project,
     });
 
@@ -181,7 +199,7 @@ export function createResolver(deps: ResolverDeps): Resolver {
       : undefined;
     if (cached && cachedServer) {
       return {
-        value: routed(cachedServer, cached.namespace, false),
+        value: routed(cachedServer, cached.namespace, false, "cache"),
         memoMs: forever,
       };
     }
@@ -214,7 +232,10 @@ export function createResolver(deps: ResolverDeps): Resolver {
         server: h.server.name,
         namespace: h.namespace,
       });
-      return { value: routed(h.server, h.namespace, false), memoMs: forever };
+      return {
+        value: routed(h.server, h.namespace, false, "locate"),
+        memoMs: forever,
+      };
     }
     if (hits.length === 0) {
       const only =
@@ -224,8 +245,13 @@ export function createResolver(deps: ResolverDeps): Resolver {
             ? candidates[0]
             : undefined;
       if (only) {
+        const via: ResolutionVia = selected
+          ? "project-file"
+          : covering.length === 1
+            ? "match"
+            : "default";
         return {
-          value: routed(only, only.defaultNamespace ?? null, true),
+          value: routed(only, only.defaultNamespace ?? null, true, via),
           memoMs: forever,
         };
       }
@@ -240,6 +266,7 @@ export function createResolver(deps: ResolverDeps): Resolver {
     const value: Resolution = {
       kind: "unresolved",
       candidates: names,
+      hits: Object.fromEntries(hits.map((h) => [h.server.name, h.namespace])),
       ...project,
     };
     if (unreachable && hits.length === 0) return { value, memoMs: 0 };
@@ -267,7 +294,18 @@ export function createResolver(deps: ResolverDeps): Resolver {
       else memo.delete(projectKey);
       return value;
     },
+    writableFor(projectKey) {
+      return writable.get(projectKey) ?? [];
+    },
+    isUnassigned(projectKey) {
+      return writable.has(projectKey);
+    },
+    peek(projectKey) {
+      const hit = memo.get(projectKey);
+      return hit && now() < hit.until ? hit.value : undefined;
+    },
     markUnassigned(projectKey, writableNamespaces) {
+      writable.set(projectKey, [...writableNamespaces]);
       memo.set(projectKey, { value: null, until: Number.POSITIVE_INFINITY });
       notifyOnce(
         {

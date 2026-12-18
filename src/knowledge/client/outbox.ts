@@ -14,43 +14,28 @@
  *   cannot carry stay a separate patch); a patch of a queued patch merges;
  * - a delete of a queued create cancels it and its patches; otherwise it
  *   supersedes the target's patches.
+ *
+ * Phase 6 (security carry-over): every new row records a `Binding` — the
+ * server url, principal scope and project it was queued for — in V18's
+ * `knowledge_outbox_binding`; a merge keeps the existing binding. The
+ * drainer re-checks it (`dead-letter.ts`). A dead-lettered create is never
+ * re-swept, and deleting its handle cancels it.
  */
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ensureOutboxTable } from "../../memory/migrations-v17.js";
+import { ensureOutboxSyncTables } from "../../memory/migrations-v18.js";
 
-export type OutboxKind = "create" | "patch" | "delete";
+import {
+  toRow,
+  type Binding,
+  type OutboxKind,
+  type OutboxRow,
+  type RawRow,
+} from "./outbox-row.js";
 
-export interface OutboxRow {
-  id: number;
-  route: string;
-  projectId: string;
-  kind: OutboxKind;
-  uid: string | null;
-  targetRemoteId: number | null;
-  payload: Record<string, unknown>;
-  localId: number | null;
-  attempts: number;
-  nextAttemptAt: number;
-  lastError: string | null;
-  createdAt: number;
-}
-
-interface RawRow {
-  id: number;
-  route: string;
-  project_id: string;
-  kind: OutboxKind;
-  uid: string | null;
-  target_remote_id: number | null;
-  payload: string;
-  local_id: number | null;
-  attempts: number;
-  next_attempt_at: number;
-  last_error: string | null;
-  created_at: number;
-}
+export type { Binding, OutboxKind, OutboxRow } from "./outbox-row.js";
 
 /** Fields an `ObservationCreate` can carry (a patch merges into them). */
 const CREATE_FIELDS = new Set([
@@ -61,6 +46,8 @@ const CREATE_FIELDS = new Set([
   "metadata",
   "citations",
   "visibility",
+  // Phase 6: sharing a still-queued create (create-only, never a patch field).
+  "shared",
 ]);
 
 /** `next_attempt_at` of a parked row: never due, still counted. */
@@ -72,45 +59,48 @@ export interface Target {
   projectId: string;
   uid?: string | null;
   targetRemoteId?: number | null;
-}
-
-function toRow(r: RawRow): OutboxRow {
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = JSON.parse(r.payload) as Record<string, unknown>;
-  } catch {
-    /* a corrupt payload is sent as {} and refused by the server → parked */
-  }
-  return {
-    id: r.id,
-    route: r.route,
-    projectId: r.project_id,
-    kind: r.kind,
-    uid: r.uid,
-    targetRemoteId: r.target_remote_id,
-    payload,
-    localId: r.local_id,
-    attempts: r.attempts,
-    nextAttemptAt: r.next_attempt_at,
-    lastError: r.last_error,
-    createdAt: r.created_at,
-  };
+  binding?: Binding;
 }
 
 export class OutboxStore {
+  /** V18 tables present (bindings, dead letters). */
+  readonly bound: boolean;
+  private readonly select: string;
+
   constructor(
-    private readonly db: Database,
+    readonly db: Database,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.bound =
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_outbox_binding'",
+        )
+        .get() !== null;
+    this.select = this.bound
+      ? `SELECT o.*, b.url AS b_url, b.scope AS b_scope, b.project_key AS b_project_key,
+           b.project_id AS b_project_id, b.namespace AS b_namespace
+         FROM outbox o LEFT JOIN knowledge_outbox_binding b ON b.outbox_id = o.id`
+      : "SELECT o.* FROM outbox o";
+  }
+
+  private rows(where: string, ...args: Array<string | number>): OutboxRow[] {
+    return (
+      this.db.prepare(`${this.select} ${where}`).all(...args) as RawRow[]
+    ).map(toRow);
+  }
 
   private find(kind: OutboxKind, t: Target): OutboxRow | null {
-    const r = this.db
-      .prepare(
-        `SELECT * FROM outbox WHERE route = ? AND kind = ?
-           AND COALESCE(uid, '') = ? AND COALESCE(target_remote_id, 0) = ?`,
-      )
-      .get(t.route, kind, t.uid ?? "", t.targetRemoteId ?? 0) as RawRow | null;
-    return r ? toRow(r) : null;
+    return (
+      this.rows(
+        `WHERE o.route = ? AND o.kind = ?
+           AND COALESCE(o.uid, '') = ? AND COALESCE(o.target_remote_id, 0) = ?`,
+        t.route,
+        kind,
+        t.uid ?? "",
+        t.targetRemoteId ?? 0,
+      )[0] ?? null
+    );
   }
 
   private insert(
@@ -120,7 +110,7 @@ export class OutboxStore {
     localId: number | null = null,
   ): void {
     const now = this.now();
-    this.db
+    const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO outbox
            (route, project_id, kind, uid, target_remote_id, payload, local_id, next_attempt_at, created_at)
@@ -137,6 +127,35 @@ export class OutboxStore {
         now,
         now,
       );
+    if (res.changes === 1 && t.binding && this.bound) {
+      const b = t.binding;
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO knowledge_outbox_binding
+             (outbox_id, url, scope, project_key, project_id, namespace)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          Number(res.lastInsertRowid),
+          b.url,
+          b.scope,
+          b.projectKey,
+          b.projectId,
+          b.namespace,
+        );
+    }
+  }
+
+  /** A create of `uid` was moved to the dead letters (never re-swept). */
+  isDeadLettered(route: string, uid: string): boolean {
+    if (!this.bound) return false;
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM knowledge_dead_letter WHERE route = ? AND uid = ? AND kind = 'create'",
+        )
+        .get(route, uid) !== null
+    );
   }
 
   private setPayload(id: number, payload: Record<string, unknown>): void {
@@ -151,8 +170,11 @@ export class OutboxStore {
     uid: string;
     payload: Record<string, unknown>;
     localId?: number | null;
+    binding?: Binding;
   }): void {
-    this.insert("create", input, input.payload, input.localId ?? null);
+    this.db.transaction(() =>
+      this.insert("create", input, input.payload, input.localId ?? null),
+    )();
   }
 
   enqueuePatch(input: Target & { patch: Record<string, unknown> }): void {
@@ -180,6 +202,14 @@ export class OutboxStore {
   enqueueDelete(input: Target): "cancelled" | "queued" {
     return this.db.transaction(() => {
       const create = input.uid ? this.find("create", input) : null;
+      if (!create && input.uid && this.isDeadLettered(input.route, input.uid)) {
+        this.db
+          .prepare(
+            "DELETE FROM knowledge_dead_letter WHERE route = ? AND uid = ?",
+          )
+          .run(input.route, input.uid);
+        return "cancelled" as const;
+      }
       const del = this.db.prepare("DELETE FROM outbox WHERE id = ?");
       const patch = this.find("patch", input);
       if (patch) del.run(patch.id);
@@ -197,27 +227,19 @@ export class OutboxStore {
   }
 
   due(limit: number, now = this.now()): OutboxRow[] {
-    return (
-      this.db
-        .prepare(
-          "SELECT * FROM outbox WHERE next_attempt_at <= ? ORDER BY id LIMIT ?",
-        )
-        .all(now, limit) as RawRow[]
-    ).map(toRow);
+    return this.rows(
+      "WHERE o.next_attempt_at <= ? ORDER BY o.id LIMIT ?",
+      now,
+      limit,
+    );
   }
 
   all(): OutboxRow[] {
-    return (
-      this.db.prepare("SELECT * FROM outbox ORDER BY id").all() as RawRow[]
-    ).map(toRow);
+    return this.rows("ORDER BY o.id");
   }
 
   parked(): OutboxRow[] {
-    return (
-      this.db
-        .prepare("SELECT * FROM outbox WHERE next_attempt_at >= ? ORDER BY id")
-        .all(PARKED) as RawRow[]
-    ).map(toRow);
+    return this.rows("WHERE o.next_attempt_at >= ? ORDER BY o.id", PARKED);
   }
 
   pendingCreates(route?: string, projectId?: string): OutboxRow[] {
@@ -293,6 +315,7 @@ export function openOutbox(input: OpenOutboxInput): {
   const dir = input.env.SENTINAL_KNOWLEDGE_OUTBOX_DIR?.trim();
   if (!dir) {
     ensureOutboxTable(input.memoryDb);
+    ensureOutboxSyncTables(input.memoryDb);
     return {
       store: new OutboxStore(input.memoryDb, input.now),
       separate: null,
@@ -309,5 +332,6 @@ export function openOutbox(input: OpenOutboxInput): {
   db.run("PRAGMA journal_mode = WAL");
   db.run("PRAGMA busy_timeout = 5000");
   ensureOutboxTable(db);
+  ensureOutboxSyncTables(db);
   return { store: new OutboxStore(db, input.now), separate: db };
 }
