@@ -384,6 +384,64 @@ describe(".sentinal/.gitignore", () => {
     expect(ignored(".sentinal/injected-rules.json")).toBe(true);
   });
 
+  // Distributed knowledge server Phase 1: `.sentinal/project-id` is committed
+  // (portable project id override, D6). V4 is the content generated before
+  // `!project-id` existed — byte-for-byte.
+  const V4_CONTENT =
+    "# Ignore everything in .sentinal/ except shared project memory, the runtime\n" +
+    "# contract, related projects, rules, and skills\n" +
+    "*\n" +
+    "!.gitignore\n" +
+    "!project-memory.json\n" +
+    "!runtime.json\n" +
+    "!related.json\n" +
+    "!rules\n" +
+    "!rules/\n" +
+    "!rules/**\n" +
+    "!skills\n" +
+    "!skills/\n" +
+    "!skills/**\n";
+
+  it("upgrades a v4 .gitignore so .sentinal/project-id becomes trackable", () => {
+    mkdirSync(join(projectDir, ".sentinal"), { recursive: true });
+    writeFileSync(gitignoreOf(projectDir), V4_CONTENT);
+
+    writeSharedMemory(projectDir, [makeSharedObs()]);
+
+    const content = readFileSync(gitignoreOf(projectDir), "utf-8");
+    expect(content).not.toBe(V4_CONTENT);
+    expect(content).toContain("!project-id\n");
+    expect(content).toContain("!related.json");
+    expect(content).toContain("!runtime.json");
+    expect(content).toContain("!skills/**");
+  });
+
+  it("tracks .sentinal/project-id in a real git repo", () => {
+    const { execFileSync } = require("node:child_process");
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
+    execFileSync("git", ["init", "-q"], { cwd: projectDir, env });
+    writeSharedMemory(projectDir, [makeSharedObs()]);
+    const ignored = (rel: string): boolean => {
+      try {
+        execFileSync("git", ["check-ignore", "-q", rel], {
+          cwd: projectDir,
+          env,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(ignored(".sentinal/project-id")).toBe(false);
+    // Guard against a too-broad negation: neighbours stay ignored.
+    expect(ignored(".sentinal/project-id.bak")).toBe(true);
+    expect(ignored(".sentinal/project-ids")).toBe(true);
+  });
+
   it("preserves a user-customized .gitignore (no known-prior match)", () => {
     mkdirSync(join(projectDir, ".sentinal"), { recursive: true });
     writeFileSync(gitignoreOf(projectDir), "custom content\n");
@@ -542,6 +600,10 @@ describe("this repo's own .sentinal/.gitignore (R9)", () => {
 
   it("does not ignore .sentinal/related.json", () => {
     expect(isIgnoredHere(".sentinal/related.json")).toBe(false);
+  });
+
+  it("does not ignore .sentinal/project-id", () => {
+    expect(isIgnoredHere(".sentinal/project-id")).toBe(false);
   });
 
   it("still ignores unrelated .sentinal/ scratch files", () => {

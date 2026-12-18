@@ -39,6 +39,7 @@ import { registerSidecarCommand } from "./commands/sidecar.js";
 import { registerStatuslineCommand } from "./commands/statusline.js";
 import { registerUsageCommand } from "./commands/usage.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
+import { registerProjectCommand } from "./commands/project-id.js";
 
 // ─── Version ─────────────────────────────────────────────────────────────────
 
@@ -166,6 +167,10 @@ registerUsageCommand(program);
 // ─── doctor ────────────────────────────────────────────────────────────────
 
 registerDoctorCommand(program);
+
+// ─── project ───────────────────────────────────────────────────────────────
+
+registerProjectCommand(program);
 
 // ─── Update check (non-blocking) ────────────────────────────────────────────
 

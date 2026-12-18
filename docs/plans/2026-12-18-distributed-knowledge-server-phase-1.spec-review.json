@@ -1,0 +1,65 @@
+{
+  "pass_summary": "Phase 1 implements the D6 precedence, the coordinator-approved trust rule (no zero-remote exception, project-local knowledge.json never consulted), all-port stripping, pid1r_ portable+forkAmbiguous, the memo, the CLI and the gitignore v5 allowlist, with table/unit/real-git/bundle-purity tests. Only minor robustness gaps remain: one never-throw hole (process.cwd() outside the try) and malformed-URL edge cases where text after a stray ':'/'/' in the userinfo can reach displayName.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 5,
+  "truths_total": 5,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "portableProjectId can throw when the process cwd was deleted",
+      "description": "src/project/portable-id.ts:245-246 evaluates `process.cwd()` (for a blank/non-string cwd) OUTSIDE the try block. process.cwd() throws ENOENT when the working directory has been removed, which is realistic in long-lived processes (sidecar, MCP server, OpenCode 2 instances) after a worktree is deleted. That breaks the 'never throws' contract the plan and the module docblock promise. portableIdForProjectKey is unaffected because it rejects blank keys before reaching this point.",
+      "suggested_fix": "Move the `start` computation inside the try (or wrap process.cwd() in its own try returning \"\"), and fall back to fallback(\"\", ...) on failure. Add a unit test that stubs process.cwd to throw and calls portableProjectId(\"\")."
+    },
+    {
+      "severity": "suggestion",
+      "category": "security",
+      "title": "Malformed userinfo can leak a fragment of a credential into displayName",
+      "description": "src/project/portable-id-normalize.ts: (1) In scp form, `user:pass@host:path` is split at the FIRST ':' (line 112-113), so host='user' and the output is 'user/pass@host:path', which keeps the password. (2) In scheme form, an unencoded '/' in the password (`https://u:p/w@host/r`) ends the authority early (line 100-105), so 'w@host' ends up in the path. Git does not accept either form as a working remote, so this is unlikely in practice. But displayName is printed by the CLI and Phase 5/6 will send it to the server, and Task 1's DoD says 'Credentials never appear in output'.",
+      "suggested_fix": "In joinHostPath (or after normalization), return null when the resulting path still contains '@' before its first '/', or when an scp host part is followed by a path whose first segment contains '@'. Add table rows for `user:pass@host:g/r.git` and `https://u:p/w@host/g/r` expecting null (or no credential substring)."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Exception fallback hashes the raw cwd instead of its realpath",
+      "description": "src/project/portable-id.ts:265-268: when resolution throws, the fallback id is pathId(start) using the raw input. Task 4 says the final fallback should be the pidl_ id of the cwd realpath. A symlinked or subdirectory path then yields a different pidl_ than the normal path branch (which hashes the identity root), so one project can get two local ids.",
+      "suggested_fix": "In the catch block, try realpathSync(start) (itself wrapped in a try) before hashing, and add a test for it."
+    },
+    {
+      "severity": "suggestion",
+      "category": "error_handling",
+      "title": "ignored-untrusted warning is misleading when no remote exists",
+      "description": "src/project/portable-id.ts:172-175 always says the file 'differs from the id derived from the remote', including in the zero-remote case and the local-path-remote case, where no remote-derived id exists.",
+      "suggested_fix": "Branch the message on remoteId === null, e.g. '.sentinal/project-id is ignored: there is no usable remote to verify it against; set trustProjectIdFiles…'."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "normalizeRemoteUrl maps the scp form and the credentialed https:443 trailing-slash form to github.com/endpoint-esports-ltd/sentinal",
+      "status": "verified",
+      "evidence": "portable-id-normalize.ts exports normalizeRemoteUrl and isLocalRemote; table rows at portable-id-normalize.test.ts:9 and :15 expect GH for both URLs, plus a credential-stripping assertion at :89."
+    },
+    {
+      "truth": "portable-id.ts hashes with \"v1\\n\" and validates ^pid(1|1r|l)_[0-9a-f]{64}$; main checkout, linked worktree and subdirectory resolve to the same id",
+      "status": "verified",
+      "evidence": "portable-id.ts:82-83 (ID_RE, HASH_VERSION); integration test portable-id.integration.test.ts:71-90 runs real git across main, worktree and src/deep; git runs in, and the id file is read from, the canonicalProjectKey root."
+    },
+    {
+      "truth": "GITIGNORE_CONTENT contains !project-id and .sentinal/project-id is not ignored in this repo",
+      "status": "verified",
+      "evidence": "shared.ts:282 adds !project-id; the v4 content is appended to KNOWN_PRIOR_GITIGNORES (:334-); .sentinal/.gitignore:16 has !project-id; check-ignore tests in shared.test.ts:419-442, plus the R9 test at :605."
+    },
+    {
+      "truth": "`bun src/cli/index.ts project id --json` prints JSON with id, source, displayName, portable, idFile",
+      "status": "verified",
+      "evidence": "registerProjectCommand is wired at src/cli/index.ts:42,173; the action prints JSON.stringify(PortableProjectId), which has all five fields; project-id.test.ts runs a subprocess smoke in a temp repo. Not run by this reviewer (shell was denied)."
+    },
+    {
+      "truth": "matchOriginGlob: `*` matches one segment, case-insensitively; a nested path does not match `/*`",
+      "status": "verified",
+      "evidence": "origin-glob.ts:28-30 (a `*` segment matches exactly one non-empty segment) and :57-72 (segment-wise memoized recursion with lowercased segments, so no ReDoS)."
+    }
+  ]
+}

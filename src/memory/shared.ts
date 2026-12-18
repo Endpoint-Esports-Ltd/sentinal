@@ -267,14 +267,19 @@ export function registerSharedTools(
  * `runtime.json` is the project-authored runtime contract (Phase 3). It is
  * committed BY THE PROJECT and must reach teammates and CI, so it is allowlisted
  * rather than ignored like the rest of `.sentinal/`'s runtime state.
+ *
+ * `project-id` is the committed portable project id override (D6 of
+ * docs/plans/2026-12-18-distributed-knowledge-server.md), honoured only under
+ * the trust rule in `src/project/portable-id.ts`.
  */
 const GITIGNORE_CONTENT = `# Ignore everything in .sentinal/ except shared project memory, the runtime
-# contract, related projects, rules, and skills
+# contract, related projects, the project id, rules, and skills
 *
 !.gitignore
 !project-memory.json
 !runtime.json
 !related.json
+!project-id
 !rules
 !rules/
 !rules/**
@@ -319,6 +324,22 @@ const KNOWN_PRIOR_GITIGNORES: readonly string[] = [
 !.gitignore
 !project-memory.json
 !runtime.json
+!rules
+!rules/
+!rules/**
+!skills
+!skills/
+!skills/**
+`,
+  // v4 — adds `!related.json` (cross-project scope, Phase 2). Superseded by
+  // v5, which adds `!project-id` (distributed knowledge server, Phase 1).
+  `# Ignore everything in .sentinal/ except shared project memory, the runtime
+# contract, related projects, rules, and skills
+*
+!.gitignore
+!project-memory.json
+!runtime.json
+!related.json
 !rules
 !rules/
 !rules/**
