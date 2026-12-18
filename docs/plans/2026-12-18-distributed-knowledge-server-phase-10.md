@@ -32,7 +32,7 @@ Wave: 2
   - Apply the supersession rule.
   - `memory_get`/search hits update `last_used_at`/`use_count` (batched).
 - **Restore / session start:** `buildSessionContext` + `renderContextIndex` replace today's restore output for Claude Code (memory-restore, pre-compact) and the OpenCode engine (lifecycle, compaction). Inputs are the git-derived query, a token budget and stale-citation labels. Add regression tests for the output shape on all three targets.
-- **Embedding model:** `src/memory/embeddings.ts` delegates to the retrieval-core embedder. `sentinal memory setup` / native-deps provision the new model. `SENTINAL_DISABLE_VECTOR_SEARCH` still works.
+- **Embedding model:** `src/memory/embeddings.ts` delegates to the retrieval-core embedder, loaded with Phase 9's v3 recipe (`deps/hf3`). This phase makes v3 setup **fatal** for vector search, falling back to FTS-only with a doctor warning, where Phase 9 made it non-fatal. `sentinal memory setup` / native-deps provision the new model. `SENTINAL_DISABLE_VECTOR_SEARCH` still works.
 - **Proof:** run the Phase 9 eval harness against the local pipeline, compare against the stored MiniLM baseline, and attach the numbers. A regression in any category blocks the phase.
 - `sentinal memory reembed` is a memory subcommand dispatched inside `src/memory/cli*.ts`, so `src/cli/index.ts` (Phase 2's in Wave 2) is not touched. Remove `@xenova/transformers` only in a later release, after the old vectors are dropped.
 - **Files (owned):** `src/memory/**` except `native-deps.ts`/`setup*.ts` (Phase 9), `src/sidecar/memory-routes.ts`, plus only the restore call sites in `src/hooks/` and `src/opencode/engine/` if their output types change.

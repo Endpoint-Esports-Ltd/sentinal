@@ -24,6 +24,7 @@ Wave: 4
   - Contains the compiled `sentinal` binary, `@huggingface/transformers` and the baked default model chosen in Phase 9 (exact dtype), so nothing is downloaded at runtime.
   - Healthcheck on `/healthz`.
   - The binary loads `@huggingface/transformers` and the model from disk (`embeddings.ts`, `native-deps.ts` resolve them under `SENTINAL_HOME`). Set `SENTINAL_HOME` (or the model paths) to the baked locations and force offline model loading.
+  - Load v3 with Phase 9's recipe: the self-contained `Bun.build` bundle with the throwing `sharp` stub, `deps/hf3` provisioned at build time, and `@huggingface/transformers` pinned at 3.8.1.
   - CI starts the image with **no network** and asserts that `/readyz` turns ready.
 - `deploy/compose/`:
   - Two knowledge-server replicas, a `pgvector/pgvector` Postgres, and optional Caddy/Traefik TLS.

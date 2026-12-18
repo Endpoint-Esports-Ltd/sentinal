@@ -122,7 +122,17 @@ deploy/                           # Phase 7 — Dockerfile, compose, Helm chart
   Postgres), and a test enforces that. The server's import graph must not reach `bun:sqlite`
   (Phase 2 test).
 - **Retrieval core API (Phase 9 → 2, 10):** `composeEmbeddingText(obs)`,
-  `Embedder { id, dim, dtype, embedQueries(texts), embedDocuments(texts) }`,
+  `Embedder { id, dim, dtype, embedQueries(texts), embedDocuments(texts): Float32Array[][] /* chunk vectors per doc, max 4 */ }`.
+  The embedder embeds one text per call: q8 output varies with batch size, and single-text
+  calls are as fast as batches, so sidecar and server vectors are byte-identical.
+  `applyFreshness` is multiplicative, on the RRF scale.
+  `buildSessionContext(lists, budget | options)` and `normalizePaths(text, {repoRoots[], home})`.
+  **Loading recipe (Phase 9 spike):** `@huggingface/transformers` 3.8.1 (pinned) loads inside a
+  `bun --compile` binary only as a self-contained `Bun.build` bundle with `sharp` stubbed as a
+  throwing function, with its native runtime provisioned in `deps/hf3` (separate from v2's
+  `deps/bin`). Phase 2's server, Phase 7's image and Phase 10's sidecar all reuse this recipe.
+  Loading the embedder Worker by file URL inside a compiled binary is unverified; Phase 2 checks
+  it.
   `identifierTokens(text)`, `extractEntities(obs)` (file paths, directories/modules, symbols,
   packages), `rrf(lists, {k: 60})`, `applyFreshness(score, obs, now)` (search-time decay only),
   `mmr(candidates, {lambda})`, `packToBudget(items, tokens)`,
