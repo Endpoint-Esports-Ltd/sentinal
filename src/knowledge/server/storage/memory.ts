@@ -5,7 +5,7 @@
  * generation counters and the lease-based embed queue. Full-text ranking is
  * a simple term-overlap count, which is enough for route and pipeline tests.
  */
-import type { Observation, ObservationIndex } from "../../protocol/index.js";
+import type { Observation } from "../../protocol/index.js";
 import {
   AUTO_CAPTURE_DEDUP_WINDOW_MS,
   FIX_TITLE_DEDUP_WINDOW_MS,
@@ -18,32 +18,18 @@ import {
   assertProjectScope,
   assertQueueScope,
   assertScope,
-  type Candidate,
-  type KnowledgeStorage,
-  type ProjectScope,
 } from "./types.js";
 import { applyPatch, isInvalid, termScore } from "./memory-helpers.js";
+import { adminMethods } from "./memory-admin.js";
+import { autoPromote, teamMethods } from "./memory-maintenance.js";
+import { notificationMethods, specMethods } from "./memory-specs.js";
+import { createMemoryState, key, type Row } from "./memory-state.js";
+import type { ServerStorage } from "./server-types.js";
 
-export interface Row extends Observation {
-  tenantId: string;
-  dedupeSignature: string | null;
-  identText: string;
-  entityKeys: string[];
-  embedText: string;
-}
+export type { Row } from "./memory-state.js";
 
-interface Job {
-  tenantId: string;
-  projectId: string;
-  attempts: number;
-  runAfter: number;
-  lastError?: string;
-}
-
-const key = (tenant: string, pid: string) => `${tenant}\u0000${pid}`;
-
-export interface MemoryStorage extends KnowledgeStorage {
-  /** Test hook: create a namespace (Phase 4 adds the real admin API). */
+export interface MemoryStorage extends ServerStorage {
+  /** Test hook: create a namespace without an audit entry. */
   addNamespace(tenantId: string, name: string): void;
 }
 
@@ -51,63 +37,28 @@ export function createMemoryStorage(
   opts: { now?: () => number } = {},
 ): MemoryStorage {
   const now = opts.now ?? Date.now;
-  const namespaces = new Map<string, Set<string>>();
-  const projects = new Map<string, { generation: number; rowCount: number }>();
-  const assignments = new Map<string, string>();
-  const rows = new Map<number, Row>();
-  const vectors = new Map<number, { model: string; vecs: Float32Array[] }[]>();
-  const jobs = new Map<number, Job>();
-  let nextId = 1;
-
-  const visible = (r: Row, ps: ProjectScope) =>
-    r.tenantId === ps.tenantId &&
-    r.projectId === ps.projectId &&
-    (r.visibility === "team" || r.author === ps.subject);
-  const visibleRows = (ps: ProjectScope) =>
-    [...rows.values()].filter((r) => visible(r, ps));
-  const project = (ps: ProjectScope) => {
-    const k = key(ps.tenantId, ps.projectId);
-    let p = projects.get(k);
-    if (!p) {
-      p = { generation: 0, rowCount: 0 };
-      projects.set(k, p);
-    }
-    return p;
-  };
-  const byNewest = (a: Row, b: Row) => b.timestamp - a.timestamp || b.id - a.id;
-  const toIndex = (r: Row): ObservationIndex => ({
-    id: r.id,
-    uid: r.uid,
-    type: r.type,
-    title: r.title,
-    author: r.author,
-    visibility: r.visibility,
-    timestamp: r.timestamp,
-    filePaths: r.filePaths,
-  });
-  const toCandidate = (r: Row, boost?: readonly string[]): Candidate => ({
-    ...toIndex(r),
-    qualityScore: r.qualityScore,
-    lastUsedAt: r.lastUsedAt,
-    useCount: r.useCount,
-    invalidatedAt: r.invalidatedAt,
-    supersededBy: r.supersededBy,
-    shared: r.shared,
-    entityMatch: !!boost?.some((k) => r.entityKeys.includes(k)),
-  });
-  const publicRow = (r: Row): Observation => {
-    const {
-      tenantId: _t,
-      dedupeSignature: _d,
-      identText: _i,
-      entityKeys: _e,
-      embedText: _x,
-      ...obs
-    } = r;
-    return structuredClone(obs);
-  };
+  const st = createMemoryState(now);
+  const {
+    namespaces,
+    projects,
+    assignments,
+    rows,
+    vectors,
+    jobs,
+    visible,
+    visibleRows,
+    project,
+    byNewest,
+    toIndex,
+    toCandidate,
+    publicRow,
+  } = st;
 
   return {
+    ...adminMethods(st),
+    ...specMethods(st),
+    ...teamMethods(st),
+    ...notificationMethods(st),
     addNamespace(tenantId, name) {
       const set = namespaces.get(tenantId) ?? new Set(["default"]);
       set.add(name);
@@ -136,7 +87,7 @@ export function createMemoryStorage(
       }
       return out;
     },
-    async assign(scope, pid, ns) {
+    async assign(scope, pid, ns, displayName) {
       assertScope(scope);
       const k = key(scope.tenantId, pid);
       const current = assignments.get(k);
@@ -145,6 +96,15 @@ export function createMemoryStorage(
         throw new Error(`namespace ${ns} does not exist`);
       }
       assignments.set(k, ns);
+      st.assignmentMeta.set(k, {
+        assignedAt: now(),
+        assignedBy: scope.subject,
+      });
+      const proj = st.projectByKey(k);
+      proj.displayName ??= displayName ?? null;
+      st.writeAudit(scope.tenantId, scope.subject, "project.assign", ns, {
+        projectId: pid,
+      });
       return { status: "assigned", namespace: ns };
     },
 
@@ -159,7 +119,14 @@ export function createMemoryStorage(
           : { status: "uid_conflict" };
       }
       const p = prepareObservation(input);
-      const mine = visibleRows(ps).filter((r) => r.type === p.type);
+      // D11: team rows dedupe with team rows (any author); a private row
+      // only into the same author's private row.
+      const mine = visibleRows(ps).filter(
+        (r) =>
+          r.type === p.type &&
+          r.visibility === p.visibility &&
+          (p.visibility === "team" || r.author === ps.subject),
+      );
       const dup =
         (p.dedupeSignature &&
           mine
@@ -180,10 +147,14 @@ export function createMemoryStorage(
             .sort(byNewest)[0]);
       if (dup) {
         dup.occurrences += 1;
+        if (dup.author !== ps.subject && !dup.authors.includes(ps.subject)) {
+          dup.authors.push(ps.subject);
+        }
+        project(ps).generation += 1;
         return { status: "deduped", observation: publicRow(dup) };
       }
       const row: Row = {
-        id: nextId++,
+        id: st.nextRowId(),
         uid: p.uid,
         projectId: ps.projectId,
         sessionId: p.sessionId,
@@ -210,6 +181,7 @@ export function createMemoryStorage(
         identText: p.identText,
         entityKeys: p.entityKeys,
         embedText: p.embedText,
+        authors: [],
       };
       rows.set(row.id, row);
       jobs.set(row.id, {
@@ -217,6 +189,7 @@ export function createMemoryStorage(
         projectId: ps.projectId,
         attempts: 0,
         runAfter: now(),
+        enqueuedAt: now(),
       });
       const proj = project(ps);
       proj.generation += 1;
@@ -232,6 +205,7 @@ export function createMemoryStorage(
         if (o.markUsed) {
           r.useCount += 1;
           r.lastUsedAt = now();
+          autoPromote(st, ps, r);
         }
         out.push(publicRow(r));
       }
@@ -250,6 +224,7 @@ export function createMemoryStorage(
           projectId: r.projectId,
           attempts: 0,
           runAfter: now(),
+          enqueuedAt: now(),
         });
       }
       project(ps).generation += 1;
@@ -271,6 +246,7 @@ export function createMemoryStorage(
       assertProjectScope(ps);
       const { anchor, before, after } = opts;
       const list = visibleRows(ps)
+        .filter((r) => opts.author === undefined || r.author === opts.author)
         .sort((a, b) => a.timestamp - b.timestamp || a.id - b.id)
         .map(toIndex);
       if (anchor === undefined) return list.slice(-before || list.length);
@@ -345,7 +321,7 @@ export function createMemoryStorage(
             .sort((a, b) => b.sim - a.sim)
             .slice(0, q.limit)
             .map((x) => toCandidate(x.r, q.boostKeys));
-      return { vector, fts };
+      return { vector, fts, plan: qv ? "exact" : "none" };
     },
     async generation(ps) {
       assertProjectScope(ps);
@@ -375,6 +351,7 @@ export function createMemoryStorage(
             projectId: j.projectId,
             observationId: id,
             text: rows.get(id)!.embedText,
+            enqueuedAt: j.enqueuedAt,
           };
         });
     },
@@ -394,6 +371,15 @@ export function createMemoryStorage(
       if (!j || j.tenantId !== js.tenantId) return;
       j.lastError = error;
       j.runAfter = j.attempts >= MAX_EMBED_ATTEMPTS ? Infinity : now();
+    },
+    async releaseEmbedJobs(qs, released) {
+      assertQueueScope(qs);
+      for (const r of released) {
+        const j = jobs.get(r.observationId);
+        if (!j || j.tenantId !== r.tenantId) continue;
+        j.runAfter = now();
+        j.attempts = Math.max(0, j.attempts - 1);
+      }
     },
     async ping() {
       return true;

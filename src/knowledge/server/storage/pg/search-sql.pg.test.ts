@@ -86,7 +86,30 @@ describe.skipIf(skip)("Postgres hybrid candidates", () => {
     expect(after.results.map((x) => x.id)).toEqual([r.observation.id]);
   });
 
-  it("should rank FTS by normalized ts_rank with ties oldest first", async () => {
+  it("should rank FTS by BM25: a rare term outranks more common matches", async () => {
+    const s = storage();
+    const ps = await setupProject(s, freshTenant(), "alice");
+    const make = async (title: string, content: string) => {
+      const r = await s.createObservation(ps, input({ title, content }));
+      if (r.status !== "created") throw new Error("unexpected");
+      return r.observation.id;
+    };
+    for (let i = 0; i < 10; i++) {
+      await make(`Deploy config step ${i}`, "deploy the config to staging");
+    }
+    const rare = await make("Notes on xyzzyq", "the xyzzyq flag is off");
+    const lists = await s.searchCandidates(ps, {
+      queryVector: null,
+      terms: ["xyzzyq", "deploy", "config"],
+      modelId: MODEL.modelKey,
+      limit: 20,
+    });
+    // ts_rank (no IDF) put the ten two-term rows first; BM25's IDF does not.
+    expect(lists.fts[0]?.id).toBe(rare);
+    expect(lists.fts).toHaveLength(11);
+  });
+
+  it("should rank FTS by BM25 with ties oldest first", async () => {
     const s = storage();
     const ps = await setupProject(s, freshTenant(), "alice");
     const make = async (title: string, timestamp: number) => {
@@ -107,6 +130,57 @@ describe.skipIf(skip)("Postgres hybrid candidates", () => {
       limit: 10,
     });
     expect(lists.fts.map((c) => c.id)).toEqual([old, twin, one]);
+  });
+
+  it("should rerank the BM25 pool by term frequency", async () => {
+    const s = storage();
+    const ps = await setupProject(s, freshTenant(), "alice");
+    const make = async (title: string, timestamp: number) => {
+      const r = await s.createObservation(
+        ps,
+        input({ title, content: "one two", timestamp }),
+      );
+      if (r.status !== "created") throw new Error("unexpected");
+      return r.observation.id;
+    };
+    // Same distinct-lexeme length; the older row would win a tie.
+    const once = await make("quuxle note", 1_000);
+    const thrice = await make("quuxle quuxle quuxle note", 2_000);
+    const lists = await s.searchCandidates(ps, {
+      queryVector: null,
+      terms: ["quuxle"],
+      modelId: MODEL.modelKey,
+      limit: 10,
+    });
+    expect(lists.fts.map((c) => c.id)).toEqual([thrice, once]);
+  });
+
+  it("should never materialize the project's rows (load: 100k-row projects)", async () => {
+    const s = storage();
+    const tenant = freshTenant();
+    const ps = await setupProject(s, tenant, "alice");
+    for (let i = 0; i < 10; i++) {
+      await s.createObservation(ps, input({ title: `row ${i} deploy` }));
+    }
+    for (const mode of ["exact", "hnsw"] as const) {
+      const plan = await withScope(app, ps, async (tx) => {
+        if (mode === "hnsw") await hnswSettings(tx, 100);
+        const q = {
+          queryVector: axisVector(3),
+          terms: ["deploy", "row"],
+          modelId: MODEL.modelKey,
+          limit: 10,
+        };
+        const rows = await tx.unsafe(
+          `EXPLAIN ${buildCandidateSql({ vector: mode, fts: true })}`,
+          candidateParams(app, ps, q, mode),
+        );
+        return rows
+          .map((r: Record<string, string>) => r["QUERY PLAN"])
+          .join("\n");
+      });
+      expect(plan).not.toContain("CTE Scan on base");
+    }
   });
 
   it("should order equal vector distances oldest first", async () => {

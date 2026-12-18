@@ -4,13 +4,19 @@
  * → embed queue (roles `all` and `embed`, started once the model is warm)
  * → `Bun.serve`.
  *
- * `stop()` stops the queue (finishing its batch), the listener, the
- * embedder and the pool, in that order. Callers exit only after it resolves:
- * exiting while ONNX is mid-inference is unsafe (Phase 2 spike).
+ * `stop()` (Phase 4 drain): the listener stops accepting; requests already
+ * in flight get ≤ `DRAIN_MS` to finish (then connections are closed); the
+ * queue stops after its current document and RELEASES the rest of its
+ * claimed batch (claimable at once by another replica); then the embedder
+ * and the pool close. Callers exit only after it resolves: exiting while
+ * ONNX is mid-inference is unsafe (Phase 2 spike).
+ *
+ * The listener refuses bodies above `LISTENER_MAX_BODY` before they are
+ * buffered (the JSON parser's own limit is `MAX_BODY_BYTES`).
  */
 import { SQL } from "bun";
 import type { Embedder } from "../../retrieval/index.js";
-import { createAuthenticator } from "../auth/index.js";
+import { createAuthenticator, type TokensFileState } from "../auth/index.js";
 import { createApp, type AppLog, type Readiness } from "./app.js";
 import {
   requireDatabaseUrl,
@@ -19,6 +25,11 @@ import {
 } from "./config.js";
 import { createServerEmbedder } from "./embed/provider.js";
 import { createEmbedQueue } from "./embed/queue.js";
+import { trackInFlight } from "./drain.js";
+import { MAX_BODY_BYTES } from "./http.js";
+import { runCanaryTargets, startCanaryInterval } from "./canary-schedule.js";
+import { createServerMetrics } from "./metrics.js";
+import { createPgWal } from "./storage/pg/wal.js";
 import { checkAppRole, migrationStatus } from "./storage/pg/migrate.js";
 import { errorText } from "./redact.js";
 import { createPgStorage } from "./storage/pg/storage.js";
@@ -40,9 +51,9 @@ type Fetch = (
   server?: { requestIP(req: Request): { address: string } | null },
 ) => Promise<Response>;
 
-const HEALTH = new Set(["/healthz", "/readyz"]);
+const HEALTH = new Set(["/healthz", "/readyz", "/metrics"]);
 
-/** The `embed` role serves only `/healthz` and `/readyz`. */
+/** The `embed` role serves only `/healthz`, `/readyz` and `/metrics`. */
 export function roleFetch(role: ServerRole, inner: Fetch): Fetch {
   if (role !== "embed") return inner;
   return async (req, server) =>
@@ -56,6 +67,8 @@ export function createReadiness(c: {
   migrations: () => Promise<{ applied: number; latest: number }>;
   role: { ok: boolean };
   modelReady: () => boolean;
+  /** The tokens file state; null when the `tokens` mode is not configured. */
+  tokensFile?: () => TokensFileState | null;
 }): () => Promise<Readiness> {
   return async () => {
     const db = await c.ping().catch(() => false);
@@ -65,10 +78,17 @@ export function createReadiness(c: {
           .then((m) => m.applied === m.latest)
           .catch(() => false)
       : false;
-    const checks = { db, migrations, role: c.role.ok, model: c.modelReady() };
-    return { ok: Object.values(checks).every(Boolean), checks };
+    const base = { db, migrations, role: c.role.ok, model: c.modelReady() };
+    const ok = Object.values(base).every(Boolean);
+    const tf = c.tokensFile?.() ?? null;
+    if (!tf) return { ok, checks: base };
+    const tokensFile = { ok: tf.ok, tokens: tf.tokens, loadedAt: tf.loadedAt };
+    return { ok: ok && tf.ok, checks: { ...base, tokensFile } };
   };
 }
+
+/** Headroom above the JSON limit, so an oversized body still gets our 413/400. */
+export const LISTENER_MAX_BODY = 2 * MAX_BODY_BYTES;
 
 export interface StartOptions {
   version: string;
@@ -107,12 +127,14 @@ export async function startServer(
       cacheDir: cfg.modelCache,
       localModelPath: cfg.modelPath,
       offline: cfg.modelOffline,
+      threads: cfg.embedThreads,
     });
   const storage = createPgStorage(sql, {
     exactMaxRows: cfg.exactMaxRows,
     efSearch: cfg.efSearch,
     modelId: embedder.modelKey,
   });
+  const metrics = createServerMetrics();
   const queue =
     cfg.role === "api"
       ? null
@@ -121,15 +143,35 @@ export async function startServer(
           embedder,
           pollMs: cfg.embedPollMs,
           log: (m) => log("warn", m),
+          metrics,
         });
   let warm = false;
   let stopping = false;
+  let stopCanary = () => {};
   const warmup = embedder
     .warmup()
     .then(({ loadMs }) => {
       warm = true;
       log("info", "embedder ready", { model: embedder.modelKey, loadMs });
-      if (!stopping) queue?.start();
+      if (stopping) return;
+      queue?.start();
+      stopCanary = startCanaryInterval(cfg.canaryIntervalMs, async () => {
+        const r = await runCanaryTargets({
+          storage,
+          embedder,
+          targets: cfg.canaryTargets,
+          metrics,
+          log,
+        });
+        if (!r.pass) {
+          // Counts only: never project ids in logs or metrics.
+          log("warn", "recall canary failed", {
+            targets: r.results.length,
+            failed: r.results.filter((x) => !("result" in x) || !x.result.pass)
+              .length,
+          });
+        }
+      });
     })
     .catch((e) =>
       log("error", "embedder failed to load", {
@@ -138,6 +180,14 @@ export async function startServer(
     );
 
   const auth = createAuthenticator({ ...cfg.auth, log });
+  const tokensFile = () =>
+    cfg.auth.modes.includes("tokens") ? auth.tokensFileState() : null;
+  metrics.registry.collect(() => {
+    const tf = tokensFile();
+    if (!tf) return;
+    metrics.tokensFileOk.set({}, tf.ok ? 1 : 0);
+    metrics.tokensFileTokens.set({}, tf.tokens);
+  });
   const app = createApp({
     storage,
     embedder: () => (warm ? embedder : null),
@@ -147,12 +197,22 @@ export async function startServer(
       migrations: () => migrationStatus(sql),
       role,
       modelReady: () => warm,
+      tokensFile,
     }),
+    metrics,
     queue: queue ?? undefined,
+    wal: createPgWal(sql),
     config: {
       serverVersion: opts.version,
       exactMaxRows: cfg.exactMaxRows,
       locateRatePerMin: cfg.locateRate,
+      ratePerMin: cfg.ratePerMin,
+      authFailPerMin: cfg.authFailPerMin,
+      cacheMax: cfg.cacheMax,
+      cacheTtlMs: cfg.cacheTtlMs,
+      lsnWaitMs: cfg.lsnWaitMs,
+      writeTimeoutMs: cfg.writeTimeoutMs,
+      metricsMode: cfg.metrics,
       model: {
         id: embedder.id,
         dim: embedder.dim,
@@ -162,12 +222,13 @@ export async function startServer(
     },
     log,
   });
-  const fetch = roleFetch(cfg.role, app.fetch);
+  const inFlight = trackInFlight(roleFetch(cfg.role, app.fetch));
   const { hostname, port } = parseBind(cfg.auth.bind ?? "127.0.0.1", cfg.port);
   const server = Bun.serve({
     hostname,
     port,
-    fetch: (req, srv) => fetch(req, srv),
+    maxRequestBodySize: LISTENER_MAX_BODY,
+    fetch: (req, srv) => inFlight.fetch(req, srv),
   });
   const host = hostname.includes(":") ? `[${hostname}]` : hostname;
   const url = `http://${host}:${server.port}`;
@@ -177,8 +238,24 @@ export async function startServer(
     url,
     async stop() {
       stopping = true;
+      stopCanary();
+      const closed = server.stop();
+      const drained = await inFlight.drain(cfg.drainMs);
+      if (!drained) {
+        log("warn", "drain budget exceeded; closing connections", {
+          inFlight: inFlight.inFlight(),
+          drainMs: cfg.drainMs,
+        });
+        await server.stop(true);
+      } else {
+        // Idle keep-alives close at once; a stalled client is cut off.
+        const done = await Promise.race([
+          closed.then(() => true),
+          Bun.sleep(cfg.drainMs).then(() => false),
+        ]);
+        if (!done) await server.stop(true);
+      }
       await queue?.stop();
-      await server.stop();
       await warmup;
       await embedder.close();
       await sql.close();

@@ -75,3 +75,34 @@ describe("createServerEmbedder", () => {
     await e.close();
   });
 });
+
+describe("createServerEmbedder threads", () => {
+  async function threadsFor(threads: number | undefined) {
+    const seen: unknown[] = [];
+    const log: string[] = [];
+    const inner = fakeModule(log);
+    const e = createServerEmbedder({
+      threads,
+      loader: async () => ({
+        env: inner.env,
+        async pipeline(task, model, options) {
+          seen.push(options);
+          return inner.pipeline(task, model, options);
+        },
+      }),
+    });
+    await e.embedQueries(["a"]);
+    await e.close();
+    return (seen[0] as { session_options: { intraOpNumThreads: number } })
+      .session_options.intraOpNumThreads;
+  }
+
+  it("should default to one intra-op thread", async () => {
+    expect(await threadsFor(undefined)).toBe(1);
+  });
+
+  it("should pass EMBED_THREADS through (0 = the runtime default)", async () => {
+    expect(await threadsFor(4)).toBe(4);
+    expect(await threadsFor(0)).toBe(0);
+  });
+});

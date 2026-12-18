@@ -1,7 +1,8 @@
 /**
  * The server's hybrid search pipeline — the eval's `hybrid-gte` reference
- * (vector top-50 ⊕ identifier-split FTS top-50, shared `rrf`), plus the
- * entity boost for the caller's files and `applyFreshness`.
+ * (vector top-50 ⊕ identifier-split BM25 FTS top-50); ranking (per-query
+ * `fusionWeights`, entity list/boost, tie-breaker freshness) lives in
+ * ranking.ts.
  *
  * Storage returns both candidate lists from ONE statement
  * (`searchCandidates`); this module only ranks. Without an embedder (not
@@ -9,31 +10,27 @@
  * response says so with `degraded: "fts-only"`.
  */
 import {
-  applyFreshness,
   entityKey,
   extractEntities,
   identifierTokens,
   queryTerms,
-  rrf,
   type Embedder,
 } from "../../../retrieval/index.js";
-import type {
-  ObservationIndex,
-  SearchRequest,
-  SearchResponse,
-} from "../../protocol/index.js";
-import type {
-  Candidate,
-  CandidateLists,
-  KnowledgeStorage,
-  ProjectScope,
-} from "../storage/types.js";
+import type { SearchRequest, SearchResponse } from "../../protocol/index.js";
+import type { ServerMetrics } from "../metrics.js";
+import type { KnowledgeStorage, ProjectScope } from "../storage/types.js";
+import { queryBoostKeys, rankCandidates, type EntityMode } from "./ranking.js";
 
 /** Candidates per list (the eval's CANDIDATES). */
 export const CANDIDATES = 50;
-export const ENTITY_BOOST = 1.25;
 
-export type ScoredIndex = ObservationIndex & { score: number };
+export {
+  ENTITY_BOOST,
+  SERVER_FRESHNESS,
+  rankCandidates,
+  type EntityMode,
+  type ScoredIndex,
+} from "./ranking.js";
 
 /** FTS OR-terms: stop-worded query terms ∪ identifier parts, `[a-z0-9]+`. */
 export function searchTerms(query: string): string[] {
@@ -50,56 +47,6 @@ export function boostKeysFor(files: readonly string[] | undefined): string[] {
   );
 }
 
-function trim(c: Candidate, score: number): ScoredIndex {
-  return {
-    id: c.id,
-    uid: c.uid,
-    type: c.type,
-    title: c.title,
-    author: c.author,
-    visibility: c.visibility,
-    timestamp: c.timestamp,
-    filePaths: c.filePaths,
-    score,
-  };
-}
-
-export function rankCandidates(
-  lists: CandidateLists,
-  opts: {
-    now: number;
-    limit: number;
-    /** false = plain RRF (+ entity boost): the eval's hybrid-gte parity. */
-    freshness?: boolean;
-  },
-): ScoredIndex[] {
-  const byId = new Map<number, Candidate>();
-  for (const c of [...lists.vector, ...lists.fts]) {
-    const seen = byId.get(c.id);
-    if (!seen) byId.set(c.id, c);
-    else if (c.entityMatch && !seen.entityMatch) {
-      byId.set(c.id, { ...seen, entityMatch: true });
-    }
-  }
-  const fused = rrf([
-    lists.vector.map((c) => c.id),
-    lists.fts.map((c) => c.id),
-  ]);
-  return fused
-    .map(({ id, score }) => {
-      const c = byId.get(id)!;
-      const boosted = c.entityMatch ? score * ENTITY_BOOST : score;
-      return trim(
-        c,
-        opts.freshness === false
-          ? boosted
-          : applyFreshness(boosted, c, opts.now),
-      );
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, opts.limit);
-}
-
 export interface SearchProjectArgs {
   storage: KnowledgeStorage;
   /** Null when the embedder is not ready: FTS-only. */
@@ -110,8 +57,12 @@ export interface SearchProjectArgs {
   /** A precomputed query vector (batch search embeds all queries at once). */
   queryVector?: Float32Array | null;
   now?: number;
-  /** Default true; false only for the parity eval. */
+  /** Default true (the tie-breaker profile); false = plain fusion. */
   freshness?: boolean;
+  /** Eval knob; production uses `DEFAULT_ENTITY_MODE`. */
+  entityMode?: EntityMode;
+  /** Per-stage histograms (embed, db, rank), labelled with the vector plan. */
+  metrics?: Pick<ServerMetrics, "searchStage">;
 }
 
 export async function embedQuery(
@@ -129,10 +80,12 @@ export async function embedQuery(
 export async function searchProject(
   a: SearchProjectArgs,
 ): Promise<SearchResponse> {
-  const queryVector =
-    a.queryVector !== undefined
-      ? a.queryVector
-      : await embedQuery(a.embedder, a.req.query);
+  const t0 = performance.now();
+  const embedded = a.queryVector === undefined;
+  const queryVector = embedded
+    ? await embedQuery(a.embedder, a.req.query)
+    : (a.queryVector ?? null);
+  const t1 = performance.now();
   const lists = await a.storage.searchCandidates(a.ps, {
     queryVector,
     terms: searchTerms(a.req.query),
@@ -141,13 +94,24 @@ export async function searchProject(
     types: a.req.types,
     author: a.req.author,
     includeInvalid: a.req.includeInvalid,
-    boostKeys: boostKeysFor(a.req.files),
+    boostKeys: queryBoostKeys(a.req.query, a.req.files),
   });
+  const t2 = performance.now();
   const results = rankCandidates(lists, {
     now: a.now ?? Date.now(),
     limit: a.req.limit,
+    query: a.req.query,
     freshness: a.freshness,
+    entityMode: a.entityMode,
   });
+  if (a.metrics) {
+    const plan = lists.plan ?? (queryVector ? "exact" : "none");
+    const stage = (name: string, ms: number) =>
+      a.metrics!.searchStage.observe({ stage: name, plan }, ms / 1000);
+    if (embedded && a.embedder) stage("embed", t1 - t0);
+    stage("db", t2 - t1);
+    stage("rank", performance.now() - t2);
+  }
   return queryVector ? { results } : { results, degraded: "fts-only" };
 }
 

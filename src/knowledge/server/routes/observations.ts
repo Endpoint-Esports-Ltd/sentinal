@@ -17,6 +17,10 @@ import {
   parseValue,
   queryObject,
 } from "../http.js";
+import {
+  LSN_HEADER,
+  TimelineAuthorQuerySchema,
+} from "../../protocol/server-team.js";
 import { resolveProject } from "../project-access.js";
 
 const PID = "(?<pid>[^/]+)";
@@ -38,6 +42,17 @@ function observationId(ctx: RouteCtx): number | null {
 
 const notFound = () => errorResponse("NOT_FOUND", 404);
 
+/**
+ * The commit LSN of a write that just committed (read AFTER the storage
+ * call returned), or null without WAL access (in-memory storage).
+ */
+async function commitLsn(ctx: RouteCtx): Promise<string | null> {
+  return ctx.deps.wal ? ctx.deps.wal.currentLsn() : null;
+}
+
+const lsnHeaders = (lsn: string | null): Record<string, string> =>
+  lsn ? { [LSN_HEADER]: lsn } : {};
+
 export const observationRoutes: Route[] = [
   {
     method: "POST",
@@ -58,9 +73,16 @@ export const observationRoutes: Route[] = [
       if (r.status === "uid_conflict")
         return errorResponse("UID_CONFLICT", 409);
       if (r.status === "created") ctx.deps.queue?.wake();
+      const lsn = await commitLsn(ctx);
       return json(
-        { id: r.observation.id, uid: r.observation.uid, status: r.status },
+        {
+          id: r.observation.id,
+          uid: r.observation.uid,
+          status: r.status,
+          ...(lsn ? { lsn } : {}),
+        },
         r.status === "created" ? 201 : 200,
+        lsnHeaders(lsn),
       );
     },
   },
@@ -107,7 +129,12 @@ export const observationRoutes: Route[] = [
         });
       }
       ctx.deps.queue?.wake();
-      return json({ id, status: "updated" });
+      const lsn = await commitLsn(ctx);
+      return json(
+        { id, status: "updated", ...(lsn ? { lsn } : {}) },
+        200,
+        lsnHeaders(lsn),
+      );
     },
   },
   {
@@ -124,14 +151,19 @@ export const observationRoutes: Route[] = [
       const id = observationId(ctx);
       if (id === null) return notFound();
       const r = await ctx.deps.storage.deleteObservation(access.ps, id);
-      return r === "ok" ? new Response(null, { status: 204 }) : notFound();
+      if (r !== "ok") return notFound();
+      const lsn = await commitLsn(ctx);
+      return new Response(null, { status: 204, headers: lsnHeaders(lsn) });
     },
   },
   {
     method: "GET",
     path: at("/timeline"),
     async handle(ctx) {
-      const q = parseValue(queryObject(ctx.url), TimelineQuerySchema);
+      const q = parseValue(
+        queryObject(ctx.url),
+        TimelineQuerySchema.extend(TimelineAuthorQuerySchema.shape),
+      );
       if (!q.ok) return q.res;
       const access = await read(ctx);
       if (!access.ok) return access.res;

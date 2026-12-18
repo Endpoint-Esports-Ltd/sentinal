@@ -1,8 +1,26 @@
 import { describe, expect, it } from "bun:test";
+import { runAdminContract } from "./contract-admin.js";
+import { runSpecsContract } from "./contract-specs.js";
+import { runTeamContract } from "./contract-team.js";
 import { runStorageContract } from "./contract.js";
 import { createMemoryStorage } from "./memory.js";
 
 runStorageContract("memory", async () => ({
+  storage: createMemoryStorage(),
+  dispose: async () => {},
+}));
+
+runAdminContract("memory", async () => ({
+  storage: createMemoryStorage(),
+  dispose: async () => {},
+}));
+
+runTeamContract("memory", async () => ({
+  storage: createMemoryStorage(),
+  dispose: async () => {},
+}));
+
+runSpecsContract("memory", async () => ({
   storage: createMemoryStorage(),
   dispose: async () => {},
 }));

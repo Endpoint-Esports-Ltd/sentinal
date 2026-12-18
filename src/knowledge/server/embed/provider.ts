@@ -23,6 +23,12 @@ export interface ServerEmbedderConfig {
   localModelPath?: string;
   /** Never download models. */
   offline?: boolean;
+  /**
+   * onnxruntime intra-op threads (`EMBED_THREADS`). Default 1, so a
+   * `--role all` replica keeps cores for HTTP; 0 = the runtime default
+   * (all physical cores) — for `--role embed` replicas.
+   */
+  threads?: number;
   /** Override the module loader (tests). */
   loader?: TransformersLoader;
 }
@@ -67,6 +73,6 @@ export function createServerEmbedder(cfg: ServerEmbedderConfig): Embedder {
     cacheDir: cfg.cacheDir,
     localModelPath: cfg.localModelPath,
     allowRemoteModels: !cfg.offline,
-    intraOpNumThreads: 1,
+    intraOpNumThreads: cfg.threads ?? 1,
   });
 }

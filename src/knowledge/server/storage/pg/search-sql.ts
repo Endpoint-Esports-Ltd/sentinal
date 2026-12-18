@@ -8,7 +8,9 @@
  * `(tenant, project, model)` B-tree — the `+ 0` makes the ORDER BY
  * expression unindexable, so HNSW is never used. Larger projects use HNSW
  * with `hnsw.iterative_scan = relaxed_order` and `ef_search`, taking more
- * chunk rows than needed and max-pooling them per observation.
+ * chunk rows than needed and max-pooling them per observation. Each branch
+ * filters `observations` itself and carries only ids until the final
+ * select, which fetches the ≤ 2 × limit winners.
  */
 import type { SQL } from "bun";
 import type { CandidateLists, CandidateQuery, ProjectScope } from "../types.js";
@@ -24,49 +26,120 @@ export interface SearchSqlOptions {
 /** Chunk rows fetched from HNSW before grouping by observation. */
 export const HNSW_CHUNK_FACTOR = 4;
 
+/**
+ * The filters every branch applies to `observations o` itself. There is
+ * deliberately no shared `base` CTE: referenced by several branches it was
+ * materialized — every visible row of the project, content and tsvectors
+ * included, on every query (Phase 4 Task 15 load: 2 s at 100k rows).
+ */
+const FILTER_O = `o.project_id = $1 AND ${VIS_O}
+         AND ($2::text[] IS NULL OR o.type = ANY($2::text[]))
+         AND ($3::text IS NULL OR o.author = $3::text)
+         AND ($4::boolean OR ${VALID_O})`;
+
+/**
+ * BM25 pass-1 pool: `limit` × this rows are rescored with exact tf. 20 gave
+ * keyword lists identical to the single-pass statement on every synthetic
+ * and private eval query (10 changed 3 of 216 private ones).
+ */
+export const BM25_POOL_FACTOR = 20;
+
 export function buildCandidateSql(o: {
   vector: "none" | "exact" | "hnsw";
   fts: boolean;
 }): string {
-  const vchunks =
+  // Exact: every chunk of the project (B-tree on (tenant, project, model);
+  // the `+ 0` keeps HNSW out). HNSW: the index's top $10 chunks, then the
+  // filters. Both carry only (id, created_at) until the final select.
+  const vec =
     o.vector === "none"
-      ? `SELECT NULL::bigint AS observation_id, NULL::float8 AS d
+      ? `SELECT NULL::bigint AS id, NULL::float8 AS d
            WHERE false AND $5::text IS NULL AND $6::text IS NULL AND $10::bigint IS NULL`
-      : `SELECT v.observation_id,
-                ${o.vector === "exact" ? "(v.embedding <=> $5::halfvec) + 0" : "v.embedding <=> $5::halfvec"} AS d
-           FROM observation_vectors v
-          WHERE v.project_id = $1 AND v.model_id = $6
-          ORDER BY d LIMIT $10`;
-  // Rank and tie order tuned against the eval's bm25 reference (Phase 2
-  // plan, deviation 13): English ts_rank normalized by log length; equal
-  // scores oldest first (freshness re-ranks by age later in the pipeline).
-  // The vector list breaks distance ties the same way.
+      : o.vector === "exact"
+        ? `SELECT o.id, min((v.embedding <=> $5::halfvec) + 0) AS d
+             FROM observation_vectors v JOIN observations o ON o.id = v.observation_id
+            WHERE v.project_id = $1 AND v.model_id = $6 AND ${FILTER_O}
+              AND $10::bigint > 0
+            GROUP BY o.id, o.created_at ORDER BY d, o.created_at, o.id LIMIT $8`
+        : `SELECT o.id, min(c.d) AS d
+             FROM (SELECT v.observation_id, v.embedding <=> $5::halfvec AS d
+                     FROM observation_vectors v
+                    WHERE v.project_id = $1 AND v.model_id = $6
+                    ORDER BY d LIMIT $10) c
+             JOIN observations o ON o.id = c.observation_id
+            WHERE ${FILTER_O}
+            GROUP BY o.id, o.created_at ORDER BY d, o.created_at, o.id LIMIT $8`;
+  // BM25 over the project's visible rows (Phase 4 Task 8: `ts_rank` has no
+  // IDF, so a row matching several common words outranked the one holding a
+  // rare identifier — private corpus set B .58 vs local FTS5 bm25 .75).
+  // Per query term: df over the visible rows, idf = ln(1 + (N − df + .5)/
+  // (df + .5)); the length norm uses distinct lexemes (k1 = 1.2, b = .75).
+  // A term matches its simple or English form. Two passes (Task 15 load):
+  // pass 1 scores every match with tf = 1 and keeps the top limit × BM25_POOL_FACTOR;
+  // pass 2 rescores that pool with the real tf (positions in tsv_simple),
+  // which only the pool pays for. tf saturates (k1), so a row outside the
+  // pool would need a large tf to reach the top `limit`.
+  // Scores are rounded to 1e-9: term contributions are summed in array
+  // order, so twins would otherwise differ in the last bits and lose the
+  // tie rule. Equal scores oldest first (freshness re-ranks by age later); the vector
+  // list breaks distance ties the same way.
   const fts = o.fts
-    ? `SELECT b.id, ts_rank(b.tsv_en, qe, 1) AS r
-         FROM base b, to_tsquery('simple', $7) qs, to_tsquery('english', $7) qe
-        WHERE b.tsv_simple @@ qs OR b.tsv_en @@ qe
-        ORDER BY r DESC, b.created_at ASC, b.id ASC LIMIT $8`
+    ? `WITH qt AS (
+         SELECT t, to_tsquery('simple', t) AS qs, to_tsquery('english', t) AS qe
+           FROM (SELECT DISTINCT t FROM unnest(string_to_array($7, ' | ')) t
+                  WHERE t <> '') x
+       ),
+       hit AS (
+         SELECT o.id, o.created_at, o.tsv_simple, o.tsv_en FROM observations o
+          WHERE ${FILTER_O}
+            AND (o.tsv_simple @@ to_tsquery('simple', $7)
+                 OR o.tsv_en @@ to_tsquery('english', $7))
+       ),
+       m AS (
+         SELECT h.id, h.created_at, qt.t, length(h.tsv_simple)::float8 AS len
+           FROM hit h JOIN qt ON h.tsv_simple @@ qt.qs OR h.tsv_en @@ qt.qe
+       ),
+       st AS (
+         SELECT count(*)::float8 AS n,
+                greatest(avg(length(o.tsv_simple)), 1)::float8 AS avgdl
+           FROM observations o WHERE ${FILTER_O}
+       ),
+       w AS (
+         SELECT m.id, m.created_at, m.t,
+                ln(1 + (st.n - df.df + 0.5) / (df.df + 0.5)) AS idf,
+                1.2 * (0.25 + 0.75 * m.len / st.avgdl) AS kn
+           FROM m JOIN (SELECT t, count(*)::float8 AS df FROM m GROUP BY t) df
+             ON df.t = m.t
+          CROSS JOIN st
+       ),
+       pool AS (
+         SELECT id, created_at, array_agg(t) AS ts, array_agg(idf) AS idfs,
+                max(kn) AS kn
+           FROM w GROUP BY id, created_at
+          ORDER BY sum(idf * 2.2 / (1 + kn)) DESC, created_at ASC, id ASC
+          LIMIT $8 * ${BM25_POOL_FACTOR}
+       )
+       SELECT p.id,
+              round(sum(x.idf * tf.tf * 2.2 / (tf.tf + p.kn))::numeric, 9)::float8 AS r
+         FROM pool p
+         JOIN observations o ON o.id = p.id
+        CROSS JOIN LATERAL unnest(p.ts, p.idfs) AS x(t, idf)
+        CROSS JOIN LATERAL (
+          SELECT coalesce((SELECT array_length(u.positions, 1)
+                             FROM unnest(o.tsv_simple) u WHERE u.lexeme = x.t), 1)::float8 AS tf
+        ) tf
+        GROUP BY p.id, p.created_at
+        ORDER BY r DESC, p.created_at ASC, p.id ASC LIMIT $8`
     : `SELECT NULL::bigint AS id, NULL::float8 AS r WHERE false AND $7::text IS NULL`;
-  return `WITH base AS (
-      SELECT o.* FROM observations o
-       WHERE o.project_id = $1 AND ${VIS_O}
-         AND ($2::text[] IS NULL OR o.type = ANY($2::text[]))
-         AND ($3::text IS NULL OR o.author = $3::text)
-         AND ($4::boolean OR ${VALID_O})
-    ),
-    vchunks AS (${vchunks}),
-    vec AS (
-      SELECT b.id, min(c.d) AS d FROM vchunks c JOIN base b ON b.id = c.observation_id
-       GROUP BY b.id, b.created_at ORDER BY d, b.created_at, b.id LIMIT $8
-    ),
+  return `WITH vec AS (${vec}),
     fts AS (${fts})
     SELECT ${CAND_COLS}, vec.d AS vd, fts.r AS fr,
            EXISTS (SELECT 1 FROM observation_entities e
                     WHERE e.observation_id = o.id AND e.key = ANY($9::text[])) AS entity_match
-      FROM base o
+      FROM observations o
       LEFT JOIN vec ON vec.id = o.id
       LEFT JOIN fts ON fts.id = o.id
-     WHERE vec.id IS NOT NULL OR fts.id IS NOT NULL`;
+     WHERE o.id IN (SELECT id FROM vec UNION SELECT id FROM fts)`;
 }
 
 export type VectorMode = "none" | "exact" | "hnsw";
@@ -115,7 +188,9 @@ export async function searchCandidates(
     if (q.queryVector) {
       const [p] =
         await tx`SELECT row_count FROM projects WHERE project_id = ${ps.projectId}`;
-      vector = num(p?.row_count ?? 0) > opts.exactMaxRows ? "hnsw" : "exact";
+      vector =
+        q.forcePlan ??
+        (num(p?.row_count ?? 0) > opts.exactMaxRows ? "hnsw" : "exact");
     }
     if (vector === "hnsw") {
       await hnswSettings(tx, opts.efSearch);
@@ -142,6 +217,10 @@ export async function searchCandidates(
           a.created_at.getTime() - b.created_at.getTime() ||
           num(a.id) - num(b.id),
       );
-    return { vector: vec.map(toCandidate), fts: fts.map(toCandidate) };
+    return {
+      vector: vec.map(toCandidate),
+      fts: fts.map(toCandidate),
+      plan: vector,
+    };
   });
 }

@@ -13,7 +13,13 @@ import {
 } from "../../protocol/index.js";
 import type { Route } from "../app.js";
 import { errorResponse, json, parseBody } from "../http.js";
-import { ensureTenantOnce, scopeOf } from "../project-access.js";
+import {
+  canonicalId,
+  ensureTenantOnce,
+  ruleVerdict,
+  scopeOf,
+  unassignedConflict,
+} from "../project-access.js";
 
 export const CAPABILITIES = [
   "observations",
@@ -25,6 +31,10 @@ export const CAPABILITIES = [
   "stats",
   "locate",
   "assignment",
+  "admin-namespaces",
+  "aliases",
+  "specs",
+  "notifications",
 ] as const;
 
 export const DEFAULT_LOCATE_RATE = 60;
@@ -54,7 +64,31 @@ export function createLocateLimiter(perMinute: number) {
   };
 }
 
+/** Loopback peers, incl. IPv4-mapped IPv6 (`::ffff:127.x.y.z`). */
+export function isLoopback(address: string | undefined): boolean {
+  if (!address) return false;
+  const v4 = address.replace(/^::ffff:/i, "");
+  return address === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v4);
+}
+
 export const metaRoutes: Route[] = [
+  {
+    method: "GET",
+    path: /^\/metrics$/,
+    public: true,
+    async handle(ctx) {
+      const mode = ctx.deps.config.metricsMode ?? "loopback";
+      if (
+        mode === "off" ||
+        (mode === "loopback" && !isLoopback(ctx.remoteAddress))
+      ) {
+        return errorResponse("NOT_FOUND", 404);
+      }
+      return new Response(ctx.state.metrics.registry.render(), {
+        headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8" },
+      });
+    },
+  },
   {
     method: "GET",
     path: /^\/healthz$/,
@@ -103,16 +137,20 @@ export const metaRoutes: Route[] = [
       const body = await parseBody(ctx.req, LocateRequestSchema);
       if (!body.ok) return body.res;
       const ids = body.value.projectIds;
-      const valid = ids.filter((id) => PROJECT_ID_RE.test(id));
-      const assigned = await ctx.deps.storage.getAssignments(scopeOf(p), [
-        ...new Set(valid),
+      const valid = [...new Set(ids.filter((id) => PROJECT_ID_RE.test(id)))];
+      const { storage } = ctx.deps;
+      const aliases = await storage.resolveAliases(scopeOf(p), valid);
+      const canon = (id: string) => aliases.get(id) ?? id;
+      const assigned = await storage.getAssignments(scopeOf(p), [
+        ...new Set(valid.map(canon)),
       ]);
       const results: Record<string, { namespace: string } | { unknown: true }> =
         {};
       for (const id of ids) {
-        const ns = assigned.get(id);
+        const c = canon(id);
+        const ns = assigned.get(c);
         results[id] =
-          ns && can(p, "read", ns, id) ? { namespace: ns } : { unknown: true };
+          ns && can(p, "read", ns, c) ? { namespace: ns } : { unknown: true };
       }
       return json({ results });
     },
@@ -121,14 +159,15 @@ export const metaRoutes: Route[] = [
     method: "PUT",
     path: /^\/v1\/projects\/(?<pid>[^/]+)\/assignment$/,
     async handle(ctx) {
-      const pid = ctx.params.pid!;
-      if (!PROJECT_ID_RE.test(pid)) return notFoundResponse();
+      const requested = ctx.params.pid!;
+      if (!PROJECT_ID_RE.test(requested)) return notFoundResponse();
       const body = await parseBody(ctx.req, AssignmentRequestSchema);
       if (!body.ok) return body.res;
       const { namespace: target, displayName } = body.value;
       const p = ctx.principal;
       const { storage } = ctx.deps;
       const scope = scopeOf(p);
+      const pid = await canonicalId(storage, scope, requested);
       const settled = (current: string) => {
         if (!can(p, "read", current, pid)) return notFoundResponse();
         if (current === target) {
@@ -144,6 +183,14 @@ export const metaRoutes: Route[] = [
         return errorResponse("FORBIDDEN", 403);
       }
       await ensureTenantOnce(storage, scope);
+      const rule = await ruleVerdict(storage, p, pid, displayName);
+      if (rule.kind === "blocked") return notFoundResponse();
+      if (rule.kind === "conflict" && !rule.writable.includes(target)) {
+        return unassignedConflict(rule.writable);
+      }
+      if (rule.kind === "assign" && rule.namespace !== target) {
+        return unassignedConflict([rule.namespace]);
+      }
       if (!(await storage.listNamespaces(scope)).includes(target)) {
         // The caller may write `target` (e.g. a wildcard grant): naming it leaks nothing.
         return errorResponse("NAMESPACE_NOT_FOUND", 404);

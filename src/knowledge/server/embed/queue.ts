@@ -8,6 +8,7 @@
  * the event loop between documents (and the provider between chunks).
  */
 import type { Embedder } from "../../../retrieval/index.js";
+import type { ServerMetrics } from "../metrics.js";
 import { errorText } from "../redact.js";
 import {
   embedQueueScope,
@@ -21,11 +22,18 @@ export interface EmbedQueueOptions {
   batchSize?: number;
   pollMs?: number;
   log?: (msg: string) => void;
+  /** Queue wait (claim − enqueue), embedding lag (stored − enqueue), document time. */
+  metrics?: Pick<ServerMetrics, "queueWait" | "embeddingLag" | "documentEmbed">;
+  /** Clock for the metrics (tests). */
+  now?: () => number;
 }
 
 export interface EmbedQueue {
   start(): void;
-  /** Stop polling; resolves after the current batch finishes. */
+  /**
+   * Stop polling; resolves once the document in progress is stored. The
+   * rest of the claimed batch is released (claimable at once elsewhere).
+   */
   stop(): Promise<void>;
   /** Drain soon (a write happened on this replica). */
   wake(): void;
@@ -41,7 +49,10 @@ export function createEmbedQueue(opts: EmbedQueueOptions): EmbedQueue {
   const batchSize = opts.batchSize ?? EMBED_BATCH_SIZE;
   const pollMs = opts.pollMs ?? EMBED_POLL_MS;
   const log = opts.log ?? (() => {});
+  const m = opts.metrics;
+  const clock = opts.now ?? Date.now;
   let running = false;
+  let stopping = false;
   let loop: Promise<void> | null = null;
   let wakeUp: (() => void) | null = null;
   let woken = false;
@@ -53,11 +64,25 @@ export function createEmbedQueue(opts: EmbedQueueOptions): EmbedQueue {
 
   async function drainOnce(): Promise<number> {
     const jobs = await storage.claimEmbedJobs(embedQueueScope(), batchSize);
+    const claimedAt = clock();
     for (const job of jobs) {
+      m?.queueWait.observe({}, Math.max(0, claimedAt - job.enqueuedAt) / 1000);
+    }
+    for (const [i, job] of jobs.entries()) {
+      if (stopping) {
+        await storage.releaseEmbedJobs(embedQueueScope(), jobs.slice(i));
+        break;
+      }
       const js = jobScope(job);
       try {
+        const t0 = performance.now();
         const [vectors] = await embedder.embedDocuments([job.text]);
+        m?.documentEmbed.observe({}, (performance.now() - t0) / 1000);
         await storage.storeVectors(js, job.observationId, vectors ?? [], model);
+        m?.embeddingLag.observe(
+          {},
+          Math.max(0, clock() - job.enqueuedAt) / 1000,
+        );
       } catch (e) {
         const msg = errorText(e);
         log(`embed failed for observation ${job.observationId}: ${msg}`);
@@ -101,13 +126,16 @@ export function createEmbedQueue(opts: EmbedQueueOptions): EmbedQueue {
     start() {
       if (running) return;
       running = true;
+      stopping = false;
       loop = run();
     },
     async stop() {
       running = false;
+      stopping = loop !== null;
       wakeUp?.();
       await loop;
       loop = null;
+      stopping = false;
     },
     wake() {
       if (wakeUp) wakeUp();

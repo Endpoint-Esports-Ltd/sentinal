@@ -30,6 +30,60 @@ describe("observation routes", () => {
     expect((await body(r3)).error).toBe("UID_CONFLICT");
   });
 
+  it("should answer 503 WRITE_TIMEOUT when a write does not finish in time", async () => {
+    // Task 15 load: a few writes on a `--role all` replica never returned;
+    // the client must get a retryable answer (the uid makes the retry safe).
+    const never = () => new Promise<never>(() => {});
+    const stuckStore = await makeApp({
+      writeTimeoutMs: 30,
+      storageOverride: { createObservation: never },
+    });
+    const r1 = await stuckStore.call("POST", `${P()}/observations`, {
+      as: "alice",
+      body: obs(),
+    });
+    expect(r1.status).toBe(503);
+    expect((await body(r1)).error).toBe("WRITE_TIMEOUT");
+    const stuckLsn = await makeApp({
+      writeTimeoutMs: 30,
+      wal: { currentLsn: never, replayLsn: never } as never,
+    });
+    const r2 = await stuckLsn.call("POST", `${P()}/observations`, {
+      as: "alice",
+      body: obs(),
+    });
+    expect(r2.status).toBe(503);
+  });
+
+  it("should bound every write route, not only create (PATCH, DELETE)", async () => {
+    const never = () => new Promise<never>(() => {});
+    const a = await makeApp({ writeTimeoutMs: 30 });
+    const created = await body(
+      await a.call("POST", `${P()}/observations`, { as: "alice", body: obs() }),
+    );
+    const stuck = await makeApp({
+      writeTimeoutMs: 30,
+      storageOverride: { updateObservation: never, deleteObservation: never },
+    });
+    const c = await body(
+      await stuck.call("POST", `${P()}/observations`, {
+        as: "alice",
+        body: obs(),
+      }),
+    );
+    const patch = await stuck.call("PATCH", `${P()}/observations/${c.id}`, {
+      as: "alice",
+      body: { title: "t2" },
+    });
+    expect(patch.status).toBe(503);
+    expect((await body(patch)).error).toBe("WRITE_TIMEOUT");
+    const del = await stuck.call("DELETE", `${P()}/observations/${c.id}`, {
+      as: "alice",
+    });
+    expect(del.status).toBe(503);
+    expect(created.status).toBe("created");
+  });
+
   it("should take author from the principal, never the body", async () => {
     const { call } = await makeApp();
     const bad = await call("POST", `${P()}/observations`, {

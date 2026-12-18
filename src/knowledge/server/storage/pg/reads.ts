@@ -23,11 +23,15 @@ export async function timeline(
   opts: TimelineOptions,
 ): Promise<ObservationIndex[]> {
   return withScope(sql, ps, async (tx) => {
+    // Optional author filter: always the LAST parameter of each query.
+    const by = (n: number) => (opts.author ? ` AND o.author = $${n}` : "");
+    const withAuthor = (params: unknown[]) =>
+      opts.author ? [...params, opts.author] : params;
     const base = `SELECT ${CAND_COLS} FROM observations o WHERE o.project_id = $1 AND ${VIS_O}`;
     if (opts.anchor === undefined) {
       const rows = (await tx.unsafe(
-        `${base} ORDER BY o.created_at DESC, o.id DESC LIMIT $2`,
-        [ps.projectId, opts.before],
+        `${base}${by(3)} ORDER BY o.created_at DESC, o.id DESC LIMIT $2`,
+        withAuthor([ps.projectId, opts.before]),
       )) as CandRow[];
       return rows.reverse().map(toIndex);
     }
@@ -38,12 +42,12 @@ export async function timeline(
     if (!anchor) return [];
     const at = [ps.projectId, anchor.created_at, num(anchor.id)];
     const before = (await tx.unsafe(
-      `${base} AND (o.created_at, o.id) < ($2, $3) ORDER BY o.created_at DESC, o.id DESC LIMIT $4`,
-      [...at, opts.before],
+      `${base}${by(5)} AND (o.created_at, o.id) < ($2, $3) ORDER BY o.created_at DESC, o.id DESC LIMIT $4`,
+      withAuthor([...at, opts.before]),
     )) as CandRow[];
     const after = (await tx.unsafe(
-      `${base} AND (o.created_at, o.id) > ($2, $3) ORDER BY o.created_at, o.id LIMIT $4`,
-      [...at, opts.after],
+      `${base}${by(5)} AND (o.created_at, o.id) > ($2, $3) ORDER BY o.created_at, o.id LIMIT $4`,
+      withAuthor([...at, opts.after]),
     )) as CandRow[];
     return [...before.reverse(), anchor, ...after].map(toIndex);
   });

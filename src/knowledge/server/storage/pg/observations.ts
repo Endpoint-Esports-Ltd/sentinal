@@ -18,6 +18,7 @@ import type {
   ProjectScope,
 } from "../types.js";
 import { bumpProject, upsertProject } from "./projects.js";
+import { autoPromoteUsed } from "./team.js";
 import { OBS_COLS, toObservation, type ObsRow } from "./rows.js";
 import { date, num, pgArray, withScope, type Tx } from "./tx.js";
 
@@ -69,8 +70,14 @@ async function queueEmbed(
   await tx`INSERT INTO embed_jobs (observation_id, tenant_id, project_id, model_id)
     VALUES (${id}, ${ps.tenantId}, ${ps.projectId}, ${modelId})
     ON CONFLICT (observation_id) DO UPDATE
-      SET attempts = 0, run_after = now(), last_error = NULL`;
+      SET attempts = 0, run_after = now(), last_error = NULL, enqueued_at = now()`;
 }
+
+/**
+ * D11 dedupe target: team rows merge with team rows (any author); a private
+ * row only into the same author's private row. `$5` is the visibility.
+ */
+const SAME_VIS = `visibility = $5 AND (visibility = 'team' OR author = current_setting('sentinal.subject', true))`;
 
 async function findDuplicate(
   tx: Tx,
@@ -81,13 +88,14 @@ async function findDuplicate(
     const [r] = await tx.unsafe(
       `SELECT id FROM observations
         WHERE project_id = $1 AND type = $2 AND dedupe_signature = $3
-          AND created_at >= $4 AND ${VIS}
+          AND created_at >= $4 AND ${SAME_VIS}
         ORDER BY created_at DESC, id DESC LIMIT 1`,
       [
         ps.projectId,
         p.type,
         p.dedupeSignature,
         new Date(p.timestamp - AUTO_CAPTURE_DEDUP_WINDOW_MS),
+        p.visibility,
       ],
     );
     if (r) return num(r.id);
@@ -96,13 +104,14 @@ async function findDuplicate(
     const [r] = await tx.unsafe(
       `SELECT id FROM observations
         WHERE project_id = $1 AND type = 'fix' AND title = $2
-          AND metadata->>'source' = $3 AND created_at >= $4 AND ${VIS}
+          AND metadata->>'source' = $3 AND created_at >= $4 AND ${SAME_VIS}
         ORDER BY created_at DESC, id DESC LIMIT 1`,
       [
         ps.projectId,
         p.title,
         String(p.metadata.source),
         new Date(p.timestamp - FIX_TITLE_DEDUP_WINDOW_MS),
+        p.visibility,
       ],
     );
     if (r) return num(r.id);
@@ -136,8 +145,11 @@ export async function createObservation(
     const p = prepareObservation(input);
     const dup = await findDuplicate(tx, ps, p);
     if (dup !== null) {
-      await tx`UPDATE observations SET occurrences = occurrences + 1, last_seen = ${new Date(p.timestamp)}
+      await tx`UPDATE observations SET occurrences = occurrences + 1, last_seen = ${new Date(p.timestamp)},
+          authors = CASE WHEN author = ${ps.subject} OR ${ps.subject} = ANY(authors)
+                         THEN authors ELSE array_append(authors, ${ps.subject}::text) END
         WHERE id = ${dup}`;
+      await bumpProject(tx, ps.projectId, 0);
       const [obs] = await selectObservations(tx, ps, [dup], sql);
       return { status: "deduped", observation: obs! };
     }
@@ -175,6 +187,7 @@ export async function getObservations(
           WHERE id = ANY($1::bigint[]) AND project_id = $2 AND ${VIS}`,
         [pgArray(sql, ids, "BIGINT"), ps.projectId],
       );
+      await autoPromoteUsed(tx, sql, ps, ids);
     }
     return selectObservations(tx, ps, ids, sql);
   });

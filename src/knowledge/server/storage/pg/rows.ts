@@ -61,7 +61,8 @@ export type CandRow = Pick<
   | "shared"
 > & { entity_match?: boolean };
 
-const json = <T>(v: unknown, fallback: T): T =>
+/** A jsonb column (object, or a string from some drivers) with a fallback. */
+export const json = <T>(v: unknown, fallback: T): T =>
   typeof v === "string" ? (JSON.parse(v) as T) : ((v as T) ?? fallback);
 
 export function toObservation(r: ObsRow): Observation {

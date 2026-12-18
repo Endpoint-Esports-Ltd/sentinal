@@ -161,10 +161,21 @@ describe("searchProject", () => {
       embedder,
       ps,
       req: { query: "slot pool", limit: 5, files: ["src/sidecar/client.ts"] },
+      entityMode: "boost",
     });
     expect(r.degraded).toBeUndefined();
     expect(r.results.length).toBe(2);
+    // ×1.25 is not enough to outrank a vector+keyword match.
     expect(r.results[0]!.title).toContain("worktree");
+    // List mode fuses the file match as a full third list (local parity).
+    const listed = await searchProject({
+      storage,
+      embedder,
+      ps,
+      req: { query: "slot pool", limit: 5, files: ["src/sidecar/client.ts"] },
+      entityMode: "list",
+    });
+    expect(listed.results[0]!.title).toContain("sidecar");
   });
 
   it("should build boost keys from files", () => {

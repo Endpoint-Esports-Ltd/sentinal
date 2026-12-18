@@ -13,14 +13,26 @@ describe("KNOWLEDGE_SERVER_SUBCOMMANDS", () => {
     expect(KNOWLEDGE_SERVER_SUBCOMMANDS.map((s) => s.name)).toEqual([
       "serve",
       "migrate",
+      "canary",
+      "tokens",
+      "namespaces",
+      "projects",
+      "aliases",
     ]);
   });
 
   it("should load the server lazily (no static server import)", () => {
-    const src = readFileSync(
-      join(import.meta.dir, "knowledge-server-subcommands.ts"),
-      "utf8",
-    );
-    expect(src).not.toMatch(/^import .*knowledge\/server/m);
+    for (const f of [
+      "knowledge-server-subcommands.ts",
+      "knowledge-server-canary.ts",
+      "knowledge-server-admin.ts",
+      "knowledge-server-tokens.ts",
+    ]) {
+      const src = readFileSync(join(import.meta.dir, f), "utf8");
+      // Type-only imports are erased; value imports must be lazy.
+      expect(src).not.toMatch(
+        /^import (?!type )[^;]*knowledge\/(server|auth)/m,
+      );
+    }
   });
 });

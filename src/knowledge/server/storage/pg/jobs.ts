@@ -4,6 +4,11 @@
  * `run_after`). Reading the text and storing vectors run per job inside
  * `withEmbedScope`, which may read the job tenant's private rows — and
  * nothing of any other tenant.
+ *
+ * Every statement here runs inside `sql.begin` (a connection of its own),
+ * never as a plain pooled query: a plain pooled query occasionally never
+ * resolved under load on a `--role all` replica (Phase 4 Task 15, see
+ * wal.ts).
  */
 import type { SQL } from "bun";
 import { composeEmbeddingText } from "../../../../retrieval/index.js";
@@ -14,11 +19,12 @@ import {
   type JobScope,
   type VectorModel,
 } from "../types.js";
-import { num, vectorLiteral, withEmbedScope } from "./tx.js";
+import { num, pgArray, vectorLiteral, withEmbedScope } from "./tx.js";
 
 export async function claimEmbedJobs(sql: SQL, n: number): Promise<EmbedJob[]> {
-  const claimed = (await sql.unsafe(
-    `UPDATE embed_jobs j
+  const claimed = (await sql.begin((tx) =>
+    tx.unsafe(
+      `UPDATE embed_jobs j
         SET attempts = j.attempts + 1,
             run_after = now() + make_interval(secs => $2::float8 / 1000)
       WHERE j.observation_id IN (
@@ -26,9 +32,15 @@ export async function claimEmbedJobs(sql: SQL, n: number): Promise<EmbedJob[]> {
          WHERE run_after <= now() AND attempts < $3
          ORDER BY run_after LIMIT $1
          FOR UPDATE SKIP LOCKED)
-      RETURNING j.observation_id, j.tenant_id, j.project_id`,
-    [n, EMBED_LEASE_MS, MAX_EMBED_ATTEMPTS],
-  )) as { observation_id: string; tenant_id: string; project_id: string }[];
+      RETURNING j.observation_id, j.tenant_id, j.project_id, j.enqueued_at`,
+      [n, EMBED_LEASE_MS, MAX_EMBED_ATTEMPTS],
+    ),
+  )) as {
+    observation_id: string;
+    tenant_id: string;
+    project_id: string;
+    enqueued_at: Date;
+  }[];
   const out: EmbedJob[] = [];
   for (const c of claimed) {
     const scope: JobScope = {
@@ -57,6 +69,7 @@ export async function claimEmbedJobs(sql: SQL, n: number): Promise<EmbedJob[]> {
         projectId: c.project_id,
         observationId: id,
         text,
+        enqueuedAt: c.enqueued_at.getTime(),
       });
     }
   }
@@ -93,6 +106,28 @@ export async function failEmbedJob(
   observationId: number,
   error: string,
 ): Promise<void> {
-  await sql`UPDATE embed_jobs SET run_after = now(), last_error = ${error.slice(0, 2000)}
-    WHERE observation_id = ${observationId} AND tenant_id = ${js.tenantId}`;
+  await sql.begin(
+    (
+      tx,
+    ) => tx`UPDATE embed_jobs SET run_after = now(), last_error = ${error.slice(0, 2000)}
+    WHERE observation_id = ${observationId} AND tenant_id = ${js.tenantId}`,
+  );
+}
+
+/** Undo the lease and the attempt of claimed jobs that were never processed. */
+export async function releaseEmbedJobs(
+  sql: SQL,
+  jobs: readonly Pick<EmbedJob, "tenantId" | "observationId">[],
+): Promise<void> {
+  if (jobs.length === 0) return;
+  const ids = jobs.map((j) => j.observationId);
+  const tenants = jobs.map((j) => j.tenantId);
+  await sql.begin((tx) =>
+    tx.unsafe(
+      `UPDATE embed_jobs j SET run_after = now(), attempts = GREATEST(0, j.attempts - 1)
+         FROM unnest($1::bigint[], $2::text[]) AS r(id, tenant)
+        WHERE j.observation_id = r.id AND j.tenant_id = r.tenant`,
+      [pgArray(sql, ids, "BIGINT"), pgArray(sql, tenants, "TEXT")],
+    ),
+  );
 }

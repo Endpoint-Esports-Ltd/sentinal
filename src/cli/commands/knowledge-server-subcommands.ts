@@ -1,13 +1,17 @@
 /**
  * `sentinal knowledge-server <subcommand>` definitions. The command tree is
  * built from this list, so later phases add subcommands here without
- * touching `src/cli/index.ts` — Phase 4 appends `tokens`, `namespaces` and
+ * touching `src/cli/index.ts` — Phase 4 appends `canary`
+ * (knowledge-server-canary.ts), `tokens`, `namespaces`, `projects` and
  * `aliases`.
  *
  * Actions import the server lazily: nothing server-side loads for other
  * `sentinal` commands.
  */
 import type { Command } from "commander";
+import { adminGroups } from "./knowledge-server-admin.js";
+import { canary } from "./knowledge-server-canary.js";
+import { tokensGroup } from "./knowledge-server-tokens.js";
 
 export interface KnowledgeServerSubcommand {
   name: string;
@@ -25,21 +29,6 @@ const PREFIX = "SENTINAL_KNOWLEDGE_SERVER_";
 function fail(e: unknown): never {
   console.error(`knowledge-server: ${e instanceof Error ? e.message : e}`);
   process.exit(1);
-}
-
-function logLine(
-  level: "info" | "warn" | "error",
-  message: string,
-  fields?: Record<string, unknown>,
-): void {
-  const line = JSON.stringify({
-    time: new Date().toISOString(),
-    level,
-    message,
-    ...fields,
-  });
-  if (level === "info") console.log(line);
-  else console.error(line);
 }
 
 const serve: KnowledgeServerSubcommand = {
@@ -61,35 +50,33 @@ const serve: KnowledgeServerSubcommand = {
     const { loadServerConfig } =
       await import("../../knowledge/server/config.js");
     const { startServer } = await import("../../knowledge/server/serve.js");
+    const { createJsonLogger } = await import("../../knowledge/server/log.js");
+    // Redacting JSON lines: info → stdout, warn/error → stderr.
+    const logLine = createJsonLogger({
+      write: (line, level) =>
+        void (level === "info" ? process.stdout : process.stderr).write(line),
+    });
     let server: Awaited<ReturnType<typeof startServer>>;
+    let drainMs = 0;
     try {
       const env = { ...process.env };
       if (opts.port !== undefined) env[`${PREFIX}PORT`] = String(opts.port);
       if (opts.bind !== undefined) env[`${PREFIX}BIND`] = String(opts.bind);
       if (opts.role !== undefined) env[`${PREFIX}ROLE`] = String(opts.role);
-      server = await startServer(loadServerConfig(env), {
+      const cfg = loadServerConfig(env);
+      drainMs = cfg.drainMs;
+      server = await startServer(cfg, {
         version,
         log: logLine,
       });
     } catch (e) {
       fail(e);
     }
-    let closing = false;
-    const shutdown = (signal: string) => {
-      if (closing) return;
-      closing = true;
-      logLine("info", "shutting down", { signal });
-      // Exit only after stop() resolves (ONNX must not be mid-inference).
-      server.stop().then(
-        () => process.exit(0),
-        (e) => {
-          logLine("error", "shutdown failed", { error: String(e) });
-          process.exit(1);
-        },
-      );
-    };
-    process.on("SIGTERM", () => shutdown("SIGTERM"));
-    process.on("SIGINT", () => shutdown("SIGINT"));
+    // Exit only after stop() resolves (ONNX must not be mid-inference),
+    // but never later than DRAIN_MS + STOP_GRACE_MS.
+    const { installShutdown } =
+      await import("../../knowledge/server/shutdown.js");
+    installShutdown({ stop: () => server.stop(), drainMs, log: logLine });
   },
 };
 
@@ -146,4 +133,7 @@ const migrate: KnowledgeServerSubcommand = {
 export const KNOWLEDGE_SERVER_SUBCOMMANDS: KnowledgeServerSubcommand[] = [
   serve,
   migrate,
+  canary,
+  tokensGroup(),
+  ...adminGroups(),
 ];

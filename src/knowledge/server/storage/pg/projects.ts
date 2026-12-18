@@ -4,6 +4,7 @@
  */
 import type { SQL } from "bun";
 import type { AssignResult, ProjectScope, Scope } from "../types.js";
+import { writeAudit } from "./audit.js";
 import { num, pgArray, withScope, type Tx } from "./tx.js";
 
 export async function ensureTenant(sql: SQL, scope: Scope): Promise<void> {
@@ -73,7 +74,10 @@ export async function assign(
       await tx`INSERT INTO project_assignments (tenant_id, project_id, namespace, assigned_by)
       VALUES (${scope.tenantId}, ${projectId}, ${namespace}, ${scope.subject})
       ON CONFLICT DO NOTHING RETURNING namespace`;
-    if (inserted.length > 0) return { status: "assigned", namespace };
+    if (inserted.length > 0) {
+      await writeAudit(tx, scope, "project.assign", namespace, { projectId });
+      return { status: "assigned", namespace };
+    }
     const [winner] =
       await tx`SELECT namespace FROM project_assignments WHERE project_id = ${projectId}`;
     return { status: "already", namespace: winner!.namespace };

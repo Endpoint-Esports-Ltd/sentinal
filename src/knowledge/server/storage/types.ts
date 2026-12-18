@@ -102,11 +102,18 @@ export interface CandidateQuery {
   includeInvalid?: boolean;
   /** Entity keys (`file:src/a.ts`) to flag as `entityMatch`. */
   boostKeys?: readonly string[];
+  /**
+   * Recall canary only: bypass size routing and scan with this plan
+   * (storages with a single vector path ignore it).
+   */
+  forcePlan?: "exact" | "hnsw";
 }
 
 export interface CandidateLists {
   vector: Candidate[];
   fts: Candidate[];
+  /** The vector plan the storage chose (metrics label); absent = unknown. */
+  plan?: "none" | "exact" | "hnsw";
 }
 
 export interface EmbedJob {
@@ -115,6 +122,8 @@ export interface EmbedJob {
   observationId: number;
   /** Composed embedding text (`composeEmbeddingText`). */
   text: string;
+  /** When the job was (re)queued — epoch ms (queue-wait / lag metrics). */
+  enqueuedAt: number;
 }
 
 export interface VectorModel {
@@ -127,6 +136,8 @@ export interface TimelineOptions {
   anchor?: number;
   before: number;
   after: number;
+  /** Only rows by this author (Phase 4). */
+  author?: string;
 }
 
 export interface KnowledgeStorage {
@@ -196,6 +207,14 @@ export interface KnowledgeStorage {
     js: JobScope,
     observationId: number,
     error: string,
+  ): Promise<void>;
+  /**
+   * Hand claimed-but-unprocessed jobs back (queue stop): claimable again at
+   * once, and the claim's attempt is not counted.
+   */
+  releaseEmbedJobs(
+    qs: QueueScope,
+    jobs: readonly Pick<EmbedJob, "tenantId" | "observationId">[],
   ): Promise<void>;
 
   /** DB reachable (readiness). */

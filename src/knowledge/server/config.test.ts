@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadServerConfig, requireDatabaseUrl } from "./config.js";
 
 const P = "SENTINAL_KNOWLEDGE_SERVER_";
@@ -19,6 +22,17 @@ describe("loadServerConfig", () => {
       exactMaxRows: 30_000,
       efSearch: 150,
       locateRate: 30,
+      ratePerMin: 600,
+      authFailPerMin: 60,
+      drainMs: 10_000,
+      embedThreads: 1,
+      cacheMax: 2000,
+      cacheTtlMs: 60_000,
+      lsnWaitMs: 1000,
+      writeTimeoutMs: 30_000,
+      metrics: "loopback",
+      canaryIntervalMs: 0,
+      canaryTargets: [],
     });
     expect(c.auth.modes).toEqual(["none"]);
     expect(c.auth.bind).toBe("127.0.0.1");
@@ -41,6 +55,17 @@ describe("loadServerConfig", () => {
       [`${P}VECTOR_EXACT_MAX_ROWS`]: "5",
       [`${P}EF_SEARCH`]: "64",
       [`${P}LOCATE_RATE`]: "10",
+      [`${P}RATE_PER_MIN`]: "0",
+      [`${P}AUTH_FAIL_PER_MIN`]: "5",
+      [`${P}DRAIN_MS`]: "250",
+      [`${P}EMBED_THREADS`]: "2",
+      [`${P}CACHE_MAX`]: "0",
+      [`${P}CACHE_TTL_MS`]: "5000",
+      [`${P}LSN_WAIT_MS`]: "100",
+      [`${P}WRITE_TIMEOUT_MS`]: "5000",
+      [`${P}METRICS`]: "public",
+      [`${P}CANARY_INTERVAL_MS`]: "600000",
+      [`${P}CANARY_TARGETS`]: `t1/pid1_${"a".repeat(64)}`,
     });
     expect(c).toMatchObject({
       databaseUrl: URL_SECRET,
@@ -57,6 +82,17 @@ describe("loadServerConfig", () => {
       exactMaxRows: 5,
       efSearch: 64,
       locateRate: 10,
+      ratePerMin: 0,
+      authFailPerMin: 5,
+      drainMs: 250,
+      embedThreads: 2,
+      cacheMax: 0,
+      cacheTtlMs: 5000,
+      lsnWaitMs: 100,
+      writeTimeoutMs: 5000,
+      metrics: "public",
+      canaryIntervalMs: 600_000,
+      canaryTargets: [{ tenantId: "t1", projectId: `pid1_${"a".repeat(64)}` }],
     });
   });
 
@@ -80,6 +116,15 @@ describe("loadServerConfig", () => {
     }
   });
 
+  it("should require canary targets when the canary interval is on", () => {
+    expect(() =>
+      loadServerConfig({ [`${P}CANARY_INTERVAL_MS`]: "60000" }),
+    ).toThrow(`${P}CANARY_TARGETS`);
+    expect(() => loadServerConfig({ [`${P}CANARY_TARGETS`]: "nope" })).toThrow(
+      `${P}CANARY_TARGETS`,
+    );
+  });
+
   it("should require a database URL for serve without printing it", () => {
     expect(() => requireDatabaseUrl(loadServerConfig({}), "serve")).toThrow(
       `${P}DATABASE_URL`,
@@ -95,5 +140,48 @@ describe("loadServerConfig", () => {
   it("should never include the URL in its string form", () => {
     const c = loadServerConfig({ [`${P}DATABASE_URL`]: URL_SECRET });
     expect(JSON.stringify(c)).not.toContain("supersecret");
+  });
+});
+
+describe("OIDC_SUBJECT_GRANTS_FILE", () => {
+  const oidc = {
+    [`${P}AUTH`]: "oidc",
+    [`${P}OIDC_ISSUER`]: "https://idp.example",
+    [`${P}OIDC_AUDIENCE`]: "knowledge",
+  };
+  const file = (body: unknown) => {
+    const dir = mkdtempSync(join(tmpdir(), "cfg-grants-"));
+    const p = join(dir, "grants.json");
+    writeFileSync(p, JSON.stringify(body));
+    return p;
+  };
+
+  it("should wire the file into the claim mapping", () => {
+    const path = file({
+      version: 1,
+      subjects: { bot: { tenant: "t1", scopes: ["knowledge:read"] } },
+    });
+    const c = loadServerConfig({
+      ...oidc,
+      [`${P}OIDC_SUBJECT_GRANTS_FILE`]: path,
+    });
+    expect(typeof c.auth.oidc?.mapping.resolveGrants).toBe("function");
+    expect(JSON.stringify(c)).not.toContain("knowledge:read");
+  });
+
+  it("should leave the mapping alone without the variable", () => {
+    const c = loadServerConfig(oidc);
+    expect(c.auth.oidc?.mapping.resolveGrants).toBeUndefined();
+  });
+
+  it("should refuse the variable without oidc, and a bad file", () => {
+    const path = file({ version: 1, subjects: {} });
+    expect(() =>
+      loadServerConfig({ [`${P}OIDC_SUBJECT_GRANTS_FILE`]: path }),
+    ).toThrow(`${P}OIDC_SUBJECT_GRANTS_FILE requires AUTH=oidc`);
+    const bad = file({ version: 9 });
+    expect(() =>
+      loadServerConfig({ ...oidc, [`${P}OIDC_SUBJECT_GRANTS_FILE`]: bad }),
+    ).toThrow(bad);
   });
 });

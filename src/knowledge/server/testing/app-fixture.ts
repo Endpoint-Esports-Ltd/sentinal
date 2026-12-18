@@ -12,7 +12,7 @@ import { newUuidV7, type ObservationCreate } from "../../protocol/index.js";
 import { createApp, type AppDeps } from "../app.js";
 import { createEmbedQueue } from "../embed/queue.js";
 import { createMemoryStorage } from "../storage/memory.js";
-import type { KnowledgeStorage } from "../storage/types.js";
+import type { ServerStorage } from "../storage/server-types.js";
 import { createFakeEmbedder } from "./fake-embedder.js";
 
 export const PID_A = "pid1_" + "a".repeat(64);
@@ -57,6 +57,21 @@ export const PRINCIPALS: Record<string, Principal> = {
     ]),
   }),
   "other-tenant": principal("alice", { tenantId: "t2" }),
+  "hcd-admin": principal("hcd-admin", {
+    scopes: new Set(),
+    namespaces: new Set(),
+    grants: new Map<string, Set<AuthScope>>([
+      ["hcd", new Set<AuthScope>(["knowledge:admin"])],
+    ]),
+  }),
+  "team-a-admin": principal("team-a-admin", {
+    scopes: new Set(),
+    namespaces: new Set(),
+    grants: new Map<string, Set<AuthScope>>([
+      ["team-a", new Set<AuthScope>(["knowledge:admin"])],
+      ["default", new Set<AuthScope>(["knowledge:write"])],
+    ]),
+  }),
 };
 
 export function obs(over: Record<string, unknown> = {}): ObservationCreate {
@@ -86,17 +101,23 @@ export interface CallOptions {
   /** A raw (non-JSON) request body. */
   raw?: string;
   headers?: Record<string, string>;
+  /** Remote address the app sees (default none). */
+  ip?: string;
 }
 
 export interface FixtureOptions extends Partial<AppDeps["config"]> {
   readiness?: AppDeps["readiness"];
   log?: AppDeps["log"];
-  storageOverride?: Partial<KnowledgeStorage>;
+  storageOverride?: Partial<ServerStorage>;
+  /** Wrap the app's storage (e.g. to count calls); the fixture's `storage` stays the inner one. */
+  wrapStorage?: (s: ServerStorage) => ServerStorage;
+  wal?: AppDeps["wal"];
 }
 
 export async function makeApp(opts: FixtureOptions = {}) {
   const memory = createMemoryStorage();
-  const storage: KnowledgeStorage = { ...memory, ...opts.storageOverride };
+  const merged: ServerStorage = { ...memory, ...opts.storageOverride };
+  const storage = opts.wrapStorage ? opts.wrapStorage(merged) : merged;
   const fake = createFakeEmbedder();
   let ready = false;
   let wakes = 0;
@@ -111,10 +132,18 @@ export async function makeApp(opts: FixtureOptions = {}) {
     },
     readiness: opts.readiness ?? (async () => ({ ok: true, checks: {} })),
     queue: { wake: () => void wakes++ },
+    wal: opts.wal,
     config: {
       serverVersion: "test",
       exactMaxRows: 30_000,
       locateRatePerMin: opts.locateRatePerMin ?? 60,
+      cacheMax: opts.cacheMax,
+      cacheTtlMs: opts.cacheTtlMs,
+      ratePerMin: opts.ratePerMin,
+      authFailPerMin: opts.authFailPerMin,
+      lsnWaitMs: opts.lsnWaitMs,
+      writeTimeoutMs: opts.writeTimeoutMs,
+      metricsMode: opts.metricsMode,
       model: {
         id: fake.id,
         dim: fake.dim,
@@ -137,12 +166,26 @@ export async function makeApp(opts: FixtureOptions = {}) {
         headers,
         body: reqBody,
       }),
+      o.ip ? { requestIP: () => ({ address: o.ip! }) } : undefined,
     );
   };
   return {
     app,
     call,
     storage: memory,
+    /** Set D9 rules directly (as an admin route would). */
+    setRules: async (
+      ns: string,
+      rules: { projectIds?: string[]; origins?: string[] },
+      tenantId = "t1",
+    ) => {
+      await memory.ensureTenant({ tenantId, subject: "fixture" });
+      memory.addNamespace(tenantId, ns);
+      await memory.setRules({ tenantId, subject: "fixture" }, ns, {
+        projectIds: rules.projectIds ?? [],
+        origins: rules.origins ?? [],
+      });
+    },
     addNamespace: async (tenantId: string, name: string) => {
       await memory.ensureTenant({ tenantId, subject: "fixture" });
       memory.addNamespace(tenantId, name);

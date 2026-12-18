@@ -3,7 +3,7 @@
  * bodies, size-capped zod body parsing and gzip above 1 KB.
  */
 import type { z } from "zod";
-import type { ErrorCode } from "../protocol/index.js";
+import type { ServerErrorCode } from "../protocol/server-errors.js";
 
 export const MAX_BODY_BYTES = 1_048_576;
 export const GZIP_MIN_BYTES = 1024;
@@ -22,7 +22,7 @@ export function json(
 }
 
 export function errorResponse(
-  error: ErrorCode,
+  error: ServerErrorCode,
   status: number,
   extra: Record<string, unknown> = {},
   headers: Record<string, string> = {},

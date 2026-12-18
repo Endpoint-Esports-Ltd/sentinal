@@ -12,6 +12,9 @@ import {
   input,
   as,
 } from "../contract.js";
+import { runAdminContract } from "../contract-admin.js";
+import { runSpecsContract } from "../contract-specs.js";
+import { runTeamContract } from "../contract-team.js";
 import { MODEL, axisVector } from "../contract-search.js";
 import { embedQueueScope, jobScope } from "../types.js";
 import { runMigrations } from "./migrate.js";
@@ -34,6 +37,27 @@ async function sharedDb() {
 
 if (!skip) {
   runStorageContract("postgres", async () => {
+    const { app } = await sharedDb();
+    return {
+      storage: createPgStorage(app, { exactMaxRows: 30_000, efSearch: 100 }),
+      dispose: async () => {},
+    };
+  });
+  runTeamContract("postgres", async () => {
+    const { app } = await sharedDb();
+    return {
+      storage: createPgStorage(app, { exactMaxRows: 30_000, efSearch: 100 }),
+      dispose: async () => {},
+    };
+  });
+  runSpecsContract("postgres", async () => {
+    const { app } = await sharedDb();
+    return {
+      storage: createPgStorage(app, { exactMaxRows: 30_000, efSearch: 100 }),
+      dispose: async () => {},
+    };
+  });
+  runAdminContract("postgres", async () => {
     const { app } = await sharedDb();
     return {
       storage: createPgStorage(app, { exactMaxRows: 30_000, efSearch: 100 }),

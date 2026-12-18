@@ -13,7 +13,8 @@ import {
 import type { Route, RouteCtx } from "../app.js";
 import { json, parseBody, parseValue, queryObject } from "../http.js";
 import { resolveProject } from "../project-access.js";
-import { embedBatch, searchProject } from "../search/pipeline.js";
+import { cachedSearch } from "../search/cached.js";
+import { embedBatch } from "../search/pipeline.js";
 import { buildServerSessionContext, sessionEtag } from "../session-context.js";
 
 const at = (suffix: string) =>
@@ -35,15 +36,21 @@ export const contextRoutes: Route[] = [
       if (!body.ok) return body.res;
       const access = await read(ctx);
       if (!access.ok) return access.res;
-      return json(
-        await searchProject({
-          storage: ctx.deps.storage,
-          embedder: ctx.deps.embedder(),
-          ps: access.ps,
-          req: body.value,
-          now: ctx.now,
-        }),
+      const r = await cachedSearch(ctx.state.results, {
+        storage: ctx.deps.storage,
+        embedder: ctx.deps.embedder(),
+        ps: access.ps,
+        req: body.value,
+        now: ctx.now,
+        metrics: ctx.state.metrics,
+      });
+      const t = performance.now();
+      const res = json(r);
+      ctx.state.metrics.searchStage.observe(
+        { stage: "serialize", plan: "any" },
+        (performance.now() - t) / 1000,
       );
+      return res;
     },
   },
   {
@@ -67,7 +74,8 @@ export const contextRoutes: Route[] = [
           continue;
         }
         results.push(
-          await searchProject({
+          await cachedSearch(ctx.state.results, {
+            metrics: ctx.state.metrics,
             storage: ctx.deps.storage,
             embedder,
             ps: access.ps,
@@ -88,7 +96,8 @@ export const contextRoutes: Route[] = [
       if (!q.ok) return q.res;
       const access = await read(ctx);
       if (!access.ok) return access.res;
-      const r = await searchProject({
+      const r = await cachedSearch(ctx.state.results, {
+        metrics: ctx.state.metrics,
         storage: ctx.deps.storage,
         embedder: ctx.deps.embedder(),
         ps: access.ps,

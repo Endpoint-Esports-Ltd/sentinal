@@ -34,6 +34,8 @@ describe("health and meta", () => {
     expect(m.protocol).toBe(1);
     expect(m.embeddingModel.modelKey).toBe("fake|fp32|384");
     expect(m.capabilities).toContain("session-context");
+    expect(m.capabilities).toContain("admin-namespaces");
+    expect(m.capabilities).toContain("aliases");
   });
 });
 

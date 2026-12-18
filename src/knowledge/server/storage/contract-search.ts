@@ -58,6 +58,14 @@ export function runSearchContract(storage: () => KnowledgeStorage): void {
       });
       expect(c.fts.map((x) => x.id)).toEqual([id]);
       expect(c.vector).toEqual([]);
+      expect(c.plan).toBe("exact");
+      const ftsOnly = await s().searchCandidates(ps, {
+        queryVector: null,
+        terms: ["sidecar"],
+        modelId: MODEL.modelKey,
+        limit: 50,
+      });
+      expect(ftsOnly.plan).toBe("none");
     });
 
     it("should rank vectors by cosine after embedding, per model", async () => {
@@ -76,6 +84,7 @@ export function runSearchContract(storage: () => KnowledgeStorage): void {
         limit: 50,
       });
       expect(c.vector.map((x) => x.id)).toEqual([near, far]);
+      expect(c.plan).toBe("exact");
       const other = await s().searchCandidates(ps, {
         queryVector: axisVector(5),
         terms: [],
@@ -154,9 +163,24 @@ export function runSearchContract(storage: () => KnowledgeStorage): void {
       expect(await s().pendingEmbeddings(as(ps, "bob"))).toBe(0);
       const jobs = await claimFor(s(), tenant);
       expect(jobs.map((j) => j.observationId)).toEqual([id]);
+      // The enqueue time (for queue-wait and embedding-lag metrics).
+      expect(Math.abs(jobs[0]!.enqueuedAt - Date.now())).toBeLessThan(60_000);
       expect(jobs[0]!.text.startsWith("decision | secret |")).toBe(true);
       // Leased: a second claim does not return it.
       expect(await claimFor(s(), tenant)).toEqual([]);
+    });
+
+    it("should make released claims claimable at once, without spending an attempt", async () => {
+      const tenant = freshTenant();
+      const ps = await setupProject(s(), tenant, "alice");
+      await created(s(), ps, {});
+      for (let i = 0; i < MAX_EMBED_ATTEMPTS + 2; i++) {
+        const jobs = await claimFor(s(), tenant);
+        expect(jobs.length).toBe(1);
+        await s().releaseEmbedJobs(embedQueueScope(), jobs);
+      }
+      // Never given up: releases are not failures.
+      expect((await claimFor(s(), tenant)).length).toBe(1);
     });
 
     it("should retry a failed job and give up after the attempt cap", async () => {

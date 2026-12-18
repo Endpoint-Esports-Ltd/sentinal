@@ -25,13 +25,16 @@
  * do not defeat the HNSW index.
  */
 
+import { V2_TABLES, v2Sql } from "./schema-v2.js";
+
 export interface Migration {
   version: number;
   name: string;
   sql(appRole: string): string;
 }
 
-export const RLS_TABLES = [
+/** V1 tenant tables (policies below). */
+const V1_TABLES = [
   "tenants",
   "namespaces",
   "projects",
@@ -40,6 +43,8 @@ export const RLS_TABLES = [
   "observation_vectors",
   "observation_entities",
 ] as const;
+
+export const RLS_TABLES = [...V1_TABLES, ...V2_TABLES] as const;
 
 const T = "tenant_id = current_setting('sentinal.tenant', true)";
 const SUBJ = "current_setting('sentinal.subject', true)";
@@ -170,7 +175,7 @@ ALTER TABLE observations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_
 ALTER TABLE observation_vectors SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02);
 ALTER TABLE embed_jobs SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02);
 
-${RLS_TABLES.map(enableRls).join("\n")}
+${V1_TABLES.map(enableRls).join("\n")}
 ${tenantPolicy("tenants", "id = current_setting('sentinal.tenant', true)")}
 ${tenantPolicy("namespaces")}
 ${tenantPolicy("projects")}
@@ -212,6 +217,7 @@ INSERT INTO namespaces (tenant_id, name) VALUES ('default', 'default') ON CONFLI
 
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "observations-core", sql: V1 },
+  { version: 2, name: "phase4-admin-specs-notifications", sql: v2Sql },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

@@ -10,6 +10,11 @@
  * embed queue can read private rows of the job's tenant — never another
  * tenant's, never for updating or deleting observations.
  *
+ * `withPurgeScope` is the ONLY place that sets `sentinal.role = 'purge'`
+ * (grep-guarded; only storage/pg/purge.ts may call it), which lets the
+ * tenant's PRIVATE observations be selected and deleted for the D11
+ * compliance purge (schema-v2.ts policies).
+ *
  * Bun.SQL 1.3.10 facts (Phase 2 spike): bigint comes back as a string,
  * timestamptz as a Date, and JS arrays must be bound with an explicit
  * element type — always through `pgArray`.
@@ -50,6 +55,17 @@ export async function withEmbedScope<T>(
 ): Promise<T> {
   return sql.begin(async (tx) => {
     await tx`SELECT set_config('sentinal.tenant', ${scope.tenantId}, true), set_config('sentinal.subject', ${EMBED_SUBJECT}, true), set_config('sentinal.role', 'embed', true)`;
+    return fn(tx);
+  }) as Promise<T>;
+}
+
+export async function withPurgeScope<T>(
+  sql: SQL,
+  scope: Scope,
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return sql.begin(async (tx) => {
+    await tx`SELECT set_config('sentinal.tenant', ${scope.tenantId}, true), set_config('sentinal.subject', ${scope.subject}, true), set_config('sentinal.role', 'purge', true)`;
     return fn(tx);
   }) as Promise<T>;
 }
