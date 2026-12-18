@@ -54,3 +54,7 @@ Wave: 4
 - **Carry-over from Phase 1:** `src/memory/shared.ts` is 410 lines, over the 400 warning. Split it when this phase touches it.
 
 - **Carry-over from Phase 10:** `sentinal doctor` should warn when the transformers v3 embedder is unavailable (vector search falls back to FTS only) and should show re-embed progress, using `memory reembed --status`.
+
+- **Carry-over from Phase 5 plan approval:**
+  - Remote usage recording for search hits: call the server's usage endpoint once it exists. Phase 5 records usage locally, via `recordUse` on `/memory/search` and the ids `/context` renders.
+  - Remote `memory_maintain` decay/prune through a server admin endpoint (needs `knowledge:admin`). Phase 5's local maintenance skips rows routed to the server.
