@@ -49,3 +49,9 @@ Wave: 5
 - **Carry-overs from Phase 4 (merged `deb942a`):** the outage scenario also covers a write that times out server-side (503 `WRITE_TIMEOUT`) and is retried with the same uid without duplicating. `sentinal-knowledge-server.md` records the `Bun.SQL` rule from HA.md: no plain pooled queries on hot paths (`sql.begin` / `withScope` only).
 
 - **Carry-overs from Phase 7 (merged `fa6a6b4`):** the E2E server can come from the compose stack (`deploy/compose/`, with `phase8-` resource names cleaned up on exit) or from a direct `serve`. `docs/knowledge-server.md` (client guide) links to `docs/knowledge-server-operations.md` (operator guide) instead of duplicating it, and its client samples match the operator samples for both setups. Phase 7's guide words the human sign-in step without `knowledge login`; once Phase 6 merges, update that step to use `sentinal knowledge login`. That is in `docs/knowledge-server-operations.md`, a Phase 7 file, which Phase 8 may edit for this cross-reference only.
+
+- **Carry-overs from Phase 6 (merged `1102a34`):**
+  - `sentinal knowledge login|servers|assign|status|flush|push|promote|dead-letters` now exist. The E2E scenarios drive them, not internals. The outage scenario ends with `knowledge flush`. The ambiguous-project scenario checks `knowledge push --non-interactive` reporting "unresolved".
+  - Security scenario: queue writes, then change the project's route, server or login identity (different subject or tenant), and assert that `flush` dead-letters them (`knowledge dead-letters` shows ids and counts only). An OIDC refresh of the same identity must still drain.
+  - Update the human sign-in step in `docs/knowledge-server-operations.md` to `sentinal knowledge login`, as a cross-reference only.
+  - Document the OIDC limitation: discovery endpoints must be on the issuer's host; an allow-list is a deferred follow-up.

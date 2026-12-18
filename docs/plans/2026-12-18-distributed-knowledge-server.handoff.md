@@ -112,3 +112,13 @@ Then:
   - The coordinator changed the embed default `EMBED_THREADS` from 0 to 2, with a 2-CPU request (`23479b5`). `0` oversubscribes a CPU-limited container: lag p95 28.4 s, against 0.86 s with 2 threads.
   - There was no live Kubernetes install (no suitable cluster), and nothing was pushed.
 - Phase 6 is still implementing (plan approved with D2 changed to a V18 migration).
+- Phase 6 merged `1102a34`:
+  - Sync of specs, notifications and shared memory.
+  - V18 tables for sync state.
+  - The drain-time scope re-check, with dead letters.
+  - The `knowledge` CLI, with OIDC device login.
+  - Remote maintain, the doctor knowledge checks, and the `shared.ts` split.
+- Wave 4 is complete. Merged-tree check:
+  - tsc, the plugin typecheck and ESLint are clean.
+  - Prettier flags only the git-ignored spike scripts.
+  - Full `bun test`: 6510 pass, 73 skip, 0 fail.

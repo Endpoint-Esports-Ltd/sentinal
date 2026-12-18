@@ -345,11 +345,11 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - [x] Phase 10: Local retrieval upgrade (Wave 2)
 - [x] Phase 4: Server: specs, notifications, shared memory + HA (Wave 3)
 - [x] Phase 5: Client remote backend (Wave 3)
-- [ ] Phase 6: Client sync + knowledge CLI (Wave 4)
+- [x] Phase 6: Client sync + knowledge CLI (Wave 4)
 - [x] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
 - [ ] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
 
-**Total Phases:** 10 | **Completed:** 8 | **Remaining:** 2
+**Total Phases:** 10 | **Completed:** 9 | **Remaining:** 1
 
 ## Deferred follow-ups
 
@@ -380,6 +380,9 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - **Writable-namespace listing (Phase 6 plan approval).** No endpoint lists the namespaces a caller
   can write to. `knowledge assign`/`push` combine the admin list, the 409 `writableNamespaces`,
   the default namespace and free entry. Add a caller-scoped listing endpoint.
+- **OIDC discovery allow-list (Phase 6 code review).** `knowledge login` refuses OIDC discovery
+  endpoints that are not on the issuer's host. Identity providers whose endpoints live on another
+  host (e.g. Google) therefore cannot log in yet. Add an explicit per-server allow-list.
 
 ## Out of Scope
 
