@@ -339,7 +339,7 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 ## Progress Tracking
 
 - [ ] Phase 1: Portable project identity (Wave 1)
-- [ ] Phase 3: Auth & tenancy (Wave 1)
+- [x] Phase 3: Auth & tenancy (Wave 1)
 - [ ] Phase 9: Retrieval core + eval harness (Wave 1)
 - [ ] Phase 2: Knowledge protocol + server core (Wave 2)
 - [ ] Phase 10: Local retrieval upgrade (Wave 2)

@@ -76,3 +76,5 @@ Wave: 2
 - Embed worker: claims jobs with `FOR UPDATE SKIP LOCKED` and embeds with the shared `EmbeddingService`. Search falls back to FTS for rows still pending. Match local hybrid ranking where feasible.
 - Before reusing any memory module that pulls in `bun:sqlite`, split it so the server does not import `bun:sqlite`.
 - Postgres integration tests are opt-in via `SENTINAL_TEST_PG_URL`. Add a `pgvector/pgvector` service container to `.github/workflows/release.yml`.
+
+- **Test support (from Phase 3):** `src/knowledge/auth/fake-idp.ts` is a reusable fake OIDC IdP (discovery, JWKS, introspection) for auth integration tests.

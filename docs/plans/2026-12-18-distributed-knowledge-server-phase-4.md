@@ -59,3 +59,5 @@ Wave: 3
   - A **k6 suite** (`tests/load/`) at 1k/10k/100k rows per project, mixing session-start bursts, on-demand searches and writes, with cold and warm caches. It reports p50/p95/p99 against the master SLO table.
   - Tune `ef_search`, `intraOpNumThreads`, pool size and the exact-scan threshold from these measurements.
 - New protocol schemas go in new files under `src/knowledge/protocol/`, because Phase 5 consumes the protocol in parallel.
+
+- **Test support (from Phase 3):** `src/knowledge/auth/fake-idp.ts` is a reusable fake OIDC IdP (discovery, JWKS, introspection) for auth integration tests.
