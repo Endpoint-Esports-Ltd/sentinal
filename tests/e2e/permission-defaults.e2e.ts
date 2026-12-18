@@ -23,7 +23,13 @@
 // TDD note: this file IS the test — there is no separate implementation.
 
 import { describe, it, expect, afterEach, beforeAll } from "bun:test";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  realpathSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -36,6 +42,17 @@ import {
   assertNoRealEscape,
   type Sandbox,
 } from "./harness/sandbox.ts";
+import {
+  configureFakeProvider,
+  linkOpenCodeBin,
+  linkSentinalBin,
+  serverEnv,
+  startFakeModel,
+  startServer,
+  type ChatRequest,
+  type FakeModel,
+  type V2Server,
+} from "./harness/opencode-v2.ts";
 
 const INSTALL_TIMEOUT = 180_000;
 const RESOLVE_TIMEOUT = 300_000;
@@ -218,9 +235,10 @@ const OPENCODE_BINARY = findOpencodeBinary();
  * OpenCode 1's `Permission.evaluate`, so it only means something against
  * OpenCode 1. OpenCode 2 serves `/api/agent` behind basic auth, maps the
  * shipped `permission.bash` map to `shell` rules and starts its agents from
- * `* → allow` — a different policy model that needs its own test. Against
- * OpenCode 2 this test used to time out ("opencode serve did not become
- * ready") on every machine that had upgraded.
+ * `* → allow` — a different policy model, tested by behaviour in the
+ * "OpenCode 2, real shell tool calls" block at the end of this file. Against
+ * OpenCode 2 the OpenCode 1 test used to time out ("opencode serve did not
+ * become ready") on every machine that had upgraded.
  */
 const OPENCODE_MAJOR = OPENCODE_BINARY
   ? majorOf(
@@ -343,6 +361,164 @@ describe("D4a opt-out default — RESOLVED policy (not just file presence)", () 
           ).toBe(`${name}: ${cmd} -> ask`);
         }
       }
+    },
+    RESOLVE_TIMEOUT,
+  );
+});
+
+/**
+ * D4a on OpenCode 2 — proven by BEHAVIOUR, not by evaluating rules.
+ *
+ * OpenCode 2 has its own permission model (built-in agents start from
+ * `* → allow`; the shipped `permission.bash` map becomes `shell` rules), and
+ * its rule evaluator endpoint (`POST /api/session/:id/permission`) answered
+ * `allow` for `pkill` even though a real `shell` call to `pkill` asks
+ * (measured on 2.5.1 and 2.6.4). So this drives REAL `shell` tool calls from a
+ * scripted fake model in an installed sandbox and observes the outcome:
+ * benign commands RUN (no permission request), pkill/killall raise a pending
+ * request, which is rejected. The control run removes the two shipped rules
+ * and shows the same commands then run, so the ask is Sentinal's rule and not
+ * an OpenCode 2 default.
+ *
+ * The guarded commands are harmless even if the rule regressed: `killall`
+ * matches exact process names, and the `pkill -f` pattern uses `[n]` so it
+ * cannot match its own command line (or its parent shell's).
+ */
+describe("D4a opt-out default — OpenCode 2, real shell tool calls", () => {
+  const PKILL = "pkill -f 'sentinal-e2e-[n]omatch'";
+  const KILLALL = "killall sentinal-e2e-nomatch";
+  const BENIGN = ["ls -la", "git status"];
+  const AGENTS = ["build", "plan", "general", "explore"];
+
+  type Outcome = "ran" | "ask" | "timeout" | `error: ${string}`;
+
+  /** Install into a sandbox, serve it with a fake model, run `cmd` per agent. */
+  async function outcomes(
+    binary: string,
+    cases: Array<{ agent: string; cmd: string }>,
+    dropRules: boolean,
+  ): Promise<string[]> {
+    const sb = createSandbox();
+    let fake: FakeModel | null = null;
+    let srv: V2Server | null = null;
+    try {
+      for (const k of Object.keys(sb.env))
+        if (k.startsWith("OPENCODE")) delete sb.env[k];
+      linkSentinalBin(sb);
+      const binDir = linkOpenCodeBin(sb, binary);
+      sb.env.PATH = `${binDir}:${sb.env.PATH ?? ""}`;
+      expect(sb.install("opencode").exitCode).toBe(0);
+
+      let current = "";
+      fake = startFakeModel(
+        (body: ChatRequest) => {
+          if ((body.tools ?? []).length === 0) return { text: "title" };
+          const last = body.messages?.[body.messages.length - 1];
+          if (last?.role === "tool") return { text: "ACK" };
+          return { tool: { name: "shell", args: { command: current } } };
+        },
+        join(sb.home, "model-requests.jsonl"),
+      );
+      const cfgFile = configureFakeProvider(sb, fake.port);
+      const cfg = JSON.parse(readFileSync(cfgFile, "utf-8")) as OcConfig;
+      const bash = (cfg.permission?.bash ?? {}) as Record<string, string>;
+      expect(bash["pkill*"]).toBe("ask");
+      expect(bash["killall*"]).toBe("ask");
+      if (dropRules) {
+        delete bash["pkill*"];
+        delete bash["killall*"];
+        writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
+      }
+
+      const work = join(sb.home, "work");
+      mkdirSync(work, { recursive: true });
+      Bun.spawnSync(["git", "init", "-q"], { cwd: work });
+      srv = await startServer(
+        binary,
+        serverEnv(sb, binDir, `d4a-${sb.id}`),
+        realpathSync(work),
+        join(sb.home, "serve.log"),
+      );
+
+      const results: string[] = [];
+      for (const { agent, cmd } of cases) {
+        current = cmd;
+        results.push(
+          `${agent}: ${cmd} -> ${await runShell(srv, fake, realpathSync(work), agent)}`,
+        );
+      }
+      return results;
+    } finally {
+      await srv?.stop().catch(() => {});
+      fake?.stop();
+      sb.cleanup();
+      assertNoRealEscape(realBefore);
+    }
+  }
+
+  async function runShell(
+    srv: V2Server,
+    fake: FakeModel,
+    work: string,
+    agent: string,
+  ): Promise<Outcome> {
+    type Pending = { data?: Array<{ id: string }> };
+    const s = await srv.api<{ data?: { id: string } }>("POST", "/api/session", {
+      title: "d4a",
+      agent,
+      location: { directory: work },
+    });
+    const id = s.json?.data?.id;
+    if (!id) return `error: session ${s.status}`;
+    const before = fake.requests.length;
+    const p = await srv.api("POST", `/api/session/${id}/prompt`, {
+      text: "run it",
+    });
+    if (p.status >= 400) return `error: prompt ${p.status}`;
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      await Bun.sleep(500);
+      const pending =
+        (await srv.api<Pending>("GET", `/api/session/${id}/permission`)).json
+          ?.data ?? [];
+      if (pending.length > 0) {
+        for (const q of pending)
+          await srv.api("POST", `/api/session/${id}/permission/${q.id}/reply`, {
+            decision: "reject",
+          });
+        return "ask";
+      }
+      const sawResult = fake.requests
+        .slice(before)
+        .some((r) => r.body.messages?.at(-1)?.role === "tool");
+      if (sawResult) return "ran";
+    }
+    return "timeout";
+  }
+
+  it.skipIf(!OPENCODE_BINARY || OPENCODE_MAJOR !== 2)(
+    "benign shell commands RUN and only pkill/killall ASK, for every user-facing agent",
+    async () => {
+      const cases = AGENTS.flatMap((agent) =>
+        [...BENIGN, PKILL, KILLALL].map((cmd) => ({ agent, cmd })),
+      );
+      const got = await outcomes(OPENCODE_BINARY!, cases, false);
+      expect(got).toEqual(
+        cases.map(
+          ({ agent, cmd }) =>
+            `${agent}: ${cmd} -> ${BENIGN.includes(cmd) ? "ran" : "ask"}`,
+        ),
+      );
+    },
+    RESOLVE_TIMEOUT,
+  );
+
+  it.skipIf(!OPENCODE_BINARY || OPENCODE_MAJOR !== 2)(
+    "control: without the two shipped rules, the same commands run (the ask is Sentinal's)",
+    async () => {
+      const cases = [PKILL, KILLALL].map((cmd) => ({ agent: "build", cmd }));
+      const got = await outcomes(OPENCODE_BINARY!, cases, true);
+      expect(got).toEqual(cases.map(({ cmd }) => `build: ${cmd} -> ran`));
     },
     RESOLVE_TIMEOUT,
   );

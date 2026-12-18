@@ -122,9 +122,10 @@ const GATE_FILES = [
   // The only live proof of master DoD item 9 (the shipped OpenCode
   // `permission.bash` map resolves benign commands to `allow`, not to
   // `Permission.evaluate`'s ask-by-default). Its install round-trips are
-  // deterministic; its resolved-policy assertion `skipIf`s when no `opencode`
-  // binary is present, so it is safe on a bare runner and reports as a SKIP
-  // rather than a pass.
+  // deterministic; its resolved-policy assertions use the INSTALLED `opencode`
+  // (OpenCode 1: resolved agent policy; OpenCode 2: real shell tool calls via
+  // a fake model) and `skipIf` the other major or no binary, so it is safe on
+  // a bare runner and reports as a SKIP rather than a pass.
   "./tests/e2e/permission-defaults.e2e.ts",
   "./tests/e2e/release-identity.e2e.ts",
   "./tests/e2e/release-install.e2e.ts",
