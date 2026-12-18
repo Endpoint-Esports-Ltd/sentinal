@@ -68,3 +68,8 @@ Wave: 3
   - An SLO gate on search p99 while the same replica is embedding (Phase 2 records the baseline).
   - Document the `serve` role split (api | embed | all) in the HA docs.
   - Phase 2 replaced LISTEN/NOTIFY with in-process wake plus 500 ms polling, because Bun.SQL has no `listen`.
+
+- **Carry-over from Phase 2 (measured):**
+  - Search p99 is 200–244 ms during a 32-doc embed batch on one `--role all` replica, against a 22–25 ms baseline.
+  - The SLO gate should run against a split api/embed deployment. Also decide whether `--role all` needs embed throttling: smaller batches, or a yield every N ms.
+  - The server eval adapter and parity e2e exist (src/knowledge/server). Keep the server ≥ hybrid-gte on every query set as storage changes.

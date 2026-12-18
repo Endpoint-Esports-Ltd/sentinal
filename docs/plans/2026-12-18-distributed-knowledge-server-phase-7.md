@@ -48,3 +48,5 @@ Wave: 4
   - HA topology, backups (Postgres PITR), upgrades and sizing.
   - Namespaces: one server per org vs one namespace per org, with a complete sample of each (`knowledge.json` client config, server tokens/OIDC roles, Helm values), e.g. `endpoint` + `hcd` on one server vs two separate servers.
   - Zitadel setup: project, roles → scopes/namespaces, and service users for agents.
+
+- **Carry-over from Phase 2:** document and default the HA topology with separate `--role api` and `--role embed` replicas (compose and Helm). A combined replica's search p99 rises about 10x while embedding.
