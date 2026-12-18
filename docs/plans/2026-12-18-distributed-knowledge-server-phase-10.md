@@ -36,3 +36,10 @@ Wave: 2
 - **Proof:** run the Phase 9 eval harness against the local pipeline, compare against the stored MiniLM baseline, and attach the numbers. A regression in any category blocks the phase.
 - `sentinal memory reembed` is a memory subcommand dispatched inside `src/memory/cli*.ts`, so `src/cli/index.ts` (Phase 2's in Wave 2) is not touched. Remove `@xenova/transformers` only in a later release, after the old vectors are dropped.
 - **Files (owned):** `src/memory/**` except `native-deps.ts`/`setup*.ts` (Phase 9), `src/sidecar/memory-routes.ts`, plus only the restore call sites in `src/hooks/` and `src/opencode/engine/` if their output types change.
+
+- **Carry-over from Phase 9 eval (private corpus, metrics only):**
+  - Overall nDCG@10: hybrid .875 vs keyword-only .882.
+  - Identifier queries (category B): hybrid .646 vs keyword-only .838.
+  - Tune RRF to give the FTS list more weight, or route identifier-shaped queries keyword-first, and gate the change on the eval harness. It must not lose to keyword-only on any category.
+  - Add an eval adapter for today's local search, so the .738 baseline can be reproduced.
+  - The v3 install retry back-off is 6 h, and the force flag belongs to this phase's CLI.
