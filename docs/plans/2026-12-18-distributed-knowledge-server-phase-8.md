@@ -47,3 +47,5 @@ Wave: 5
   - Updates to `sentinal-mcp-servers.md`, `sentinal-sidecar.md` and `sentinal-project.md` wherever behaviour changed.
 
 - **Carry-overs from Phase 4 (merged `deb942a`):** the outage scenario also covers a write that times out server-side (503 `WRITE_TIMEOUT`) and is retried with the same uid without duplicating. `sentinal-knowledge-server.md` records the `Bun.SQL` rule from HA.md: no plain pooled queries on hot paths (`sql.begin` / `withScope` only).
+
+- **Carry-overs from Phase 7 (merged `fa6a6b4`):** the E2E server can come from the compose stack (`deploy/compose/`, with `phase8-` resource names cleaned up on exit) or from a direct `serve`. `docs/knowledge-server.md` (client guide) links to `docs/knowledge-server-operations.md` (operator guide) instead of duplicating it, and its client samples match the operator samples for both setups. Phase 7's guide words the human sign-in step without `knowledge login`; once Phase 6 merges, update that step to use `sentinal knowledge login`. That is in `docs/knowledge-server-operations.md`, a Phase 7 file, which Phase 8 may edit for this cross-reference only.

@@ -346,10 +346,10 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - [x] Phase 4: Server: specs, notifications, shared memory + HA (Wave 3)
 - [x] Phase 5: Client remote backend (Wave 3)
 - [ ] Phase 6: Client sync + knowledge CLI (Wave 4)
-- [ ] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
+- [x] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
 - [ ] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
 
-**Total Phases:** 10 | **Completed:** 7 | **Remaining:** 3
+**Total Phases:** 10 | **Completed:** 8 | **Remaining:** 2
 
 ## Deferred follow-ups
 
@@ -359,7 +359,15 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   above are **unchanged**. Follow-up work: common-term pruning (MaxScore-style, or term statistics
   replacing the per-query `st` count). It needs `src/knowledge/server/search/**`, which no
   remaining phase owns, so it becomes a follow-up plan after this master. Phase 7 re-measures on
-  dedicated hardware first.
+  dedicated hardware first. **Phase 7 re-measured** on isolated cpusets on one host (10-vCPU Docker
+  VM, Postgres on 3 cores; not dedicated hardware): search 1k p50 31 ms, 10k p95 1,090 ms, 100k p95
+  15.9 s, with the time spent in the search database stage. Measuring on dedicated hardware is
+  still open, and belongs with this follow-up.
+- **Write ack during a search+write burst (Phase 7 load run).** Split topology p95 1,387 ms
+  (combined 55 ms; target 50 ms). That run used `EMBED_THREADS=0`, which oversubscribed the embed
+  replica (lag p95 45 s; 0.86 s with 2 threads). The coordinator changed the compose and Helm default
+  to `EMBED_THREADS=2` with a 2-CPU request at merge. Re-measure write ack and embedding lag with
+  that default before drawing conclusions about the split.
 - **Filtered vector candidates (Phase 4 code review).** The HNSW route takes the top
   `limit × 4` chunks before the type/author/validity/visibility filters, so a filtered search on a
   project over 30k rows can return fewer vector candidates than `limit`. Candidate fix: an
