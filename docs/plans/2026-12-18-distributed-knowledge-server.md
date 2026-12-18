@@ -349,7 +349,7 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - [ ] Phase 7: Deployment (Docker / compose / Helm) (Wave 4)
 - [ ] Phase 8: E2E ephemeral-agent proof + docs (Wave 5)
 
-**Total Phases:** 10 | **Completed:** 0 | **Remaining:** 10
+**Total Phases:** 10 | **Completed:** 3 | **Remaining:** 7
 
 ## Out of Scope
 
