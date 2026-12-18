@@ -61,3 +61,10 @@ Wave: 3
 - New protocol schemas go in new files under `src/knowledge/protocol/`, because Phase 5 consumes the protocol in parallel.
 
 - **Test support (from Phase 3):** `src/knowledge/auth/fake-idp.ts` is a reusable fake OIDC IdP (discovery, JWKS, introspection) for auth integration tests.
+
+- **Carry-over from Phase 2:**
+  - Admin purge of private rows.
+  - The commit LSN for read-your-writes.
+  - An SLO gate on search p99 while the same replica is embedding (Phase 2 records the baseline).
+  - Document the `serve` role split (api | embed | all) in the HA docs.
+  - Phase 2 replaced LISTEN/NOTIFY with in-process wake plus 500 ms polling, because Bun.SQL has no `listen`.
