@@ -52,3 +52,5 @@ Wave: 4
 - **MCP:** prefer extending existing tools. If any tool is added, update the MCP tool counts in `.sentinal/rules/sentinal-mcp-servers.md` and `README.md`.
 
 - **Carry-over from Phase 1:** `src/memory/shared.ts` is 410 lines, over the 400 warning. Split it when this phase touches it.
+
+- **Carry-over from Phase 10:** `sentinal doctor` should warn when the transformers v3 embedder is unavailable (vector search falls back to FTS only) and should show re-embed progress, using `memory reembed --status`.
