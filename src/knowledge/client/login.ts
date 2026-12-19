@@ -5,7 +5,9 @@
  *
  * - Discovery: `<issuer>/.well-known/openid-configuration`; its `issuer` must
  *   equal the configured one, and every endpoint must be https (http only on
- *   loopback) — a document cannot redirect the flow elsewhere.
+ *   loopback) on the issuer's host or one the user listed in
+ *   `oidc.endpointHosts` (`endpointAllowed`) — a document cannot redirect the
+ *   flow, or the refresh token, anywhere else.
  * - Polling: `authorization_pending` waits, `slow_down` adds 5 s,
  *   `expired_token` / `access_denied` fail with a message naming only the
  *   error code. Only the verification URI and user code are printed.
@@ -25,7 +27,7 @@ import {
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isAllowedServerUrl } from "../protocol/client-config.js";
-import type { OidcConfig } from "./login-config.js";
+import { endpointAllowed, type OidcConfig } from "./login-config.js";
 import { loginStorePath } from "./token.js";
 
 export type LoginFetch = (
@@ -115,6 +117,7 @@ const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
 export async function discover(
   fetch: LoginFetch,
   issuer: string,
+  endpointHosts: readonly string[] = [],
 ): Promise<Discovery> {
   if (!hostOf(issuer)) {
     throw new LoginError(`oidc.issuer is not a valid URL: ${issuer}`);
@@ -153,11 +156,11 @@ export async function discover(
         "discovery endpoints must be https (http only on loopback)",
       );
     }
-    // D8: tokens go to the configured issuer only — an endpoint on another
-    // host (even https) would receive the refresh token on every refresh.
-    if (u !== undefined && hostOf(u) !== hostOf(issuer)) {
+    // D8: tokens go to the configured issuer's host, or a host the user
+    // listed — any other host would receive the refresh token on every refresh.
+    if (u !== undefined && !endpointAllowed(u, issuer, endpointHosts)) {
       throw new LoginError(
-        `discovery endpoint ${originOf(u) ?? u} is not on the issuer's host (${hostOf(issuer)}); refusing to send tokens there`,
+        `discovery endpoint ${originOf(u) ?? u} is not on the issuer's host (${hostOf(issuer)}) or in oidc.endpointHosts; refusing to send tokens there`,
       );
     }
   }
@@ -259,7 +262,7 @@ export async function deviceLogin(
   const now = o.now ?? Date.now;
   const sleep =
     o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const doc = await discover(fetch, o.oidc.issuer);
+  const doc = await discover(fetch, o.oidc.issuer, o.oidc.endpointHosts);
   if (!doc.device_authorization_endpoint || !doc.token_endpoint) {
     throw new LoginError(
       `${o.oidc.issuer} does not support the device authorization grant`,
@@ -343,7 +346,7 @@ export async function logout(o: {
   if (store?.refreshToken && o.oidc) {
     const fetch = o.fetch ?? ((i, init) => globalThis.fetch(i, init));
     try {
-      const doc = await discover(fetch, o.oidc.issuer);
+      const doc = await discover(fetch, o.oidc.issuer, o.oidc.endpointHosts);
       if (doc.revocation_endpoint) {
         const r = await call(fetch, doc.revocation_endpoint, {
           token: store.refreshToken,

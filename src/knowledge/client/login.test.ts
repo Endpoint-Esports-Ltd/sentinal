@@ -110,9 +110,53 @@ describe("deviceLogin", () => {
       "revocation_endpoint",
     ]) {
       const idp = fakeIdp(["ok"], { [key]: "https://elsewhere.example/x" });
-      await expect(run(idp)).rejects.toThrow(/issuer's host/);
+      await expect(run(idp)).rejects.toThrow(/oidc\.endpointHosts/);
     }
     expect(readLoginStore(home, "team")).toBeNull();
+  });
+
+  it("should log in through endpoints on a host listed in oidc.endpointHosts", async () => {
+    const idp = fakeIdp(["ok"], {}, { endpointBase: "https://tokens.example" });
+    home = makeTmpDir();
+    const oidc = { ...OIDC, endpointHosts: ["tokens.example"] };
+    await deviceLogin({
+      server: SERVER,
+      oidc,
+      home,
+      fetch: idp.fetch,
+      now: idp.now,
+      sleep: idp.sleep,
+      print: () => {},
+    });
+    expect(readLoginStore(home, "team")?.tokenEndpoint).toBe(
+      "https://tokens.example/oauth/token",
+    );
+    const r = await logout({ home, name: "team", oidc, fetch: idp.fetch });
+    expect(r).toEqual({ removed: true, revoked: true });
+    expect(idp.revoked).toEqual(["rt-1"]);
+  });
+
+  it("should refuse a listed host on another port, and still refuse http", async () => {
+    const other = fakeIdp(
+      ["ok"],
+      {},
+      { endpointBase: "https://tokens.example:8443" },
+    );
+    await expect(
+      deviceLogin({
+        server: SERVER,
+        oidc: { ...OIDC, endpointHosts: ["tokens.example"] },
+        home: (home = home || makeTmpDir()),
+        fetch: other.fetch,
+        now: other.now,
+        sleep: other.sleep,
+        print: () => {},
+      }),
+    ).rejects.toThrow(/oidc\.endpointHosts/);
+    const http = fakeIdp(["ok"], {}, { endpointBase: "http://tokens.example" });
+    await expect(
+      discover(http.fetch, OIDC.issuer, ["tokens.example"]),
+    ).rejects.toThrow(/https/);
   });
 
   it("should give a login error for a malformed issuer, not a TypeError", async () => {
