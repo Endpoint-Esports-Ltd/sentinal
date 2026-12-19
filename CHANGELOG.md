@@ -1,3 +1,10 @@
+## [1.50.1](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.50.0...v1.50.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **opencode:** resolve relative tool paths against the workspace, not process.cwd() ([0aaeb2f](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/0aaeb2fa672706102164f40639a74d1249a79f77))
+
 # [1.50.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.3...v1.50.0) (2026-12-19)
 
 
