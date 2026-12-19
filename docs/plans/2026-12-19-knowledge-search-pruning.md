@@ -263,6 +263,24 @@ yet. Task 7's load run is the measure that counts.
 Today's statement returns its rows unordered (the final `SELECT` has no `ORDER BY`;
 `searchCandidates` sorts in JS), so equivalence checks compare sorted `id:score` lists.
 
+### After Task 5 (exact-df MaxScore pruning)
+
+`searchCandidates` itself on the load database (40 load queries, `CANDIDATES` = 50, `work_mem`
+8 MB, `forcePrune: false` vs the default), ms p50/p95:
+
+| Rows | query  | unpruned  | pruned    | pruning outcome   |
+| ---- | ------ | --------- | --------- | ----------------- |
+| 10k  | fts    | 40.2/48.8 | 39.9/45.4 | not tried (< 30k) |
+| 10k  | hybrid | 61.8/69.2 | 62.0/72.8 | not tried         |
+| 100k | fts    | 353/692   | 95.7/144  | 40/40 accepted    |
+| 100k | hybrid | 359/368   | 106/114   | 40/40 accepted    |
+
+Keyword lists identical on all 160 runs. The first implementation counted df with a correlated
+subquery per term: 662 ms for three terms (each re-read the project), which made pruning 2×
+slower. One pass over the rows matching any term, with `count(*) FILTER` per term, takes 40 ms
+and returns the same counts. Pre-Mortem 1 did not fire (saving ~70% of the database time at
+100k).
+
 ## Execution Waves
 
 All sequential: every task changes the same search path, and each re-runs the bench.
@@ -310,10 +328,10 @@ All sequential: every task changes the same search path, and each re-runs the be
 - [x] Task 2: Migration V3 — maintained length statistics (Wave 2)
 - [x] Task 3: Statistics from `projects` + search `work_mem` (Wave 3)
 - [x] Task 4: Single-pass tf rescoring with identical results (Wave 4)
-- [ ] Task 5: Exact-df MaxScore pruning for large projects (Wave 5)
+- [x] Task 5: Exact-df MaxScore pruning for large projects (Wave 5)
 - [ ] Task 6: Eval gate, synthetic + private (Wave 6)
 - [ ] Task 7: Load re-measure (search, write ack, embedding lag) + docs (Wave 7)
-      **Total Tasks:** 7 | **Completed:** 4 | **Remaining:** 3
+      **Total Tasks:** 7 | **Completed:** 5 | **Remaining:** 2
 
 ## Implementation Tasks
 
@@ -523,10 +541,10 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 **Definition of Done:**
 
-- [ ] `search-prune.pg.test.ts` equivalence over ≥ 200 queries passes; the accepted-prune share is asserted
-- [ ] Fallback path covered (a query whose bound fails)
-- [ ] Bench re-run on the 100k seed: fts p50/p95 and fallback rate recorded (Pre-Mortem 1 check)
-- [ ] `search-sql.ts` ≤ 400 lines (split if needed)
+- [x] `search-prune.pg.test.ts` equivalence over ≥ 200 queries passes; the accepted-prune share is asserted
+- [x] Fallback path covered (a query whose bound fails)
+- [x] Bench re-run on the 100k seed: fts p50/p95 and fallback rate recorded (Pre-Mortem 1 check)
+- [x] `search-sql.ts` ≤ 400 lines (split if needed)
 
 **Verify:**
 

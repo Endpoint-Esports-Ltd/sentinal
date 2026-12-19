@@ -62,7 +62,8 @@ export interface SearchProjectArgs {
   /** Eval knob; production uses `DEFAULT_ENTITY_MODE`. */
   entityMode?: EntityMode;
   /** Per-stage histograms (embed, db, rank), labelled with the vector plan. */
-  metrics?: Pick<ServerMetrics, "searchStage">;
+  metrics?: Pick<ServerMetrics, "searchStage"> &
+    Partial<Pick<ServerMetrics, "searchPrune">>;
 }
 
 export async function embedQuery(
@@ -111,6 +112,7 @@ export async function searchProject(
     if (embedded && a.embedder) stage("embed", t1 - t0);
     stage("db", t2 - t1);
     stage("rank", performance.now() - t2);
+    if (lists.prune) a.metrics.searchPrune?.inc({ result: lists.prune });
   }
   return queryVector ? { results } : { results, degraded: "fts-only" };
 }

@@ -196,6 +196,12 @@ replica that owns its node — see the load results below.
 (`0` keeps the server's default). 8 MB keeps the keyword-ranking sort of a 100k-row project in
 memory; memory use is at most that per search connection, times a few sort nodes.
 
+`PRUNE_MIN_ROWS` (default 30,000; `0` = off): from this project size, keyword search first
+counts each query term's matches and, when some terms are very common, ranks only the rows that
+match the rarer ones. It keeps a pruned list only when a bound proves the result is the same as
+the full ranking, and otherwise runs the full ranking. `sentinal_search_prune_total{result}`
+counts `hit` and `fallback`.
+
 Connections: each replica opens up to `DB_MAX` (default 10). Keep
 `(api replicas + embed replicas + Jobs) × DB_MAX` below Postgres `max_connections` (minus
 superuser reserve), or put PgBouncer (transaction mode) in front. The chart's `server.dbMax` and

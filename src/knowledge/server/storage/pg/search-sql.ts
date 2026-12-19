@@ -15,6 +15,7 @@
 import type { SQL } from "bun";
 import type { CandidateLists, CandidateQuery, ProjectScope } from "../types.js";
 import { VALID_O, VIS_O } from "./reads.js";
+import { acceptPruned, pruneSplit } from "./search-prune.js";
 import { CAND_COLS, toCandidate, type CandRow } from "./rows.js";
 import { num, pgArray, vectorLiteral, withScope, type Tx } from "./tx.js";
 
@@ -29,6 +30,11 @@ export interface SearchSqlOptions {
    * hash aggregate that spills again.
    */
   workMemMb?: number;
+  /**
+   * Projects with at least this many rows try MaxScore pruning of common
+   * terms (`search-prune.ts`); 0 = never. Default `PRUNE_MIN_ROWS`.
+   */
+  pruneMinRows?: number;
 }
 
 /** Chunk rows fetched from HNSW before grouping by observation. */
@@ -55,7 +61,14 @@ export const BM25_POOL_FACTOR = 20;
 export function buildCandidateSql(o: {
   vector: "none" | "exact" | "hnsw";
   fts: boolean;
+  /**
+   * MaxScore-pruned keyword half (`search-prune.ts`): `hit` matches the rare
+   * terms ($11) only, df comes from the exact counts ($12 terms, $13 df),
+   * and each row carries the pool's size and lowest pass-1 score.
+   */
+  prune?: boolean;
 }): string {
+  const pr = o.prune === true;
   // Exact: every chunk of the project (B-tree on (tenant, project, model);
   // the `+ 0` keeps HNSW out). HNSW: the index's top $10 chunks, then the
   // filters. Both carry only (id, created_at) until the final select.
@@ -105,8 +118,8 @@ export function buildCandidateSql(o: {
        hit AS (
          SELECT o.id, o.created_at, o.tsv_simple, o.tsv_en FROM observations o
           WHERE ${FILTER_O}
-            AND (o.tsv_simple @@ to_tsquery('simple', $7)
-                 OR o.tsv_en @@ to_tsquery('english', $7))
+            AND (o.tsv_simple @@ to_tsquery('simple', ${pr ? "$11" : "$7"})
+                 OR o.tsv_en @@ to_tsquery('english', ${pr ? "$11" : "$7"}))
        ),
        m AS (
          SELECT h.id, h.created_at, qt.t, length(h.tsv_simple)::float8 AS len
@@ -121,19 +134,29 @@ export function buildCandidateSql(o: {
          SELECT m.id, m.created_at, m.t,
                 ln(1 + (st.n - df.df + 0.5) / (df.df + 0.5)) AS idf,
                 1.2 * (0.25 + 0.75 * m.len / st.avgdl) AS kn
-           FROM m JOIN (SELECT t, count(*)::float8 AS df FROM m GROUP BY t) df
+           FROM m JOIN ${
+             pr
+               ? "(SELECT t, df::float8 AS df FROM unnest($12::text[], $13::bigint[]) AS d(t, df))"
+               : "(SELECT t, count(*)::float8 AS df FROM m GROUP BY t)"
+           } df
              ON df.t = m.t
           CROSS JOIN st
        ),
        pool AS (
          SELECT id, created_at, array_agg(t) AS ts, array_agg(idf) AS idfs,
-                max(kn) AS kn
+                max(kn) AS kn${pr ? ", sum(idf * 2.2 / (1 + kn)) AS s1" : ""}
            FROM w GROUP BY id, created_at
           ORDER BY sum(idf * 2.2 / (1 + kn)) DESC, created_at ASC, id ASC
           LIMIT $8 * ${BM25_POOL_FACTOR}
        )
        SELECT p.id,
-              round(sum(x.idf * tf.tf * 2.2 / (tf.tf + p.kn))::numeric, 9)::float8 AS r
+              round(sum(x.idf * tf.tf * 2.2 / (tf.tf + p.kn))::numeric, 9)::float8 AS r${
+                pr
+                  ? `,
+              (SELECT count(*) FROM pool)::int AS pool_rows,
+              (SELECT min(s1) FROM pool)::float8 AS pool_low`
+                  : ""
+              }
          FROM pool p
          JOIN observations o ON o.id = p.id
         CROSS JOIN LATERAL unnest(p.ts, p.idfs) AS x(t, idf)
@@ -147,7 +170,7 @@ export function buildCandidateSql(o: {
     : `SELECT NULL::bigint AS id, NULL::float8 AS r WHERE false AND $7::text IS NULL`;
   return `WITH vec AS (${vec}),
     fts AS (${fts})
-    SELECT ${CAND_COLS}, vec.d AS vd, fts.r AS fr,
+    SELECT ${CAND_COLS}, vec.d AS vd, fts.r AS fr,${pr ? " fts.pool_rows, fts.pool_low," : ""}
            EXISTS (SELECT 1 FROM observation_entities e
                     WHERE e.observation_id = o.id AND e.key = ANY($9::text[])) AS entity_match
       FROM observations o
@@ -206,6 +229,33 @@ export async function searchSettings(
   if (wm) await tx`SELECT set_config('work_mem', ${wm}, true)`;
 }
 
+type SearchRow = CandRow & {
+  vd: number | null;
+  fr: number | null;
+  pool_rows?: number | null;
+  pool_low?: number | null;
+};
+
+const byDistance = (a: SearchRow, b: SearchRow) =>
+  Number(a.vd) - Number(b.vd) ||
+  a.created_at.getTime() - b.created_at.getTime() ||
+  num(a.id) - num(b.id);
+const byScore = (a: SearchRow, b: SearchRow) =>
+  Number(b.fr) - Number(a.fr) ||
+  a.created_at.getTime() - b.created_at.getTime() ||
+  num(a.id) - num(b.id);
+
+const vectorList = (rows: SearchRow[]) =>
+  rows
+    .filter((r) => r.vd !== null)
+    .sort(byDistance)
+    .map(toCandidate);
+const ftsList = (rows: SearchRow[]) =>
+  rows
+    .filter((r) => r.fr !== null)
+    .sort(byScore)
+    .map(toCandidate);
+
 export async function searchCandidates(
   sql: SQL,
   ps: ProjectScope,
@@ -214,41 +264,65 @@ export async function searchCandidates(
 ): Promise<CandidateLists> {
   const tsquery = ftsQuery(q.terms);
   return withScope(sql, ps, async (tx) => {
+    const [p] =
+      await tx`SELECT row_count, tsv_rows FROM projects WHERE project_id = ${ps.projectId}`;
     let vector: VectorMode = "none";
     if (q.queryVector) {
-      const [p] =
-        await tx`SELECT row_count FROM projects WHERE project_id = ${ps.projectId}`;
       vector =
         q.forcePlan ??
         (num(p?.row_count ?? 0) > opts.exactMaxRows ? "hnsw" : "exact");
     }
     await searchSettings(tx, vector, opts);
-    const text = buildCandidateSql({ vector, fts: tsquery !== "" });
     const params = candidateParams(sql, ps, q, vector);
-    const rows = (await tx.unsafe(text, params)) as (CandRow & {
-      vd: number | null;
-      fr: number | null;
-    })[];
-    const vec = rows
-      .filter((r) => r.vd !== null)
-      .sort(
-        (a, b) =>
-          Number(a.vd) - Number(b.vd) ||
-          a.created_at.getTime() - b.created_at.getTime() ||
-          num(a.id) - num(b.id),
-      );
-    const fts = rows
-      .filter((r) => r.fr !== null)
-      .sort(
-        (a, b) =>
-          Number(b.fr) - Number(a.fr) ||
-          a.created_at.getTime() - b.created_at.getTime() ||
-          num(a.id) - num(b.id),
-      );
+    const split =
+      tsquery === ""
+        ? null
+        : await pruneSplit(
+            tx,
+            q,
+            params.slice(0, 4),
+            num(p?.tsv_rows ?? 0),
+            opts.pruneMinRows,
+          );
+    if (!split) {
+      const text = buildCandidateSql({ vector, fts: tsquery !== "" });
+      const rows = (await tx.unsafe(text, params)) as SearchRow[];
+      return { vector: vectorList(rows), fts: ftsList(rows), plan: vector };
+    }
+    const rows = (await tx.unsafe(
+      buildCandidateSql({ vector, fts: true, prune: true }),
+      [
+        ...params,
+        split.rareQuery,
+        pgArray(sql, split.terms, "TEXT"),
+        pgArray(sql, split.dfs, "BIGINT"),
+      ],
+    )) as SearchRow[];
+    const head = rows.find((r) => r.pool_rows != null);
+    const accepted = acceptPruned({
+      rows: num(head?.pool_rows ?? 0),
+      low: head?.pool_low == null ? null : Number(head.pool_low),
+      pool: q.limit * BM25_POOL_FACTOR,
+      bound: split.bound,
+    });
+    if (accepted) {
+      return {
+        vector: vectorList(rows),
+        fts: ftsList(rows),
+        plan: vector,
+        prune: "hit",
+      };
+    }
+    // Fallback: the full keyword half only; the vector list stands.
+    const full = (await tx.unsafe(
+      buildCandidateSql({ vector: "none", fts: true }),
+      candidateParams(sql, ps, q, "none"),
+    )) as SearchRow[];
     return {
-      vector: vec.map(toCandidate),
-      fts: fts.map(toCandidate),
+      vector: vectorList(rows),
+      fts: ftsList(full),
       plan: vector,
+      prune: "fallback",
     };
   });
 }

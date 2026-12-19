@@ -107,6 +107,11 @@ export interface CandidateQuery {
    * (storages with a single vector path ignore it).
    */
   forcePlan?: "exact" | "hnsw";
+  /**
+   * Tests only: `true` tries MaxScore pruning whatever the project's size,
+   * `false` never prunes (storages without pruning ignore it).
+   */
+  forcePrune?: boolean;
 }
 
 export interface CandidateLists {
@@ -114,6 +119,8 @@ export interface CandidateLists {
   fts: Candidate[];
   /** The vector plan the storage chose (metrics label); absent = unknown. */
   plan?: "none" | "exact" | "hnsw";
+  /** Keyword-list pruning outcome (metrics); absent = not tried. */
+  prune?: "hit" | "fallback";
 }
 
 export interface EmbedJob {

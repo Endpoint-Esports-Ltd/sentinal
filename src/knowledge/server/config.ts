@@ -40,6 +40,8 @@ export interface ServerConfig {
   efSearch: number;
   /** `work_mem` (MB) for search transactions; 0 = the Postgres default. */
   searchWorkMemMb: number;
+  /** Rows from which search prunes common terms (MaxScore); 0 = never. */
+  pruneMinRows: number;
   locateRate: number;
   /** Requests per minute per (tenant, subject), per replica; 0 = off. */
   ratePerMin: number;
@@ -149,6 +151,7 @@ export function loadServerConfig(env: Env = process.env): ServerConfig {
     exactMaxRows: int("VECTOR_EXACT_MAX_ROWS", 30_000, 0, 1_000_000_000),
     efSearch: int("EF_SEARCH", 150, 1, 1000),
     searchWorkMemMb: int("SEARCH_WORK_MEM_MB", 8, 0, 1024),
+    pruneMinRows: int("PRUNE_MIN_ROWS", 30_000, 0, 1_000_000_000),
     locateRate: int("LOCATE_RATE", 30, 1, 100_000),
     ratePerMin: int("RATE_PER_MIN", 600, 0, 1_000_000),
     authFailPerMin: int("AUTH_FAIL_PER_MIN", 60, 0, 1_000_000),

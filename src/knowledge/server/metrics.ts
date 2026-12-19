@@ -207,6 +207,11 @@ export function createServerMetrics(registry: Registry = createRegistry()) {
       "Search time per stage (embed, db, rank, serialize) and vector plan.",
       ["stage", "plan"],
     ),
+    searchPrune: registry.counter(
+      "sentinal_search_prune_total",
+      "Keyword-list MaxScore pruning by result (hit = pruned list kept, fallback = full statement re-run).",
+      ["result"],
+    ),
     resultCache: registry.counter(
       "sentinal_result_cache_total",
       "Search result cache lookups by result (hit, miss).",
