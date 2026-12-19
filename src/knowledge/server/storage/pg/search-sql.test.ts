@@ -17,6 +17,15 @@ describe("buildCandidateSql", () => {
   });
 });
 
+describe("BM25 rescoring", () => {
+  it("should compute each term's tf once (the lateral is not inlined)", () => {
+    const text = buildCandidateSql({ vector: "none", fts: true });
+    // Without the OFFSET 0 barrier the planner pulls the tf subquery up and
+    // evaluates it once per reference: twice per pool row and term.
+    expect(text).toMatch(/AS tf\s+OFFSET 0\s*\)\s*tf/);
+  });
+});
+
 describe("workMemValue", () => {
   it("should format megabytes, and leave the server default for 0", () => {
     expect(workMemValue(16)).toBe("16MB");

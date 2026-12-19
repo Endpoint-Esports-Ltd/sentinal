@@ -243,6 +243,26 @@ statement at 100k (HNSW), five runs each, execution time in ms:
 - Remaining 100k cost (one query): `m` construction + df ~140 ms, pass-1 aggregate ~85 ms,
   rescoring ~38 ms.
 
+### After Task 4 (tf computed once per term)
+
+`OFFSET 0` on the tf lateral (variant A). A per-row single `unnest` (variant B) was 7 ms faster
+at 100k but more complex; both returned identical lists on 30 load queries at 10k and 100k.
+Bench (30 queries, `work_mem` 8 MB), ms p50/p95:
+
+| Rows | full      | fts only  | vector only |
+| ---- | --------- | --------- | ----------- |
+| 1k   | 14.7/15.7 | 12.7/13.7 | 3.3/4.6     |
+| 10k  | 56.9/62.8 | 36.0/37.7 | 20.5/22.0   |
+| 100k | 356/417   | 210/256   | 11.0/14.6   |
+
+At 100k the bench's full statement costs more than its two branches together, while
+`EXPLAIN ANALYZE` of the same statement with and without the vector branch is equal (~265–290
+ms, no JIT). The bench runs the full statement first per query; the difference is not explained
+yet. Task 7's load run is the measure that counts.
+
+Today's statement returns its rows unordered (the final `SELECT` has no `ORDER BY`;
+`searchCandidates` sorts in JS), so equivalence checks compare sorted `id:score` lists.
+
 ## Execution Waves
 
 All sequential: every task changes the same search path, and each re-runs the bench.
@@ -289,11 +309,11 @@ All sequential: every task changes the same search path, and each re-runs the be
 - [x] Task 1: Profile the search SQL and record a baseline (Wave 1)
 - [x] Task 2: Migration V3 — maintained length statistics (Wave 2)
 - [x] Task 3: Statistics from `projects` + search `work_mem` (Wave 3)
-- [ ] Task 4: Single-pass tf rescoring with identical results (Wave 4)
+- [x] Task 4: Single-pass tf rescoring with identical results (Wave 4)
 - [ ] Task 5: Exact-df MaxScore pruning for large projects (Wave 5)
 - [ ] Task 6: Eval gate, synthetic + private (Wave 6)
 - [ ] Task 7: Load re-measure (search, write ack, embedding lag) + docs (Wave 7)
-      **Total Tasks:** 7 | **Completed:** 3 | **Remaining:** 4
+      **Total Tasks:** 7 | **Completed:** 4 | **Remaining:** 3
 
 ## Implementation Tasks
 
@@ -444,9 +464,9 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 **Definition of Done:**
 
-- [ ] `search-rescore.pg.test.ts` passes over ≥ 200 queries
-- [ ] `search-sql.pg.test.ts` still passes
-- [ ] Bench: rescoring share recorded (before/after)
+- [x] `search-rescore.pg.test.ts` passes over ≥ 200 queries
+- [x] `search-sql.pg.test.ts` still passes
+- [x] Bench: rescoring share recorded (before/after)
 
 **Verify:**
 

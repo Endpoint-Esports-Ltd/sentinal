@@ -90,6 +90,8 @@ export function buildCandidateSql(o: {
   // pass 2 rescores that pool with the real tf (positions in tsv_simple),
   // which only the pool pays for. tf saturates (k1), so a row outside the
   // pool would need a large tf to reach the top `limit`.
+  // `OFFSET 0` keeps the tf lateral from being inlined: inlined, its
+  // subquery ran once per reference (twice per pool row and term).
   // Scores are rounded to 1e-9: term contributions are summed in array
   // order, so twins would otherwise differ in the last bits and lose the
   // tie rule. Equal scores oldest first (freshness re-ranks by age later); the vector
@@ -138,6 +140,7 @@ export function buildCandidateSql(o: {
         CROSS JOIN LATERAL (
           SELECT coalesce((SELECT array_length(u.positions, 1)
                              FROM unnest(o.tsv_simple) u WHERE u.lexeme = x.t), 1)::float8 AS tf
+          OFFSET 0
         ) tf
         GROUP BY p.id, p.created_at
         ORDER BY r DESC, p.created_at ASC, p.id ASC LIMIT $8`
