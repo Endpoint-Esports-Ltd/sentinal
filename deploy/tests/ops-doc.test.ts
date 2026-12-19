@@ -54,7 +54,11 @@ describe(DOC, () => {
     expect(section).toContain(
       "isolated cpusets on one host (10-vCPU Docker VM), not dedicated hardware",
     );
-    expect(section).toMatch(/dedicated hardware[^.]*remains open/);
+    // The dedicated-hardware measurement Phase 7 left open (2026-12-19):
+    // its section must say so, and the single-host sections keep their label.
+    expect(section).toContain("## Load results (one machine per tier");
+    expect(section).toContain("separate machines on one LAN");
+    expect(section).toMatch(/dedicated hardware[^.]*was open after this phase/);
     expect(section).toMatch(/search pruning/i);
   });
 
