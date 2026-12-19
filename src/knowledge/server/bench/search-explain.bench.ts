@@ -8,7 +8,7 @@
  *   bun src/knowledge/server/bench/search-explain.bench.ts \
  *     --url postgres://sentinal_load_app:…@127.0.0.1:55433/sentinal_load \
  *     [--admin-url <owner url, for --variant composite>] \
- *     [--variant global|composite] [--sizes 1000,10000,100000] [--queries 50]
+ *     [--variant global|composite] [--sizes 1000,10000,100000] [--queries 50] [--work-mem MB]
  *
  * `--variant composite` replaces the two global full-text GIN indexes with
  * `btree_gin` composites `(tenant_id, project_id, tsv)` for the run and
@@ -26,10 +26,10 @@ import {
   BM25_POOL_FACTOR,
   buildCandidateSql,
   ftsQuery,
-  hnswSettings,
+  searchSettings,
   HNSW_CHUNK_FACTOR,
 } from "../storage/pg/search-sql.js";
-import { withScope, type Tx } from "../storage/pg/tx.js";
+import { pgArray, withScope, type Tx } from "../storage/pg/tx.js";
 import type { ProjectScope } from "../storage/types.js";
 import { percentiles, type Percentiles } from "./stats.js";
 import { projectId, queries, vector } from "../../../../tests/load/seed.js";
@@ -65,7 +65,7 @@ const ST_SQL = `SELECT count(*)::float8 AS n, greatest(avg(length(o.tsv_simple))
  */
 const PRUNED_SQL = `WITH qt AS (
     SELECT t, idf, to_tsquery('simple', t) qs, to_tsquery('english', t) qe
-      FROM unnest($6::text[], $7::float8[]) x(t, idf)),
+      FROM unnest($6::text[], $7::text[]::float8[]) x(t, idf)),
   hit AS (SELECT o.id, o.created_at, o.tsv_simple, o.tsv_en FROM observations o
            WHERE ${FILTER} AND ${MATCH("$5")}),
   m AS (SELECT h.id, h.created_at, qt.idf, length(h.tsv_simple)::float8 AS len
@@ -81,6 +81,7 @@ interface Args {
   variant: "global" | "composite";
   sizes: number[];
   queries: number;
+  workMemMb: number;
 }
 
 function args(): Args {
@@ -91,12 +92,13 @@ function args(): Args {
       variant: { type: "string", default: "global" },
       sizes: { type: "string", default: "1000,10000,100000" },
       queries: { type: "string", default: "50" },
+      "work-mem": { type: "string", default: "0" },
       help: { type: "boolean", default: false },
     },
   });
   if (values.help || !values.url) {
     console.error(
-      "usage: search-explain.bench.ts --url <app url> [--admin-url <owner url>] [--variant global|composite] [--sizes a,b] [--queries n]",
+      "usage: search-explain.bench.ts --url <app url> [--admin-url <owner url>] [--variant global|composite] [--sizes a,b] [--queries n] [--work-mem MB]",
     );
     process.exit(values.help ? 0 : 2);
   }
@@ -111,6 +113,7 @@ function args(): Args {
     variant,
     sizes: values.sizes!.split(",").map(Number),
     queries: Number(values.queries),
+    workMemMb: Number(values["work-mem"]),
   };
 }
 
@@ -147,18 +150,23 @@ async function measure(
   rows: number,
   q: string,
   qv: string,
+  workMemMb: number,
 ): Promise<QueryResult> {
   const terms = searchTerms(q);
   const tsq = ftsQuery(terms);
   const plan = rows > EXACT_MAX_ROWS ? "hnsw" : "exact";
-  if (plan === "hnsw") await hnswSettings(tx, EF_SEARCH);
+  await searchSettings(tx, plan, {
+    exactMaxRows: EXACT_MAX_ROWS,
+    efSearch: EF_SEARCH,
+    workMemMb,
+  });
   const params = [
     ...BASE(pid),
     qv,
     MODEL_KEY,
     tsq,
     CANDIDATES,
-    tx.array([], "TEXT"),
+    pgArray(tx, [], "TEXT"),
     plan === "hnsw" ? CANDIDATES * HNSW_CHUNK_FACTOR : 1_000_000,
   ];
   const run = (sql: string, p: unknown[]) =>
@@ -174,7 +182,7 @@ async function measure(
   );
   const [[h], hit] = await timed(() => run(COUNT_SQL, [...BASE(pid), tsq]));
   const [, m] = await timed(() =>
-    run(M_SQL, [...BASE(pid), tsq, tx.array(terms, "TEXT")]),
+    run(M_SQL, [...BASE(pid), tsq, pgArray(tx, terms, "TEXT")]),
   );
   const [[stRow], st] = await timed(() => run(ST_SQL, BASE(pid)));
   const n = Number(stRow!.n);
@@ -198,8 +206,8 @@ async function measure(
       run(PRUNED_SQL, [
         ...BASE(pid),
         ftsQuery(rare),
-        tx.array(terms, "TEXT"),
-        tx.array(idfs as never, "FLOAT8" as never),
+        pgArray(tx, terms, "TEXT"),
+        pgArray(tx, idfs.map(String), "TEXT"),
         avgdl,
         pool,
       ]),
@@ -314,7 +322,7 @@ async function main(): Promise<void> {
         for (let i = 0; i < qs.length; i++) {
           rs.push(
             await withScope(sql, ps, (tx) =>
-              measure(tx, pid, size, qs[i]!, vecs[i]!),
+              measure(tx, pid, size, qs[i]!, vecs[i]!, a.workMemMb),
             ),
           );
         }

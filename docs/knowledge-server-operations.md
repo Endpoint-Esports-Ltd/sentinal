@@ -159,6 +159,10 @@ chart; the owner URL lives in a hook Secret deleted as soon as the hooks succeed
 4. A write still running after `WRITE_TIMEOUT_MS` (default 30 s) answers 503 `WRITE_TIMEOUT`;
    clients retry it with the same uid, and a write that did commit replays (200).
 
+**Schema V3** (search corpus statistics) adds two columns to `projects` and backfills them in
+the migration transaction. Writes to `observations` wait while it runs: 0.15 s for 111k rows on
+the load-test Postgres (3 cores). Search answers stay the same throughout.
+
 ## Backups (point-in-time recovery)
 
 The database is the only state. Back it up with WAL archiving so you can restore to a point in
@@ -187,6 +191,10 @@ Keep `EMBED_THREADS` (Helm `embed.threads`, default 2) equal to the CPUs an embe
 (Helm `embed.resources.requests.cpu`, default 2). `EMBED_THREADS=0` means every CPU the runtime can
 see, which in a container is the whole node, not its CPU limit or cpuset; use it only for an embed
 replica that owns its node — see the load results below.
+
+`SEARCH_WORK_MEM_MB` (default 8) is the Postgres `work_mem` for each search transaction only
+(`0` keeps the server's default). 8 MB keeps the keyword-ranking sort of a 100k-row project in
+memory; memory use is at most that per search connection, times a few sort nodes.
 
 Connections: each replica opens up to `DB_MAX` (default 10). Keep
 `(api replicas + embed replicas + Jobs) × DB_MAX` below Postgres `max_connections` (minus

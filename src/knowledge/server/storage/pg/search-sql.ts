@@ -21,6 +21,14 @@ import { num, pgArray, vectorLiteral, withScope, type Tx } from "./tx.js";
 export interface SearchSqlOptions {
   exactMaxRows: number;
   efSearch: number;
+  /**
+   * `work_mem` (MB) for the search transaction only; 0/absent = the server
+   * default. 8 MB keeps the BM25 pass-1 sort in memory at 100k rows (the
+   * 4 MB default spilled 4.4 MB to disk). Measured gain is within noise
+   * (search-pruning plan, Baseline); larger values make the planner pick a
+   * hash aggregate that spills again.
+   */
+  workMemMb?: number;
 }
 
 /** Chunk rows fetched from HNSW before grouping by observation. */
@@ -69,11 +77,14 @@ export function buildCandidateSql(o: {
              JOIN observations o ON o.id = c.observation_id
             WHERE ${FILTER_O}
             GROUP BY o.id, o.created_at ORDER BY d, o.created_at, o.id LIMIT $8`;
-  // BM25 over the project's visible rows (Phase 4 Task 8: `ts_rank` has no
+  // BM25 (Phase 4 Task 8: `ts_rank` has no
   // IDF, so a row matching several common words outranked the one holding a
   // rare identifier — private corpus set B .58 vs local FTS5 bm25 .75).
   // Per query term: df over the visible rows, idf = ln(1 + (N − df + .5)/
   // (df + .5)); the length norm uses distinct lexemes (k1 = 1.2, b = .75).
+  // N and avgdl are the project's stored statistics over ALL its rows
+  // (`projects.tsv_rows` / `tsv_len_sum`, kept by the V3 triggers): a
+  // per-query count of the visible rows scanned the whole project.
   // A term matches its simple or English form. Two passes (Task 15 load):
   // pass 1 scores every match with tf = 1 and keeps the top limit × BM25_POOL_FACTOR;
   // pass 2 rescores that pool with the real tf (positions in tsv_simple),
@@ -100,9 +111,9 @@ export function buildCandidateSql(o: {
            FROM hit h JOIN qt ON h.tsv_simple @@ qt.qs OR h.tsv_en @@ qt.qe
        ),
        st AS (
-         SELECT count(*)::float8 AS n,
-                greatest(avg(length(o.tsv_simple)), 1)::float8 AS avgdl
-           FROM observations o WHERE ${FILTER_O}
+         SELECT greatest(p.tsv_rows, 1)::float8 AS n,
+                greatest(p.tsv_len_sum::float8 / greatest(p.tsv_rows, 1), 1) AS avgdl
+           FROM projects p WHERE p.project_id = $1
        ),
        w AS (
          SELECT m.id, m.created_at, m.t,
@@ -176,6 +187,22 @@ export async function hnswSettings(tx: Tx, efSearch: number): Promise<void> {
   await tx.unsafe(`SET LOCAL hnsw.ef_search = ${ef}`);
 }
 
+/** `work_mem` setting value for `mb` megabytes; `null` = leave the default. */
+export function workMemValue(mb: number | undefined): string | null {
+  return mb && mb > 0 ? `${Math.trunc(mb)}MB` : null;
+}
+
+/** Transaction-local settings for one search (never a session `SET`). */
+export async function searchSettings(
+  tx: Tx,
+  vector: VectorMode,
+  opts: SearchSqlOptions,
+): Promise<void> {
+  if (vector === "hnsw") await hnswSettings(tx, opts.efSearch);
+  const wm = workMemValue(opts.workMemMb);
+  if (wm) await tx`SELECT set_config('work_mem', ${wm}, true)`;
+}
+
 export async function searchCandidates(
   sql: SQL,
   ps: ProjectScope,
@@ -192,9 +219,7 @@ export async function searchCandidates(
         q.forcePlan ??
         (num(p?.row_count ?? 0) > opts.exactMaxRows ? "hnsw" : "exact");
     }
-    if (vector === "hnsw") {
-      await hnswSettings(tx, opts.efSearch);
-    }
+    await searchSettings(tx, vector, opts);
     const text = buildCandidateSql({ vector, fts: tsquery !== "" });
     const params = candidateParams(sql, ps, q, vector);
     const rows = (await tx.unsafe(text, params)) as (CandRow & {

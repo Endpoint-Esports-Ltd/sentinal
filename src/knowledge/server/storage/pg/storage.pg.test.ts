@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { SQL } from "bun";
 import { pgTestEnv, type PgTestEnv } from "../../testing/pg-harness.js";
+import { statsDrift } from "../../testing/pg-stats.js";
 import {
   runStorageContract,
   setupProject,
@@ -142,5 +143,14 @@ describe.skipIf(skip)("Postgres storage specifics", () => {
       limit: 10,
     });
     expect(c.fts.map((x) => x.id)).toEqual([r.observation.id]);
+  });
+
+  // Last on purpose: every contract above (create, update, delete, purge,
+  // maintain, promote, aliases, team dedupe, specs) has written to this
+  // database, so a write path the V3 triggers miss shows up as drift here.
+  it("should keep the BM25 corpus statistics exact across every contract's writes", async () => {
+    const [n] = await su`SELECT count(*)::int AS n FROM observations`;
+    expect(n.n).toBeGreaterThan(0);
+    expect(await statsDrift(su)).toEqual([]);
   });
 });

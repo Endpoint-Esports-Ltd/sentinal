@@ -201,7 +201,47 @@ df ~97 + pass 1 ~38 + rescoring ~36 ≈ 170 ms against 353 ms, a ~50% saving (go
 no query passed, because the rare terms match fewer rows than the 1,000-row pool (127 at 10k), so
 there is no saving there.
 
+**Load-suite baseline** (`deploy/compose/load/run.sh`, defaults, same cpusets as Phase 7,
+unchanged search code; k6 latencies in ms, p50/p95):
+
+| Run / requests                    | p50   | p95    | Target            |
+| --------------------------------- | ----- | ------ | ----------------- |
+| search, 1k                        | 29.9  | 39.1   | 30 / 80 — pass    |
+| search, 10k                       | 104.0 | 677.2  | 30 / 80 — FAIL    |
+| search, 100k                      | 132.8 | 13,978 | p95 150 — FAIL    |
+| search db stage (server)          | 57.4  | 2,432  | —                 |
+| mixed-split, write ack            | 17.7  | 323.2  | p95 50 — FAIL     |
+| mixed-all, write ack              | 17.7  | 1,205  | p95 50 — FAIL     |
+| mixed-split, embedding lag        | 15,295 | 28,561 | p95 2,000 — FAIL |
+| mixed-all, embedding lag          | 38.1  | 7,910  | p95 2,000 — FAIL  |
+| session / session 304             | 67.3 / 3.0 | 85.4 / 5.1 | pass         |
+
+Under concurrency the database stage queues behind the 100k searches (p99 14.4 s), so the
+10k and write-ack tails follow the 100k cost.
+
 **Vector side:** vector only at 10k is 16.7 ms p50, under 20 ms, so it is not needed.
+
+### After Task 3 (statistics from `projects`, `work_mem`)
+
+Same bench and database, V3 applied (backfill of 111k rows: 152 ms). `EXPLAIN ANALYZE` of the full
+statement at 100k (HNSW), five runs each, execution time in ms:
+
+| `work_mem`     | runs                    | pass-1 spill               |
+| -------------- | ----------------------- | -------------------------- |
+| default (4 MB) | 300, 282, 292, 291, 281 | sort, 4.4 MB to disk       |
+| 8 MB           | 288, 281, 300, 283, 276 | none                       |
+| 16 MB          | 298, 292, 292, 292, 298 | hash aggregate, 7 MB spill |
+| 32 / 64 MB     | 291–311 / 294–308       | hash aggregate spills      |
+
+- Removing the `st` scan took the 100k fts work from ~350 to ~290 ms. `work_mem` gains nothing
+  measurable: the pass-1 time is score computation, not the spill. The default is 8 MB, the
+  smallest value without a spill.
+- 10k: full 59 → 63–66 ms p50 in the bench, within its run-to-run noise (the `st` share there
+  was 5 ms).
+- Eval quick check (`SENTINAL_EVAL_COMPONENT=fts`, synthetic): identical to the commit before
+  Task 2 — A .307, B .998, C .955, D .053, session recall .758.
+- Remaining 100k cost (one query): `m` construction + df ~140 ms, pass-1 aggregate ~85 ms,
+  rescoring ~38 ms.
 
 ## Execution Waves
 
@@ -246,14 +286,14 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 ## Progress Tracking
 
-- [ ] Task 1: Profile the search SQL and record a baseline (Wave 1)
-- [ ] Task 2: Migration V3 — maintained length statistics (Wave 2)
-- [ ] Task 3: Statistics from `projects` + search `work_mem` (Wave 3)
+- [x] Task 1: Profile the search SQL and record a baseline (Wave 1)
+- [x] Task 2: Migration V3 — maintained length statistics (Wave 2)
+- [x] Task 3: Statistics from `projects` + search `work_mem` (Wave 3)
 - [ ] Task 4: Single-pass tf rescoring with identical results (Wave 4)
 - [ ] Task 5: Exact-df MaxScore pruning for large projects (Wave 5)
 - [ ] Task 6: Eval gate, synthetic + private (Wave 6)
 - [ ] Task 7: Load re-measure (search, write ack, embedding lag) + docs (Wave 7)
-      **Total Tasks:** 7 | **Completed:** 0 | **Remaining:** 7
+      **Total Tasks:** 7 | **Completed:** 3 | **Remaining:** 4
 
 ## Implementation Tasks
 
@@ -280,7 +320,7 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 - [x] `## Baseline`: branches, CTE shares, df cost, composite vs global, pruning go/no-go, Task 5 decision
 - [x] Contradicted assumptions reported; user chose the revised plan (2026-12-19)
-- [ ] Load-suite baseline table in `## Baseline`
+- [x] Load-suite baseline table in `## Baseline`
 
 **Verify:**
 
@@ -328,9 +368,9 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 **Definition of Done:**
 
-- [ ] `bun test src/knowledge/server/storage/pg/` (with `SENTINAL_TEST_PG_URL`) passes, including `schema-v3.pg.test.ts`
-- [ ] `LATEST_VERSION` is 3; `migrate.pg.test.ts` still passes
-- [ ] Operator guide: upgrade note with the measured backfill time
+- [x] `bun test src/knowledge/server/storage/pg/` (with `SENTINAL_TEST_PG_URL`) passes, including `schema-v3.pg.test.ts`
+- [x] `LATEST_VERSION` is 3; `migrate.pg.test.ts` still passes
+- [x] Operator guide: upgrade note with the measured backfill time
 
 **Verify:**
 
@@ -367,9 +407,9 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 **Definition of Done:**
 
-- [ ] `search-sql.test.ts`: the fts SQL contains `tsv_len_sum` and no `avg(length(`
-- [ ] `search-sql.pg.test.ts` passes; the eval quick check (`SENTINAL_EVAL_COMPONENT=fts`, synthetic) is unchanged or within CI
-- [ ] Bench: no `external merge` at 100k; `st` gone; numbers recorded
+- [x] `search-sql.test.ts`: the fts SQL contains `tsv_len_sum` and no `avg(length(`
+- [x] `search-sql.pg.test.ts` passes; the eval quick check (`SENTINAL_EVAL_COMPONENT=fts`, synthetic) is unchanged or within CI
+- [x] Bench: no `external merge` at 100k; `st` gone; numbers recorded
 
 **Verify:**
 

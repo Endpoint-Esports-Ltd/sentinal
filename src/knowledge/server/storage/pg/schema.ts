@@ -26,6 +26,7 @@
  */
 
 import { V2_TABLES, v2Sql } from "./schema-v2.js";
+import { v3Sql } from "./schema-v3.js";
 
 export interface Migration {
   version: number;
@@ -218,6 +219,7 @@ INSERT INTO namespaces (tenant_id, name) VALUES ('default', 'default') ON CONFLI
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "observations-core", sql: V1 },
   { version: 2, name: "phase4-admin-specs-notifications", sql: v2Sql },
+  { version: 3, name: "bm25-corpus-stats", sql: v3Sql },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
