@@ -1,3 +1,23 @@
+# [1.50.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.3...v1.50.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **knowledge-cli:** report a forbidden/invalid project-local knowledge.json (D10 hard error) — knowledge servers exits 1, doctor/project-id name the key; un-pin the Phase 8 E2E case ([86e43a7](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/86e43a7b0075fd306dc8f382512680e72623d96b))
+
+
+### Features
+
+* **deploy:** Phase 7 — knowledge-server image (baked model, offline), compose (split api/embed, Caddy TLS, Postgres+pgvector), Helm chart (migrate hook, PDB, HPA, canary CronJob, ServiceMonitor), CI deploy workflow + gated image push, ops guide with isolated-cpuset load results ([fa6a6b4](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/fa6a6b463cc80e65820bb64706e73410b5ef285c))
+* **knowledge-auth:** Phase 3 — auth & tenancy (static tokens, OIDC JWT/JWKS, introspection, per-namespace grants) ([5f7ffca](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/5f7ffca2cd56b4c9c68314a3ef3811a5aee65d46))
+* **knowledge-client:** Phase 5 — client remote backend (V17 outbox + cache, D10 resolution + locate, write-through, SWR context, team visibility, local-mode invariance) ([3befb99](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/3befb996c1090fe8b52724a844477c767c193aa2))
+* **knowledge-client:** Phase 6 — client sync (specs, notifications, shared memory), V18 sync tables, drain-time scope re-check + dead letters, knowledge CLI (login/servers/assign/status/flush/push/promote/dead-letters), OIDC device login, remote maintain, doctor checks, shared.ts split ([1102a34](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/1102a344bade3f077457c8170477fa9ec6cbcab2))
+* **knowledge-server:** Phase 2 — protocol + server core (Postgres/pgvector storage with FORCE RLS, embed queue, hybrid search, /v1 API, `sentinal knowledge-server serve|migrate`) ([7a4f5ba](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/7a4f5ba17a0f9441c19671be957b1dc15c3bb5c3))
+* **knowledge-server:** Phase 4 — server specs, notifications, shared memory, namespaces/aliases/tokens CLI, real auth (static + OIDC), caching, BM25 keyword rank, k6 load suite, recall canary, HA (write timeout, force-exit drain) ([deb942a](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/deb942aae9f9b6d082c09514ccc39e8dd65a13fe))
+* **memory:** Phase 10 — local retrieval upgrade (gte-small q8 v3 embedder, composed vectors, weighted RRF, identifier FTS, entities, citations, V16 + resumable re-embed) ([20c43e2](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/20c43e23fe8120abd2452bdf013e85bd77e4bae9))
+* **project:** Phase 1 — portable project id (pid1_ origin hash, trust rule, `sentinal project id`) ([b9ac447](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/b9ac4471126c9f612d467d97b427bab771875e4d))
+* **retrieval:** Phase 9 — retrieval core (gte-small q8 via transformers v3, RRF, identifier FTS, citations) + eval harness ([3af0d90](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/3af0d908e14db22347c4c7c9c9c34c4fc031d482))
+
 ## [1.49.3](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.49.2...v1.49.3) (2026-12-18)
 
 
