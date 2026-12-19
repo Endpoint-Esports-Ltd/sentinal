@@ -154,8 +154,8 @@ callers). Each uses Task 1's helper, and they touch disjoint files.
 - [x] Task 1: `oidc.endpointHosts` + `endpointAllowed` (Wave 1)
 - [x] Task 2: Discovery honours the allow-list (Wave 2)
 - [x] Task 3: Refresh re-checks the token endpoint (Wave 2)
-- [ ] Task 4: Docs (Wave 3)
-      **Total Tasks:** 4 | **Completed:** 3 | **Remaining:** 1
+- [x] Task 4: Docs (Wave 3)
+      **Total Tasks:** 4 | **Completed:** 4 | **Remaining:** 0
 
 ## Implementation Tasks
 

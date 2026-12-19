@@ -87,6 +87,10 @@ replicas poll (`EMBED_POLL_MS`).
 - **Usage vs reads.** Search hits are marked used through `POST …/usage` (`recordRemoteUse`,
   background, ≤ 100 ids) → storage `markUsed`, the only path to D11 auto-promotion (guard test).
   `GET …/observations?ids=` (`memory_get`) is a pure read.
+- **Login endpoints (D8).** Tokens go only to `endpointAllowed` endpoints (`login-config.ts`):
+  https on the issuer's host or an exact `oidc.endpointHosts` entry (user config only). Discovery
+  (login, logout) and refresh share it; refresh re-checks the saved token endpoint against the
+  current config (invalid block / changed issuer / removed host → refused, nothing sent).
 - **Namespace prompts.** `knowledge assign` offers `GET /v1/namespaces?access=write&project=`
   (`namespacesWith` in `auth/authorize.ts`, the same filter as the 409); free entry stays allowed.
 - **Handles.** Routed rows are shown with ids ≥ 2⁴⁰ (`src/knowledge/client/handles.ts`); every
