@@ -1,5 +1,6 @@
 /**
- * Observation routes: create, get by ids, patch, delete, timeline, stats.
+ * Observation routes: create, get by ids (a pure read), usage, patch,
+ * delete, timeline, stats.
  * `author` always comes from the principal (the create schema is strict, so
  * a client-sent `author` is a 400); `visibility` is required (D11).
  */
@@ -8,6 +9,7 @@ import {
   ObservationCreateSchema,
   ObservationPatchSchema,
   TimelineQuerySchema,
+  UsageRequestSchema,
 } from "../../protocol/index.js";
 import type { Route, RouteCtx } from "../app.js";
 import {
@@ -97,9 +99,22 @@ export const observationRoutes: Route[] = [
       const observations = await ctx.deps.storage.getObservations(
         access.ps,
         q.value.ids,
-        { markUsed: true },
       );
       return json({ observations });
+    },
+  },
+  {
+    // Search hits the client used (reads never count): use count,
+    // last-used time, D11 auto-promotion. Invisible ids are not counted.
+    method: "POST",
+    path: at("/usage"),
+    async handle(ctx) {
+      const b = await parseBody(ctx.req, UsageRequestSchema);
+      if (!b.ok) return b.res;
+      const access = await read(ctx);
+      if (!access.ok) return access.res;
+      const marked = await ctx.deps.storage.markUsed(access.ps, b.value.ids);
+      return json({ marked });
     },
   },
   {

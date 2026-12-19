@@ -8,8 +8,8 @@
  * - `shareObservation`: a queued create is patched in the outbox (`shared`,
  *   `visibility: team`); a remote private row is promoted first (author
  *   only), then shared; local ids are left to the file channel;
- * - `recordRemoteUse` (Deviation 7): one background `GET …?ids=` marks the
- *   rows used on the server and warms the read cache;
+ * - `recordRemoteUse`: one background `POST …/usage` marks search hits used
+ *   on the server (reads never count as uses);
  * - `withSharedMemory`: the file channel's entries a remote context does not
  *   already show, under `### Shared project memory`.
  */
@@ -206,7 +206,11 @@ async function promoteObservation(
   }
 }
 
-/** Deviation 7: mark remote rows used, in the background (≤ 100 ids). */
+/**
+ * Mark remote search hits used (`POST …/usage`, ≤ 100 ids), in the
+ * background; failures are dropped. The rows are already cached by the
+ * search / context response that produced them.
+ */
 export function recordRemoteUse(
   core: Core,
   r: RouteCtx,
@@ -216,9 +220,8 @@ export function recordRemoteUse(
   if (ids.length === 0) return;
   core.track(
     r.http
-      .getObservations(r.projectId, ids, { timeoutMs: 3000, retries: 0 })
-      .then((rows) => core.cache.putRows(r.scope, r.projectId, rows))
-      .catch(() => {}),
+      .markUsed(r.projectId, ids, { timeoutMs: 3000, retries: 0 })
+      .catch(() => 0),
   );
 }
 

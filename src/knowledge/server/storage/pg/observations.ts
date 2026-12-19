@@ -177,19 +177,28 @@ export async function getObservations(
   sql: SQL,
   ps: ProjectScope,
   ids: readonly number[],
-  markUsed: boolean,
 ): Promise<Observation[]> {
   if (ids.length === 0) return [];
+  return withScope(sql, ps, (tx) => selectObservations(tx, ps, ids, sql));
+}
+
+/** Usage of search hits: count, last-used time, then D11 auto-promotion. */
+export async function markUsed(
+  sql: SQL,
+  ps: ProjectScope,
+  ids: readonly number[],
+): Promise<number> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return 0;
   return withScope(sql, ps, async (tx) => {
-    if (markUsed) {
-      await tx.unsafe(
-        `UPDATE observations SET use_count = use_count + 1, last_used_at = now()
-          WHERE id = ANY($1::bigint[]) AND project_id = $2 AND ${VIS}`,
-        [pgArray(sql, ids, "BIGINT"), ps.projectId],
-      );
-      await autoPromoteUsed(tx, sql, ps, ids);
-    }
-    return selectObservations(tx, ps, ids, sql);
+    const marked = (await tx.unsafe(
+      `UPDATE observations SET use_count = use_count + 1, last_used_at = now()
+        WHERE id = ANY($1::bigint[]) AND project_id = $2 AND ${VIS}
+        RETURNING id`,
+      [pgArray(sql, unique, "BIGINT"), ps.projectId],
+    )) as unknown[];
+    await autoPromoteUsed(tx, sql, ps, unique);
+    return marked.length;
   });
 }
 

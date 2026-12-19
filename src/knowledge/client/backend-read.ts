@@ -44,7 +44,7 @@ export interface SearchOptions {
   limit?: number;
   /** Server-side author filter (Phase 6). */
   author?: string;
-  /** Mark the hits used on the server, in the background (Deviation 7). */
+  /** Mark the hits used on the server, in the background (`POST …/usage`). */
   recordUse?: boolean;
 }
 

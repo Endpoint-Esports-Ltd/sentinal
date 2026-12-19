@@ -57,6 +57,13 @@ export const PRINCIPALS: Record<string, Principal> = {
     ]),
   }),
   "other-tenant": principal("alice", { tenantId: "t2" }),
+  "wild-writer": principal("wild-writer", {
+    scopes: new Set(),
+    namespaces: new Set(),
+    grants: new Map<string, Set<AuthScope>>([
+      ["*", new Set<AuthScope>(["knowledge:write"])],
+    ]),
+  }),
   "hcd-admin": principal("hcd-admin", {
     scopes: new Set(),
     namespaces: new Set(),

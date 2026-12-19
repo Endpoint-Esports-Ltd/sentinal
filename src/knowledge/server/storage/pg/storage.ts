@@ -26,6 +26,7 @@ import {
   createObservation,
   deleteObservation,
   getObservations,
+  markUsed,
   updateObservation,
 } from "./observations.js";
 import {
@@ -175,9 +176,13 @@ export function createPgStorage(
       assertProjectScope(ps);
       return createObservation(sql, ps, input, modelId);
     },
-    async getObservations(ps, ids, o = {}) {
+    async getObservations(ps, ids) {
       assertProjectScope(ps);
-      return getObservations(sql, ps, ids, o.markUsed ?? false);
+      return getObservations(sql, ps, ids);
+    },
+    async markUsed(ps, ids) {
+      assertProjectScope(ps);
+      return markUsed(sql, ps, ids);
     },
     async updateObservation(ps, id, patch) {
       assertProjectScope(ps);

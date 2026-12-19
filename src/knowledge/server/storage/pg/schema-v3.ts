@@ -10,7 +10,7 @@
  * - INSERT / DELETE: statement-level triggers over the transition table,
  *   one UPDATE per project in (tenant_id, project_id) order.
  * - UPDATE: a row-level trigger that fires only when a text column changes
- *   the tsvector's length. `markUsed` (read path), quality decay, visibility
+ *   the tsvector's length. `markUsed` (usage), quality decay, visibility
  *   and validity updates never fire it, so they never lock `projects`.
  *   (A transition-table trigger cannot take a column list.)
  * - Triggers run with the caller's rights: the app role already updates

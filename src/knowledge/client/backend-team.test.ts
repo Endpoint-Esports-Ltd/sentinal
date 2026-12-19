@@ -226,13 +226,15 @@ describe("team features", () => {
 
   it("should record remote use of search hits in the background", async () => {
     const { server, alice, ra } = await setup();
-    await alice.addObservation(ra, input("usage row"));
+    const w = await alice.addObservation(ra, input("usage row"));
     server.calls.length = 0;
     await alice.search(ra, "usage", { recordUse: true });
     await alice.idle();
-    expect(
-      server.calls.some((c) => c === `GET /v1/projects/${PID_A}/observations`),
-    ).toBe(true);
+    expect(server.calls).toContain(`POST /v1/projects/${PID_A}/usage`);
+    expect(server.calls).not.toContain(
+      `GET /v1/projects/${PID_A}/observations`,
+    );
+    expect((await remoteRow(server, w.remoteId!)).useCount).toBe(1);
   });
 
   it("should add file-channel shared memory to a remote context once", async () => {

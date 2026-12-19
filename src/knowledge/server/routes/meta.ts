@@ -35,6 +35,8 @@ export const CAPABILITIES = [
   "aliases",
   "specs",
   "notifications",
+  "usage",
+  "namespaces",
 ] as const;
 
 export const DEFAULT_LOCATE_RATE = 60;

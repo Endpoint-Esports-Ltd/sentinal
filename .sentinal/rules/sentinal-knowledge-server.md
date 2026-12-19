@@ -14,7 +14,8 @@ src/knowledge/
 ├── auth/          # Principal, static tokens file (sha256 only), OIDC (JWKS, introspection,
 │                  # claims, discovery), authorize/can, 404-not-403 responses; fake-idp.ts (tests)
 ├── server/        # `sentinal knowledge-server serve|migrate|tokens|namespaces|projects|aliases|canary`
-│   ├── routes/    # /v1/meta, /v1/locate, /v1/projects/{pid}/observations|search|context|specs|…
+│   ├── routes/    # /v1/meta, /v1/locate, /v1/namespaces, /v1/projects/{pid}/observations|usage|
+│                  # search|context|specs|…
 │   ├── storage/   # contract + in-memory impl (tests) + pg/ (Postgres, RLS, HNSW, embed jobs)
 │   ├── search/    # hybrid FTS + vector retrieval pipeline (SQL in storage/pg/search-*.ts)
 │   ├── embed/     # embedder + queue (`--role embed|all`)
@@ -83,6 +84,11 @@ replicas poll (`EMBED_POLL_MS`).
 
 ## Client gotchas
 
+- **Usage vs reads.** Search hits are marked used through `POST …/usage` (`recordRemoteUse`,
+  background, ≤ 100 ids) → storage `markUsed`, the only path to D11 auto-promotion (guard test).
+  `GET …/observations?ids=` (`memory_get`) is a pure read.
+- **Namespace prompts.** `knowledge assign` offers `GET /v1/namespaces?access=write&project=`
+  (`namespacesWith` in `auth/authorize.ts`, the same filter as the 409); free entry stays allowed.
 - **Handles.** Routed rows are shown with ids ≥ 2⁴⁰ (`src/knowledge/client/handles.ts`); every
   memory tool and `knowledge promote` accepts them. Never assume a small local id.
 - **Outbox + bindings (V18).** Each queued write records the url, principal scope and project it

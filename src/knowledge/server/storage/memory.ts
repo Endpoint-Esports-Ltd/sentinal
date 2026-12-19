@@ -196,20 +196,27 @@ export function createMemoryStorage(
       proj.rowCount += 1;
       return { status: "created", observation: publicRow(row) };
     },
-    async getObservations(ps, ids, o = {}) {
+    async getObservations(ps, ids) {
       assertProjectScope(ps);
       const out: Observation[] = [];
       for (const id of ids) {
         const r = rows.get(id);
-        if (!r || !visible(r, ps)) continue;
-        if (o.markUsed) {
-          r.useCount += 1;
-          r.lastUsedAt = now();
-          autoPromote(st, ps, r);
-        }
-        out.push(publicRow(r));
+        if (r && visible(r, ps)) out.push(publicRow(r));
       }
       return out;
+    },
+    async markUsed(ps, ids) {
+      assertProjectScope(ps);
+      let marked = 0;
+      for (const id of new Set(ids)) {
+        const r = rows.get(id);
+        if (!r || !visible(r, ps)) continue;
+        r.useCount += 1;
+        r.lastUsedAt = now();
+        autoPromote(st, ps, r);
+        marked += 1;
+      }
+      return marked;
     },
     async updateObservation(ps, id, patch) {
       assertProjectScope(ps);

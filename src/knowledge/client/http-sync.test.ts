@@ -106,4 +106,24 @@ describe("SyncEndpoints", () => {
     const ns = await http.adminNamespaces();
     expect(ns.map((n) => n.name)).toContain("default");
   });
+
+  it("should mark hits used and list the caller's namespaces", async () => {
+    const { s, http, as } = await setup();
+    const w = await http.createObservation(PID_A, obs());
+    expect(await http.markUsed(PID_A, [w.id])).toBe(1);
+    const [row] = await http.getObservations(PID_A, [w.id]);
+    expect(row?.useCount).toBe(1);
+    await s.addNamespace("t1", "team-b");
+    expect(await http.namespaces({ access: "write" })).toEqual([
+      "default",
+      "team-b",
+    ]);
+    as("reader");
+    expect(await http.namespaces({ access: "write" })).toEqual([]);
+    expect(await http.namespaces()).toEqual(["default", "team-b"]);
+    as("narrow");
+    expect(await http.namespaces({ access: "write", project: PID_B })).toEqual(
+      [],
+    );
+  });
 });

@@ -162,6 +162,9 @@ not exist — a server never reveals what it holds to someone who may not see it
   with read access to the namespace sees them.
 - **Promote.** `sentinal knowledge promote <id>` (author only) turns your private row into a team
   row; `--shared` also marks it curated. Take the id from your own `memory_search` output.
+- **Usage.** Search hits you use are reported to the server in the background
+  (`POST /v1/projects/{id}/usage`), which counts them toward a namespace's auto-promotion threshold
+  (your own private rows only). Reading a row (`memory_get`, timelines) never counts as a use.
 - **Paths.** Absolute paths inside your checkout are rewritten repository-relative before they
   leave your machine, so a teammate's checkout at another path recalls the same rows.
 - **Dedupe.** Identical team observations from different people merge into one row (the server
@@ -231,7 +234,8 @@ organisation does not send what the previous identity queued: those writes becom
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `sentinal knowledge servers`                                          | configured servers and how the current project resolves (server/namespace, via, id) |
 | `sentinal knowledge status`                                           | per server: reachable, auth, the project, outbox and dead letters (exit 1 when unreachable) |
-| `sentinal knowledge assign [--server <s>] [--namespace <ns>]`         | assign the current project (asks when not given)                                     |
+| `sentinal knowledge assign [--server <s>] [--namespace <ns>]`         | assign the current project (asks when not given, offering the namespaces you can write) |
+| `sentinal knowledge namespaces [--access read\|write\|admin] [--server <s>] [--project <id>] [--json]` | namespaces you hold that access on, per server (default `write`, for the current project); exit 1 when a server cannot answer |
 | `sentinal knowledge flush [--timeout 30s]`                            | send queued writes and specs now; exit 1 while any remain                            |
 | `sentinal knowledge push [--map k=id] [--server] [--namespace] [--non-interactive] [--dry-run]` | import local, never-sent observations and specs (idempotent); exit 1 while anything is unsent, unmappable or unresolved |
 | `sentinal knowledge promote <id> [--shared]`                          | make your private server row team-visible                                            |
@@ -321,10 +325,6 @@ Known gaps, stated plainly; each is a recorded follow-up of the
 - **Filtered vector search** may return fewer vector candidates than `limit` on projects above
   ~30k rows when type/author/validity/visibility filters are set.
 - **Private session recall** sits at the acceptance boundary (server .884 vs local .916).
-- **Usage marking** of search hits uses a background `GET /observations?ids=` until the server has
-  a usage endpoint.
-- **No endpoint lists the namespaces you can write**; `assign` and `push` combine the admin list,
-  the 409 answer, the default namespace and free entry.
 - **OIDC providers whose endpoints are on another host than the issuer** (e.g. Google) cannot be
   used with `knowledge login` yet: discovery endpoints off the issuer's host are refused until a
   per-server allow-list exists.

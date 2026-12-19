@@ -1,0 +1,63 @@
+{
+  "review_summary": "The plan covers both follow-ups, the user's three clarifications and the main authorization risks (VIS-filtered count, can()-filtered listing, isolation case). Verified: markUsed callers (routes/observations.ts:100, contract.ts:281, contract-team.ts:112-134, schema-v3.pg.test.ts:159, guards.test.ts:54), the single client caller of writableNamespaces (cli/commands/knowledge/assign.ts:84), and can() semantics (authorize.ts:103). The main gaps are in wave and file ownership: Task 2's signature change breaks a Task 3 file in the same wave, and Task 4 edits a CLI file it does not list. 'push' has no prompt today.",
+  "alignment_score": "high",
+  "risk_level": "low",
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Task 2 removes getObservations' markUsed option, but its caller is in Task 3's file",
+      "description": "Task 2 DoD: \"getObservations has no markUsed option anywhere (rg \\\"markUsed: true\\\" finds none)\". The only production caller passing it is src/knowledge/server/routes/observations.ts:100 ({ markUsed: true }), which is in Task 3's Files (Wave 2). Once types.ts drops the option, typecheck fails at the end of Wave 1, and the rg check cannot pass without editing a Task 3 file. The DoD asks Task 2 to change a file another task owns.",
+      "suggested_fix": "Move the one-line routes/observations.ts:100 change (drop { markUsed: true }) into Task 2's Files. Alternatively, scope Task 2's rg DoD to src/knowledge/server/storage/ and accept a red typecheck until Task 3 lands, saying so explicitly."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Task 4 changes writableNamespaces' signature but does not list its CLI caller or its tests",
+      "description": "The current signature is writableNamespaces(server, http, known: {unassigned?, association?}). The plan's new form is (server, http, project?). Its only caller is src/cli/commands/knowledge/assign.ts:84, which passes {unassigned, association}. Task 4's Files cover only src/knowledge/client/*, and the Wave 2 note says \"the client touches src/knowledge/client/* only\". assign.test.ts:121-133 pins the union behaviour (known.unassigned) and must be rewritten. Dropping the union also silently drops server.defaultNamespace, the 409 writableNamespaces and the cached association from the prompt. That matches the no-compat decision but should be stated.",
+      "suggested_fix": "Add src/cli/commands/knowledge/assign.ts (and its test, if it asserts the offered list) to Task 4's Files. State that the prompt now lists only the server's namespaces, with defaultNamespace, the 409 list and the cached association no longer merged. Rewrite assign.test.ts's writableNamespaces cases against a fake GET /v1/namespaces."
+    },
+    {
+      "severity": "should_fix",
+      "category": "requirement_coverage",
+      "title": "'push' has no namespace prompt today; the plan leaves it as 'if it prompts'",
+      "description": "User request: \"replacing the client's union guess in knowledge assign/push\". The grep finds writableNamespaces called only from cli/commands/knowledge/assign.ts:84; push.ts does not call it. The plan says \"and push.ts if it prompts\". This leaves open whether push should gain the listing, for example when push hits PROJECT_UNASSIGNED, or whether it already reaches the listing through assign.",
+      "suggested_fix": "Read push.ts and record the finding in Task 4. If push surfaces PROJECT_UNASSIGNED or offers namespaces through another path (e.g. the resolve.ts markUnassigned notice), state whether it should now print the server listing, add the file to Task 4 and add a DoD item. Otherwise note that push is covered through assign."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Dropping the cache warm-up in recordRemoteUse may change memory_get and search behaviour",
+      "description": "recordRemoteUse (backend-team.ts:217-221) currently calls core.cache.putRows with the rows from the background GET. Its callers are backend-read.ts:152 and :220. The plan says \"No cache warm-up any more; memory_get fetches on demand\". Nothing checks whether any reader (memory_get via backend-rows.ts:83, timeline, offline reads while the server is unreachable) relies on those rows being cached after a search. If one does, offline memory_get of a search hit would regress silently.",
+      "suggested_fix": "Grep the readers of cache.getRow/putRows in src/knowledge/client/ before Task 4. If search already caches its hits (or the offline path never reads them), say so in the plan. Otherwise keep the putRows by caching the search results themselves, and add a test: search, then server down, then memory_get of a hit."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "Reuse the server-side writableNamespaces helper; the read check is redundant",
+      "description": "src/knowledge/auth/authorize.ts:116 already exports writableNamespaces(principal, candidates), which the 409 uses (project-access.ts:120). Task 3's filter `can(p,\"read\",ns) && can(p,access,ns,project)` is correct: allows() appears to be hierarchical, so write and admin imply read and the first check is redundant but harmless. A second filter implementation, however, risks drifting from the 409 list. Note that projectAllowed(p, undefined) answers at namespace level. A project-restricted token without --project therefore lists namespaces it cannot write for any other project. Those are names only, which is not a leak, but the CLI help should say so.",
+      "suggested_fix": "For access=write without project, use writableNamespaces(principal, names) from authorize.ts, and use can(p, access, ns, project) otherwise. Add a namespaces.test.ts case: the listing for access=write equals the 409 PROJECT_UNASSIGNED writableNamespaces for the same principal."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "Stale 'read path' wording about markUsed in HA.md and schema-v3.ts",
+      "description": "src/knowledge/server/HA.md:130 and storage/pg/schema-v3.ts:13 (plus the schema-v3.pg.test.ts:5 header) describe markUsed as a read-path update. After this change it is its own write endpoint. Task 6's DoD only checks that no doc still says usage goes through GET ?ids=.",
+      "suggested_fix": "Add HA.md and the two comments to Task 6 (or to Task 2 for the code comments), reworded to say that markUsed is the POST …/usage path."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "Unverified helper names in Task 3",
+      "description": "Task 3 uses `scopeOf(p)` and `ensureTenantOnce` for a route outside /v1/projects/{pid}. Neither was verified. It is also unverified that the app's auth and rate-limit middleware covers a new top-level /v1/namespaces path the same way it covers /v1/admin/namespaces.",
+      "suggested_fix": "Model the route on routes/admin-namespaces.ts:66 (the same tenant scope and auth wiring, without the admin gate). Add a route test: an unauthenticated GET /v1/namespaces returns 401 and never [] ."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "The CLI and protocol default access differ",
+      "description": "NamespacesQuerySchema defaults access to read, while `sentinal knowledge namespaces` defaults --access to write. This is intentional for the assign use case, but easy to misdocument.",
+      "suggested_fix": "State both defaults in docs/knowledge-server.md's CLI table and in the command's --help."
+    }
+  ]
+}

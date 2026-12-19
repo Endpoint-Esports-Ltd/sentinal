@@ -119,18 +119,28 @@ describe("assignProject", () => {
 });
 
 describe("writableNamespaces", () => {
-  it("should union the known sources with the namespaces the caller can see", async () => {
-    const { http } = await setup();
-    const ns = await writableNamespaces(SERVER, http, {
-      unassigned: ["x", "y"],
-      association: "z",
-    });
-    expect(ns).toEqual(["default", "hcd", "x", "y", "z"]);
+  it("should offer exactly the namespaces the server lists as writable", async () => {
+    const { s, http } = await setup();
+    await s.addNamespace("t1", "team-b");
+    expect(await writableNamespaces(http, PID_A)).toEqual([
+      "default",
+      "team-b",
+    ]);
+    expect(s.calls).toContain("GET /v1/namespaces");
+    expect(s.calls).not.toContain("GET /v1/admin/namespaces");
   });
 
-  it("should fall back to the known sources when the list is refused", async () => {
-    const { http } = await setup("nobody");
-    const ns = await writableNamespaces(SERVER, http, { unassigned: ["x"] });
-    expect(ns).toEqual(["hcd", "x"]);
+  it("should apply the project to a project-restricted token", async () => {
+    const { http } = await setup("narrow");
+    expect(await writableNamespaces(http, PID_A)).toEqual(["default"]);
+    expect(await writableNamespaces(http, PID_B)).toEqual([]);
+  });
+
+  it("should offer nothing when the server cannot answer", async () => {
+    const { s, http } = await setup();
+    s.setDown(true);
+    expect(await writableNamespaces(http, PID_A)).toEqual([]);
+    const refused = await setup("nobody");
+    expect(await writableNamespaces(refused.http, PID_A)).toEqual([]);
   });
 });

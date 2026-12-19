@@ -36,6 +36,8 @@ describe("health and meta", () => {
     expect(m.capabilities).toContain("session-context");
     expect(m.capabilities).toContain("admin-namespaces");
     expect(m.capabilities).toContain("aliases");
+    expect(m.capabilities).toContain("usage");
+    expect(m.capabilities).toContain("namespaces");
   });
 });
 

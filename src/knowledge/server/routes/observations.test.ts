@@ -272,4 +272,80 @@ describe("observation routes", () => {
       ids.slice(0, 3),
     );
   });
+
+  describe("usage", () => {
+    async function created(
+      call: Awaited<ReturnType<typeof makeApp>>["call"],
+      over: Record<string, unknown> = {},
+    ): Promise<number> {
+      const r = await call("POST", `${P()}/observations`, {
+        as: "alice",
+        body: obs(over),
+      });
+      return (await body(r)).id;
+    }
+    const useCount = async (
+      call: Awaited<ReturnType<typeof makeApp>>["call"],
+      id: number,
+    ) =>
+      (
+        await body(
+          await call("GET", `${P()}/observations?ids=${id}`, { as: "alice" }),
+        )
+      ).observations[0].useCount;
+
+    it("should mark visible hits used and count them", async () => {
+      const { call } = await makeApp();
+      const id = await created(call);
+      const r = await call("POST", `${P()}/usage`, {
+        as: "alice",
+        body: { ids: [id] },
+      });
+      expect(r.status).toBe(200);
+      expect(await body(r)).toEqual({ marked: 1 });
+      expect(await useCount(call, id)).toBe(1);
+    });
+
+    it("should never count a plain read", async () => {
+      const { call } = await makeApp();
+      const id = await created(call);
+      await call("GET", `${P()}/observations?ids=${id}`, { as: "alice" });
+      expect(await useCount(call, id)).toBe(0);
+    });
+
+    it("should not mark or count another author's private row", async () => {
+      const { call } = await makeApp();
+      const id = await created(call, { visibility: "private" });
+      const r = await call("POST", `${P()}/usage`, {
+        as: "bob",
+        body: { ids: [id, 987_654_321] },
+      });
+      expect(await body(r)).toEqual({ marked: 0 });
+      expect(await useCount(call, id)).toBe(0);
+    });
+
+    it("should allow a read-only token and validate the body", async () => {
+      const { call } = await makeApp();
+      const id = await created(call);
+      const ok = await call("POST", `${P()}/usage`, {
+        as: "reader",
+        body: { ids: [id] },
+      });
+      expect(await body(ok)).toEqual({ marked: 1 });
+      const tooMany = Array.from({ length: 101 }, (_, i) => i + 1);
+      for (const b of [{ ids: tooMany }, { ids: [] }, { ids: [1], x: 1 }]) {
+        const r = await call("POST", `${P()}/usage`, { as: "alice", body: b });
+        expect(r.status).toBe(400);
+      }
+    });
+
+    it("should answer 404 for a project the caller cannot see", async () => {
+      const { call } = await makeApp();
+      const r = await call("POST", `${P(PID_B)}/usage`, {
+        as: "alice",
+        body: { ids: [1] },
+      });
+      expect(r.status).toBe(404);
+    });
+  });
 });

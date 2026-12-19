@@ -18,6 +18,10 @@ import { runFlush } from "./knowledge/flush.js";
 import { runPromote } from "./knowledge/promote.js";
 import { runDeadLetters } from "./knowledge/dead-letters.js";
 import { runAssign } from "./knowledge/assign.js";
+import {
+  runNamespaces,
+  type NamespacesOptions,
+} from "./knowledge/namespaces.js";
 import { createAsk } from "./knowledge/prompt.js";
 import { runPush, type PushOptions } from "./knowledge/push.js";
 import { runLogin, runLogout, type CommandResult } from "./knowledge/login.js";
@@ -85,6 +89,16 @@ export function registerKnowledgeCommand(program: Command): void {
     .action((o: { server?: string; namespace?: string }) =>
       withCtx((ctx) => runAssign(ctx, o, createAsk())),
     );
+
+  k.command("namespaces")
+    .description(
+      "List the namespaces you can write to (or --access read|admin) per server",
+    )
+    .option("--access <level>", "read, write or admin (default write)")
+    .option("--server <name>", "only this server")
+    .option("--project <id>", "project id (default: this project's)")
+    .option("--json", "print JSON")
+    .action((o: NamespacesOptions) => withCtx((ctx) => runNamespaces(ctx, o)));
 
   k.command("status")
     .description("Reachability, auth, outbox and dead letters per server")

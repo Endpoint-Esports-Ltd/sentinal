@@ -168,11 +168,18 @@ export interface KnowledgeStorage {
     ps: ProjectScope,
     input: CreateInput,
   ): Promise<CreateResult>;
+  /** A pure read: never counts as a use. */
   getObservations(
     ps: ProjectScope,
     ids: readonly number[],
-    opts?: { markUsed?: boolean },
   ): Promise<Observation[]>;
+  /**
+   * Records that the caller used these rows (search hits): use count,
+   * last-used time, then D11 auto-promotion of the caller's own private
+   * rows. Rows the caller cannot see are skipped; returns the rows marked
+   * (duplicate ids count once).
+   */
+  markUsed(ps: ProjectScope, ids: readonly number[]): Promise<number>;
   updateObservation(
     ps: ProjectScope,
     id: number,

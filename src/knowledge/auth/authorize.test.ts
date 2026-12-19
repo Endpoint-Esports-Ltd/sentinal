@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { authorize, can, writableNamespaces } from "./authorize.js";
+import {
+  authorize,
+  can,
+  namespacesWith,
+  writableNamespaces,
+} from "./authorize.js";
 import {
   ALL_SCOPES,
   isAuthFailure,
@@ -184,5 +189,47 @@ describe("can / writableNamespaces", () => {
     expect(writableNamespaces(p, ["hcd", "endpoint", "default"])).toEqual([
       "endpoint",
     ]);
+  });
+});
+
+describe("namespacesWith", () => {
+  it("should keep the candidates the principal holds the access on", () => {
+    const p = principal({
+      scopes: new Set<Scope>(["knowledge:read"]),
+      namespaces: new Set(["default", "hcd"]),
+      grants: new Map([
+        ["endpoint", new Set<Scope>(["knowledge:admin"])],
+        ["team-b", new Set<Scope>(["knowledge:write"])],
+      ]),
+    });
+    const all = ["default", "endpoint", "hcd", "secret", "team-b"];
+    expect(namespacesWith(p, "read", all)).toEqual([
+      "default",
+      "endpoint",
+      "hcd",
+      "team-b",
+    ]);
+    expect(namespacesWith(p, "write", all)).toEqual(["endpoint", "team-b"]);
+    expect(namespacesWith(p, "admin", all)).toEqual(["endpoint"]);
+    expect(writableNamespaces(p, all)).toEqual(namespacesWith(p, "write", all));
+  });
+
+  it("should apply a project-restricted token's projects", () => {
+    const p = principal({
+      scopes: new Set<Scope>(["knowledge:write"]),
+      projects: new Set([PID_A]),
+    });
+    expect(namespacesWith(p, "write", ["default"], PID_A)).toEqual(["default"]);
+    expect(namespacesWith(p, "write", ["default"], PID_B)).toEqual([]);
+  });
+
+  it("should honour a wildcard grant", () => {
+    const p = principal({
+      scopes: new Set<Scope>(),
+      namespaces: new Set(),
+      grants: new Map([["*", new Set<Scope>(["knowledge:write"])]]),
+    });
+    expect(namespacesWith(p, "write", ["a", "b"])).toEqual(["a", "b"]);
+    expect(namespacesWith(p, "admin", ["a", "b"])).toEqual([]);
   });
 });

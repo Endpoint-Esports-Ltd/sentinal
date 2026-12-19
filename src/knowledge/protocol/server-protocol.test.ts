@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { newUuidV7 } from "./ids.js";
+import * as protocol from "./index.js";
 import { ERROR_CODES } from "./meta.js";
 import {
   AliasRequestSchema,
@@ -187,5 +188,45 @@ describe("server-errors", () => {
     expect(SERVER_ERROR_CODES).toContain("ALIAS_CONFLICT");
     expect(SERVER_ERROR_CODES).toContain("NOT_CAUGHT_UP");
     expect(SERVER_ERROR_CODES).toContain("WRITE_TIMEOUT");
+  });
+});
+
+describe("usage + namespace listing schemas", () => {
+  it("should accept 1–100 positive ids and nothing else", () => {
+    const { UsageRequestSchema } = protocol;
+    expect(UsageRequestSchema.safeParse({ ids: [1, 2] }).success).toBe(true);
+    expect(UsageRequestSchema.safeParse({ ids: [] }).success).toBe(false);
+    expect(
+      UsageRequestSchema.safeParse({
+        ids: Array.from({ length: 101 }, (_, i) => i + 1),
+      }).success,
+    ).toBe(false);
+    expect(UsageRequestSchema.safeParse({ ids: [0] }).success).toBe(false);
+    expect(UsageRequestSchema.safeParse({ ids: [1], x: 1 }).success).toBe(
+      false,
+    );
+    expect(protocol.UsageResponseSchema.parse({ marked: 0 })).toEqual({
+      marked: 0,
+    });
+  });
+
+  it("should default access to read and validate the project id", () => {
+    const { NamespacesQuerySchema } = protocol;
+    expect(NamespacesQuerySchema.parse({})).toEqual({ access: "read" });
+    expect(NamespacesQuerySchema.parse({ access: "write" }).access).toBe(
+      "write",
+    );
+    expect(NamespacesQuerySchema.safeParse({ access: "own" }).success).toBe(
+      false,
+    );
+    expect(
+      NamespacesQuerySchema.safeParse({ project: "not-a-pid" }).success,
+    ).toBe(false);
+    const pid = "pid1_" + "a".repeat(64);
+    expect(NamespacesQuerySchema.parse({ project: pid }).project).toBe(pid);
+    expect(
+      protocol.NamespacesResponseSchema.safeParse({ namespaces: ["Bad NS"] })
+        .success,
+    ).toBe(false);
   });
 });

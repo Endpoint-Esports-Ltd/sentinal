@@ -130,6 +130,7 @@ sentinal knowledge status    # Reachability, auth, outbox, dead letters (exit 1 
 sentinal knowledge flush     # Send queued writes now (--timeout 30s; exit 1 while any remain)
 sentinal knowledge login     # OAuth device-flow sign-in (logout to remove the token)
 sentinal knowledge assign    # Assign this project to a server namespace
+sentinal knowledge namespaces     # Namespaces you can write to (--access read|admin, --json)
 sentinal knowledge push      # Import local never-sent memory and specs
 sentinal knowledge promote <id>   # Make your private server observation team-visible
 sentinal knowledge dead-letters   # List / --requeue / --drop writes held back by the binding check

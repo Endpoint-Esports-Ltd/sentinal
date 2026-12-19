@@ -17,3 +17,4 @@ export * from "./server-notifications.js";
 export * from "./server-specs.js";
 export * from "./server-team.js";
 export * from "./client-config.js";
+export * from "./namespaces.js";

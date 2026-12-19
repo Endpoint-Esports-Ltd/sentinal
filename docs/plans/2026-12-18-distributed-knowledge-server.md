@@ -372,12 +372,13 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   iterative scan with the filters applied, or an exact fallback when filters are set.
 - **Session recall boundary (Phase 4 eval).** Private session recall: server .884 vs local .916,
   paired CI [−.092, .000]. Accepted at the boundary; revisit with the session-context work.
-- **Server usage endpoint (Phase 6 plan approval).** No endpoint records search-hit usage, so
-  Phase 6 marks hits used through a background `GET /observations?ids=` as a stopgap. Add a
-  dedicated usage endpoint and switch the client over.
-- **Writable-namespace listing (Phase 6 plan approval).** No endpoint lists the namespaces a caller
-  can write to. `knowledge assign`/`push` combine the admin list, the 409 `writableNamespaces`,
-  the default namespace and free entry. Add a caller-scoped listing endpoint.
+- ~~**Server usage endpoint (Phase 6 plan approval).**~~ **Done** by
+  [the usage + namespaces plan](2026-12-19-knowledge-usage-and-writable-namespaces.md):
+  `POST /v1/projects/{id}/usage` (storage `markUsed`) records search hits; `GET …/observations?ids=`
+  is a pure read and no longer counts as a use.
+- ~~**Writable-namespace listing (Phase 6 plan approval).**~~ **Done** by the same plan:
+  `GET /v1/namespaces?access=&project=` (filtered like the D9 409); `knowledge assign` (and `push`
+  through it) offers that list; `sentinal knowledge namespaces` prints it.
 - ~~**CLI ignores the D10 hard error for project-local server keys (Phase 8 E2E).**~~ **Fixed**
   by the coordinator before master verification: `openKnowledge` records
   `readProjectSelection(...).error` as `projectConfigError`, `describeResolution` names it, and

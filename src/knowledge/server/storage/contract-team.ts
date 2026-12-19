@@ -109,13 +109,13 @@ export function runTeamContract(
           autoPromoteThreshold: 2,
         });
         const id = idOf(await s().createObservation(alice, input(priv)));
-        await s().getObservations(alice, [id], { markUsed: true });
+        await s().markUsed(alice, [id]);
         expect(await s().getObservations(bob, [id])).toEqual([]);
         // A teammate's use never counts: bob cannot even see the row.
-        await s().getObservations(bob, [id], { markUsed: true });
+        expect(await s().markUsed(bob, [id])).toBe(0);
         expect(await s().getObservations(bob, [id])).toEqual([]);
-        await s().getObservations(alice, [id], { markUsed: true });
-        await s().getObservations(alice, [id], { markUsed: true });
+        await s().markUsed(alice, [id]);
+        await s().markUsed(alice, [id]);
         const [o] = await s().getObservations(bob, [id]);
         expect(o!.visibility).toBe("team");
         const audit = await s().listAudit(alice, {
@@ -131,7 +131,7 @@ export function runTeamContract(
         const alice = await setupProject(s(), freshTenant(), "alice");
         const id = idOf(await s().createObservation(alice, input(priv)));
         for (let i = 0; i < 5; i++) {
-          await s().getObservations(alice, [id], { markUsed: true });
+          await s().markUsed(alice, [id]);
         }
         const [o] = await s().getObservations(alice, [id]);
         expect(o!.visibility).toBe("private");

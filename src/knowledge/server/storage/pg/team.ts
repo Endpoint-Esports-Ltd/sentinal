@@ -68,8 +68,8 @@ export async function promote(
 }
 
 /**
- * Use-time auto-promotion, inside the author-scoped `getObservations
- * (markUsed)` transaction: the caller's own private rows among `ids` whose
+ * Use-time auto-promotion, inside the author-scoped `markUsed`
+ * transaction: the caller's own private rows among `ids` whose
  * `use_count` reached the namespace's threshold become team. Nothing else
  * may call this (grep guard).
  */

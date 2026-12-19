@@ -10,13 +10,16 @@ import {
   MaintainResponseSchema,
   MarkReadResponseSchema,
   NamespaceListResponseSchema,
+  NamespacesResponseSchema,
   NotificationListResponseSchema,
   SpecEventsAppendResponseSchema,
   SpecMetricsResponseSchema,
   SpecUpsertResponseSchema,
   TeamMutationResponseSchema,
+  UsageResponseSchema,
   type MaintainRequest,
   type MaintainResponse,
+  type NamespaceAccess,
   type NamespaceInfo,
   type Notification,
   type SpecEvent,
@@ -174,6 +177,38 @@ export abstract class SyncEndpoints extends RouteTransport {
       MaintainResponseSchema,
       o,
     );
+  }
+
+  /** Search hits used (≤ 100 ids); answers how many rows were marked. */
+  async markUsed(pid: string, ids: number[], o?: CallOptions): Promise<number> {
+    if (ids.length === 0) return 0;
+    const r = await this.call(
+      "POST",
+      `${projectPath(pid)}/usage`,
+      { ids },
+      UsageResponseSchema,
+      o,
+    );
+    return r.marked;
+  }
+
+  /** The existing namespaces the caller holds `access` on (default read). */
+  async namespaces(
+    q: { access?: NamespaceAccess; project?: string } = {},
+    o?: CallOptions,
+  ): Promise<string[]> {
+    const s = new URLSearchParams();
+    if (q.access) s.set("access", q.access);
+    if (q.project) s.set("project", q.project);
+    const qs = s.toString();
+    const r = await this.call(
+      "GET",
+      `/v1/namespaces${qs ? `?${qs}` : ""}`,
+      undefined,
+      NamespacesResponseSchema,
+      o,
+    );
+    return r.namespaces;
   }
 
   async adminNamespaces(o?: CallOptions): Promise<NamespaceInfo[]> {
