@@ -59,15 +59,26 @@ describe("toolFilePaths", () => {
     ]);
   });
 
-  it("other tools → filePath / file_path / path, unchanged", () => {
+  it("other tools → filePath / file_path / path, absolute unchanged", () => {
     expect(toolFilePaths("edit", { filePath: "/x.ts" }, "/ws")).toEqual([
       "/x.ts",
-    ]);
-    expect(toolFilePaths("write", { file_path: "rel.ts" }, "/ws")).toEqual([
-      "rel.ts",
     ]);
     expect(toolFilePaths("read", { path: "/p" }, "/ws")).toEqual(["/p"]);
     expect(toolFilePaths("bash", { command: "ls" }, "/ws")).toEqual([]);
     expect(toolFilePaths("edit", { filePath: 3 }, "/ws")).toEqual([]);
+  });
+
+  // OpenCode resolves a relative tool path against its directory, never the
+  // plugin process's cwd (on OpenCode 2 that is the server's launch dir).
+  it("other tools → a relative path resolves against base", () => {
+    expect(toolFilePaths("write", { file_path: "rel.ts" }, "/ws")).toEqual([
+      "/ws/rel.ts",
+    ]);
+    expect(toolFilePaths("edit", { filePath: "src/a.ts" }, "/ws")).toEqual([
+      "/ws/src/a.ts",
+    ]);
+    expect(toolFilePaths("write", { path: "./b/../c.ts" }, "/ws")).toEqual([
+      "/ws/c.ts",
+    ]);
   });
 });
