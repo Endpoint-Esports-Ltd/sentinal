@@ -1,4 +1,6 @@
-# Handoff — Distributed Knowledge Server (after Wave 3)
+# Handoff — Distributed Knowledge Server
+
+Status: VERIFIED
 
 Updated: 2026-12-18 · Master: `docs/plans/2026-12-18-distributed-knowledge-server.md` · Branch: `distributed-knowledge`
 
@@ -147,3 +149,13 @@ Then:
   - `spec_master_audit`: PASS, 10/10.
   - `bun run e2e:knowledge`: 34 pass, 0 fail across 7 files (96 s). No `phase8-` containers or volumes were left.
 - Waiting for the user to approve setting the master plan VERIFIED and deleting the scheduled check.
+
+## Done (2026-12-19)
+
+- Follow-up 8 fixed before closing, at the user's request (`86e43a7`): `knowledge servers` reports a forbidden or invalid project-local `knowledge.json` and exits 1, and the E2E case is a normal `it()` again.
+- Final checks:
+  - Full `bun test`: 6512 pass, 73 skip, 0 fail.
+  - `e2e:knowledge`: 34 pass, 0 fail.
+  - typecheck and the plugin typecheck: clean.
+- Master plan set to VERIFIED. The scheduled Orca check was deleted.
+- The remaining deferred follow-ups are in the master plan.
