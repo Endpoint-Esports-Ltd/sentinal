@@ -1,3 +1,18 @@
+## [1.50.2](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.50.1...v1.50.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **knowledge:** pruned search scores with the bound's N; shared candidate filter ([a1ca0f1](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/a1ca0f1e4e705cb063014da10ad905a9cacd43a5))
+
+
+### Performance Improvements
+
+* **knowledge:** BM25 corpus statistics kept on write (schema V3), search work_mem ([5670a84](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/5670a841e25f3ec8acce797876bd2cc982b32ec4))
+* **knowledge:** compute BM25 tf once per pool row and term ([c788ca1](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/c788ca1b0ad1afbc0996c57937a6dcaf22014025))
+* **knowledge:** exact-df MaxScore pruning of common terms for large projects ([753fd42](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/753fd42adbee418d63d182a7cf0f2ae8bbca3af4))
+* **knowledge:** search profiling bench + baseline; plan revised after profiling ([d1d58e5](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/d1d58e58e085ae2274525495595c468146ad179d))
+
 ## [1.50.1](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.50.0...v1.50.1) (2026-12-19)
 
 
