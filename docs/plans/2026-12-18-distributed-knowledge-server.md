@@ -355,19 +355,17 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 
 - **Search SLO miss (binding, user decision 2026-12-18: accept and defer).** Phase 4's load suite
   on a shared laptop failed the search SLOs: 1k p50 ≈ 45 ms (target 30), 10k p95 ≈ 133 ms (80),
-  100k p95 1.2–3.3 s (150). The cause is matching and scoring very common query terms. The targets
-  above are **unchanged**. Follow-up work: common-term pruning (MaxScore-style, or term statistics
-  replacing the per-query `st` count). It needs `src/knowledge/server/search/**`, which no
-  remaining phase owns, so it becomes a follow-up plan after this master. Phase 7 re-measures on
-  dedicated hardware first. **Phase 7 re-measured** on isolated cpusets on one host (10-vCPU Docker
-  VM, Postgres on 3 cores; not dedicated hardware): search 1k p50 31 ms, 10k p95 1,090 ms, 100k p95
-  15.9 s, with the time spent in the search database stage. Measuring on dedicated hardware is
-  still open, and belongs with this follow-up.
-- **Write ack during a search+write burst (Phase 7 load run).** Split topology p95 1,387 ms
-  (combined 55 ms; target 50 ms). That run used `EMBED_THREADS=0`, which oversubscribed the embed
-  replica (lag p95 45 s; 0.86 s with 2 threads). The coordinator changed the compose and Helm default
-  to `EMBED_THREADS=2` with a 2-CPU request at merge. Re-measure write ack and embedding lag with
-  that default before drawing conclusions about the split.
+  100k p95 1.2–3.3 s (150). The targets are **unchanged**. **Done in part** by
+  [the search-pruning plan](2026-12-19-knowledge-search-pruning.md) (corpus statistics on write,
+  cheaper rescoring, exact-df MaxScore pruning from 30k rows; results identical, eval unchanged).
+  Re-measured 2026-12-19 on isolated cpusets on one host: 1k passes (p50 25.6 / p95 30.2 ms),
+  10k p50 74 / p95 170 ms, 100k p95 10.8 s under 20 searches/s (no failed request; 23% failed
+  before). Still open: 10k scoring cost below the pruning threshold, Postgres capacity for large
+  projects, and a measurement on dedicated hardware.
+- **Write ack during a search+write burst — resolved.** With `EMBED_THREADS=2` and the search
+  changes, write ack p95 is 26 ms (split) and 36 ms (combined), target 50 ms. Embedding lag in
+  the split topology stays at p95 ≈ 28 s during the burst (combined 84 ms) — open: the embed
+  replica's throughput (or its polling) under write bursts.
 - **Filtered vector candidates (Phase 4 code review).** The HNSW route takes the top
   `limit × 4` chunks before the type/author/validity/visibility filters, so a filtered search on a
   project over 30k rows can return fewer vector candidates than `limit`. Candidate fix: an

@@ -301,6 +301,27 @@ there; its equivalence is covered by `search-prune.pg.test.ts`. The keyword-only
 numbers only. The process exits 133 after the verdict on both commits (documented in
 `tests/eval/README.md`).
 
+## Load re-measure
+
+Task 7, 2026-12-19, `deploy/compose/load/run.sh`, same cpusets as Task 1's baseline run
+(isolated cpusets on one host, 10-vCPU Docker VM, not dedicated hardware), `EMBED_THREADS=2`.
+k6 latencies in ms:
+
+| Measure (target)                                      | Before (same day, same cpusets)            | After                                     | Verdict |
+| ----------------------------------------------------- | ------------------------------------------ | ----------------------------------------- | ------- |
+| Search 1k — p50 ≤ 30 ms, p95 ≤ 80 ms                  | p50 29.9 / p95 39.1                        | p50 25.6 / p95 30.2                       | PASS    |
+| Search 10k — p50 ≤ 30 ms, p95 ≤ 80 ms                 | p50 104 / p95 677                          | p50 73.7 / p95 170                        | FAIL    |
+| Search 100k — p95 ≤ 150 ms                            | p95 13,978; **757 searches (23%) failed with HTTP 500** | p95 10,842; no failed request   | FAIL    |
+| Write ack, search+write burst — p95 ≤ 50 ms           | split 323, combined 1,205                  | split 26.0, combined 35.6                 | PASS    |
+| Embedding lag, search+write burst — p95 ≤ 2 s         | split 28.6 s, combined 7.9 s               | split 28.2 s, combined 84 ms              | FAIL (split) |
+| Session context — p95 ≤ 200 ms / 304 ≤ 20 ms          | 85.4 / 5.1                                 | 54.5 / 3.6                                | PASS    |
+
+The baseline's 100k p50 (133 ms) is not comparable: 757 of its searches failed fast with
+HTTP 500 (server `status="500"` counters), none did after. Server side, the search phase
+completed 399 100k searches (73 before) at a mean db time of 2.8 s (6.7 s); pruning kept 385
+(+387 on the second replica's scrape) and fell back 14–17 times. Targets still missed for 10k
+and 100k: the follow-up stays open in the master plan with these numbers.
+
 ## Execution Waves
 
 All sequential: every task changes the same search path, and each re-runs the bench.
@@ -350,8 +371,8 @@ All sequential: every task changes the same search path, and each re-runs the be
 - [x] Task 4: Single-pass tf rescoring with identical results (Wave 4)
 - [x] Task 5: Exact-df MaxScore pruning for large projects (Wave 5)
 - [x] Task 6: Eval gate, synthetic + private (Wave 6)
-- [ ] Task 7: Load re-measure (search, write ack, embedding lag) + docs (Wave 7)
-      **Total Tasks:** 7 | **Completed:** 6 | **Remaining:** 1
+- [x] Task 7: Load re-measure (search, write ack, embedding lag) + docs (Wave 7)
+      **Total Tasks:** 7 | **Completed:** 7 | **Remaining:** 0
 
 ## Implementation Tasks
 
@@ -619,9 +640,9 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 **Definition of Done:**
 
-- [ ] New "Load results" table with search 1k/10k/100k, write ack (split/combined), embedding lag, each with verdict
-- [ ] Docs and master-plan follow-ups updated to match the numbers
-- [ ] `bun test` full suite passes; typecheck, plugin typecheck, eslint, prettier clean
+- [x] New "Load results" table with search 1k/10k/100k, write ack (split/combined), embedding lag, each with verdict
+- [x] Docs and master-plan follow-ups updated to match the numbers
+- [x] `bun test` full suite passes; typecheck, plugin typecheck, eslint, prettier clean
 
 **Verify:**
 

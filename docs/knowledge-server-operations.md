@@ -350,6 +350,34 @@ Run with `AUTH=oidc,tokens` (keep a static break-glass token): Helm
 
 `tests/load/zitadel/bootstrap.sh` automates steps 1–5 against a throwaway Zitadel.
 
+## Load results (search pruning, 2026-12-19)
+
+Same suite, compose stack and cpusets as Phase 7 below (**isolated cpusets on one host, 10-vCPU
+Docker VM, not dedicated hardware**), `EMBED_THREADS=2`. "Before" is a run of the code without
+the search changes on the same day. Targets unchanged.
+
+| Measure (target)                                      | Before (same day, same cpusets)            | After                                     | Verdict |
+| ----------------------------------------------------- | ------------------------------------------ | ----------------------------------------- | ------- |
+| Search 1k — p50 ≤ 30 ms, p95 ≤ 80 ms                  | p50 29.9 / p95 39.1                        | p50 25.6 / p95 30.2                       | PASS    |
+| Search 10k — p50 ≤ 30 ms, p95 ≤ 80 ms                 | p50 104 / p95 677                          | p50 73.7 / p95 170                        | FAIL    |
+| Search 100k — p95 ≤ 150 ms                            | p95 13,978; **757 searches (23%) failed with HTTP 500** | p95 10,842; no failed request   | FAIL    |
+| Write ack, search+write burst — p95 ≤ 50 ms           | split 323, combined 1,205                  | split 26.0, combined 35.6                 | PASS    |
+| Embedding lag, search+write burst — p95 ≤ 2 s         | split 28.6 s, combined 7.9 s               | split 28.2 s, combined 84 ms              | FAIL (split) |
+| Session context — p95 ≤ 200 ms / 304 ≤ 20 ms          | 85.4 / 5.1                                 | 54.5 / 3.6                                | PASS    |
+
+- **Search on 100k rows does far more work per second.** Postgres completed 399 searches of the
+  100k project in the search phase (73 before), at a mean database time of 2.8 s (6.7 s before);
+  the pruned list was kept for 385 of them, the rest fell back to the full ranking. Measured one
+  query at a time, the database time for 100k fell from ~359 to ~106 ms p50. Under 20 searches/s
+  on three Postgres cores the 100k project still queues, so its p95 stays far above target. The
+  "before" p50 for 100k (133 ms) looks better only because a quarter of those searches failed
+  fast.
+- **10k misses by about 2×.** Pruning starts at `PRUNE_MIN_ROWS` (30k): below that the rare terms
+  do not fill the candidate pool and the extra count costs more than it saves. The remaining
+  time is full-text matching and scoring.
+- **Split-topology embedding lag is unchanged** (p95 28 s) while the combined server keeps up; this
+  is the embed replica's throughput during the write burst, not search.
+
 ## Load results (Phase 7)
 
 Measured on 2026-12-18 with `deploy/compose/load/run.sh` (the unchanged `tests/load` suite)
