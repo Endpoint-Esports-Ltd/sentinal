@@ -1,5 +1,9 @@
 # Knowledge server — client guide
 
+> **Preview.** The knowledge server is optional and new. Without a configured server Sentinal is
+> unchanged. Search is slower than its targets on large projects; see [Limits](#limits) before
+> relying on it for big or busy teams.
+
 Sentinal's memory, spec history and notifications normally live in one local SQLite database
 (`~/.sentinal/memory.db`). A **knowledge server** shares them: every checkout of a repository, on
 any machine, at any path, reads and writes the same project memory. That is what lets an
