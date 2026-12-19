@@ -1,0 +1,63 @@
+{
+  "review_summary": "The plan covers the user's request: it profiles first, scopes the GIN index, maintains the statistics on write, prunes MaxScore-style with a fallback, re-runs the eval gate and re-measures latency on cpusets. But the MaxScore exactness argument has two soundness gaps. The capped df count ignores the branch filters, and exact common-term df is computed after the pool it determines. The statement-level trigger's cost assumption is false for read-path UPDATEs. These must be fixed before Task 4 and Task 2 are implemented.",
+  "alignment_score": "high",
+  "risk_level": "high",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "untested_assumption",
+      "title": "Capped df count ignores FILTER_O and the English form, so idf_ub is not an upper bound",
+      "description": "Today df is counted over `m`, which derives from `hit`. `hit` applies FILTER_O (project, VIS_O, types, author, validity), and a term matches its simple OR English form (search-sql.ts:92-111). The plan's capped count (Task 1 SQL, Task 4 Step A) filters only on tenant + project + `tsv_simple @@ to_tsquery('simple', t)`. An unfiltered count is an UPPER bound on the filtered df. So 'capped count reaches cap' does not imply filtered df ≥ cap, and `idf_ub = idf(cap)` can be SMALLER than the true idf under a type, author or visibility filter. UB is then too low, and an excluded row could belong in the pool. The plan's statement 'idf_ub uses the lower bound df ≥ cap, so idf_ub ≥ the true idf' holds only if the count uses exactly the same predicate as `m`. The equivalence test might not catch this if the generated filters rarely shrink a common term below the cap.",
+      "suggested_fix": "Define the capped df count with the same FILTER_O and `(tsv_simple @@ qs OR tsv_en @@ qe)` predicate as `hit`/`m`. Use the same predicate for the 'exact' df path. Add a unit test of the bound with a type filter that makes a globally common term rare within the filter. Make the equivalence test include queries where a term is common in the project but below the cap inside the filter."
+    },
+    {
+      "severity": "must_fix",
+      "category": "task_completeness",
+      "title": "Exact common-term df is computed after the bound check, but the pool order depends on it",
+      "description": "Task 4 says to compute the exact df for capped common terms 'after the bound check passes'. Pool rows that match a rare term AND a common term get the common term's idf in their pass-1 score (`sum(idf * 2.2/(1+kn))`, search-sql.ts:119). So the pool's order and membership, its lowest score, and the bound check itself all depend on the exact common-term df. Checking first and filling in df afterwards is circular, so the result is not guaranteed identical. Computing exact df first means counting every filtered row that matches the common term. That needs a bitmap heap scan with the visibility, type and validity rechecks (GIN supports no index-only scan), which is close to the work pruning tries to avoid. The speed-up may then disappear.",
+      "suggested_fix": "Compute exact filtered df for all common terms BEFORE building the pruned pool, in the same statement as a CTE that the pool scoring uses. Make Task 1 measure exactly that cost (filtered, simple OR English, via the composite index) at 10k/100k. State in Task 4 that if this cost is near today's `hit` cost, pruning brings no gain: stop and report (Pre-Mortem 2), rather than estimating df."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Ties at the bound: use a strict inequality",
+      "description": "The check accepts when 'the pool's lowest pass-1 score is ≥ UB'. Pool ties break on created_at ASC, id ASC. An excluded row scoring exactly UB with an older created_at would outrank the pool's last row in the unpruned statement, so the pool would differ. Equality is unlikely but possible, for example a very short document with idf exactly at the cap, and the rounding of floating-point sums makes the comparison fragile.",
+      "suggested_fix": "Accept only when min_pool_score > UB + ε, with a small ε of about 1e-9, consistent with the existing 1e-9 rounding. Fall back otherwise. Add a unit test for the boundary."
+    },
+    {
+      "severity": "must_fix",
+      "category": "hidden_dependency",
+      "title": "The statement trigger fires on read-path and bulk UPDATEs and locks the projects row there",
+      "description": "The Risks table says 'trigger does one aggregate UPDATE per statement on the row bumpProject already locks'. That is false. `getObservations(markUsed)` runs `UPDATE observations SET use_count = use_count + 1, last_used_at = now()` on the read path with no bumpProject (observations.ts:186). Maintenance decay updates `quality_score` in bulk (maintenance.ts:72). Postgres does not allow a column list (`UPDATE OF`) on triggers with transition tables, so the AFTER UPDATE trigger fires for every UPDATE, including these, plus the dedupe `occurrences` update and the team.ts `shared`/`visibility` updates. Each firing scans the OLD and NEW transition tables and runs `UPDATE projects`. That row-locks the project for the rest of the transaction, so concurrent reads (gets/search with markUsed) of one project serialize on the projects row. It also creates a new lock-order interaction with bumpProject writers.",
+      "suggested_fix": "In the trigger function, compute the per-project delta (sum of length(NEW.tsv_simple) − sum of length(OLD.tsv_simple), joined on id) and run `UPDATE projects` only when the delta ≠ 0. Alternatively, use a row-level `AFTER UPDATE OF title, content, ident_text … WHEN (OLD.tsv_simple IS DISTINCT FROM NEW.tsv_simple)` trigger for updates, keeping the statement triggers for INSERT and DELETE. Update affected projects in project_id order. Add pg tests: a markUsed get leaves projects.generation and tsv_len_sum untouched and takes no projects row lock, and a decay over N rows is measured. Include read-path latency in Task 7's measurement."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "avgdl mixes a trigger-maintained sum with an application-maintained row_count",
+      "description": "avgdl = tsv_len_sum / row_count. tsv_len_sum is kept by the trigger on every DML statement. row_count is kept by bumpProject deltas that each write site passes by hand (purge `-count`, maintenance, delete `-1`). Any drift in row_count, any write path that skips bumpProject, or a manual/admin fix-up silently skews avgdl and N. The trigger cannot drift that way.",
+      "suggested_fix": "Have the same trigger maintain a `tsv_row_count` (count of rows in the transition tables) next to tsv_len_sum, and use it for N and avgdl. Alternatively, add a pg test asserting `row_count = count(*)` after every write site that Task 2 already exercises."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Task 3's 'unchanged by construction' claim also needs no type or author filter",
+      "description": "Today's `st` CTE applies all of FILTER_O, including the types and author filters (search-sql.ts:102-106). With a type filter, N and avgdl are computed over that type only. Project-wide stats differ even when every row is team-visible and valid. As written, Task 3's pg test would fail or mislead if the fixtures use type or author filters.",
+      "suggested_fix": "Narrow the claim and the test: lists are unchanged when all rows are team-visible and valid AND no types or author filter is set. Document that filtered queries now use project-wide N and avgdl, and verify that with the eval gate's COMPONENT=fts run."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "The tenant predicate is probably unnecessary for the composite GIN index",
+      "description": "Unlike a B-tree, a multicolumn GIN index can be used with any subset of its columns. `project_id = $1` plus the tsvector match is enough for the planner to use `(tenant_id, project_id, tsv)`. The Key Links row requires a tenant predicate pattern, which may be false after Task 3.",
+      "suggested_fix": "Make the Key Links pattern 'EXPLAIN shows observations_tsv_simple_scoped' instead of a literal tenant predicate."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "Order of operations inside V3",
+      "description": "The backfill and the trigger creation share one migration transaction. The trigger must be created after the backfill, and the backfill must read the generated `tsv_simple` that already exists. The plan does not state the order.",
+      "suggested_fix": "State the order: extension → indexes → column → backfill → function + triggers. Test that a write right after migration keeps tsv_len_sum exact."
+    }
+  ]
+}

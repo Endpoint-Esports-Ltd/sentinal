@@ -132,6 +132,8 @@ export async function startServer(
   const storage = createPgStorage(sql, {
     exactMaxRows: cfg.exactMaxRows,
     efSearch: cfg.efSearch,
+    workMemMb: cfg.searchWorkMemMb,
+    pruneMinRows: cfg.pruneMinRows,
     modelId: embedder.modelKey,
   });
   const metrics = createServerMetrics();

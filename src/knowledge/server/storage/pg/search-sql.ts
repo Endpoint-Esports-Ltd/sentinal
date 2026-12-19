@@ -14,28 +14,31 @@
  */
 import type { SQL } from "bun";
 import type { CandidateLists, CandidateQuery, ProjectScope } from "../types.js";
-import { VALID_O, VIS_O } from "./reads.js";
+import { FILTER_O } from "./search-filter.js";
+import { acceptPruned, pruneSplit } from "./search-prune.js";
 import { CAND_COLS, toCandidate, type CandRow } from "./rows.js";
 import { num, pgArray, vectorLiteral, withScope, type Tx } from "./tx.js";
 
 export interface SearchSqlOptions {
   exactMaxRows: number;
   efSearch: number;
+  /**
+   * `work_mem` (MB) for the search transaction only; 0/absent = the server
+   * default. 8 MB keeps the BM25 pass-1 sort in memory at 100k rows (the
+   * 4 MB default spilled 4.4 MB to disk). Measured gain is within noise
+   * (search-pruning plan, Baseline); larger values make the planner pick a
+   * hash aggregate that spills again.
+   */
+  workMemMb?: number;
+  /**
+   * Projects with at least this many rows try MaxScore pruning of common
+   * terms (`search-prune.ts`); 0 = never. Default `PRUNE_MIN_ROWS`.
+   */
+  pruneMinRows?: number;
 }
 
 /** Chunk rows fetched from HNSW before grouping by observation. */
 export const HNSW_CHUNK_FACTOR = 4;
-
-/**
- * The filters every branch applies to `observations o` itself. There is
- * deliberately no shared `base` CTE: referenced by several branches it was
- * materialized — every visible row of the project, content and tsvectors
- * included, on every query (Phase 4 Task 15 load: 2 s at 100k rows).
- */
-const FILTER_O = `o.project_id = $1 AND ${VIS_O}
-         AND ($2::text[] IS NULL OR o.type = ANY($2::text[]))
-         AND ($3::text IS NULL OR o.author = $3::text)
-         AND ($4::boolean OR ${VALID_O})`;
 
 /**
  * BM25 pass-1 pool: `limit` × this rows are rescored with exact tf. 20 gave
@@ -47,7 +50,14 @@ export const BM25_POOL_FACTOR = 20;
 export function buildCandidateSql(o: {
   vector: "none" | "exact" | "hnsw";
   fts: boolean;
+  /**
+   * MaxScore-pruned keyword half (`search-prune.ts`): `hit` matches the rare
+   * terms ($11) only, df comes from the exact counts ($12 terms, $13 df),
+   * and each row carries the pool's size and lowest pass-1 score.
+   */
+  prune?: boolean;
 }): string {
+  const pr = o.prune === true;
   // Exact: every chunk of the project (B-tree on (tenant, project, model);
   // the `+ 0` keeps HNSW out). HNSW: the index's top $10 chunks, then the
   // filters. Both carry only (id, created_at) until the final select.
@@ -69,16 +79,21 @@ export function buildCandidateSql(o: {
              JOIN observations o ON o.id = c.observation_id
             WHERE ${FILTER_O}
             GROUP BY o.id, o.created_at ORDER BY d, o.created_at, o.id LIMIT $8`;
-  // BM25 over the project's visible rows (Phase 4 Task 8: `ts_rank` has no
+  // BM25 (Phase 4 Task 8: `ts_rank` has no
   // IDF, so a row matching several common words outranked the one holding a
   // rare identifier — private corpus set B .58 vs local FTS5 bm25 .75).
   // Per query term: df over the visible rows, idf = ln(1 + (N − df + .5)/
   // (df + .5)); the length norm uses distinct lexemes (k1 = 1.2, b = .75).
+  // N and avgdl are the project's stored statistics over ALL its rows
+  // (`projects.tsv_rows` / `tsv_len_sum`, kept by the V3 triggers): a
+  // per-query count of the visible rows scanned the whole project.
   // A term matches its simple or English form. Two passes (Task 15 load):
   // pass 1 scores every match with tf = 1 and keeps the top limit × BM25_POOL_FACTOR;
   // pass 2 rescores that pool with the real tf (positions in tsv_simple),
   // which only the pool pays for. tf saturates (k1), so a row outside the
   // pool would need a large tf to reach the top `limit`.
+  // `OFFSET 0` keeps the tf lateral from being inlined: inlined, its
+  // subquery ran once per reference (twice per pool row and term).
   // Scores are rounded to 1e-9: term contributions are summed in array
   // order, so twins would otherwise differ in the last bits and lose the
   // tie rule. Equal scores oldest first (freshness re-ranks by age later); the vector
@@ -92,48 +107,59 @@ export function buildCandidateSql(o: {
        hit AS (
          SELECT o.id, o.created_at, o.tsv_simple, o.tsv_en FROM observations o
           WHERE ${FILTER_O}
-            AND (o.tsv_simple @@ to_tsquery('simple', $7)
-                 OR o.tsv_en @@ to_tsquery('english', $7))
+            AND (o.tsv_simple @@ to_tsquery('simple', ${pr ? "$11" : "$7"})
+                 OR o.tsv_en @@ to_tsquery('english', ${pr ? "$11" : "$7"}))
        ),
        m AS (
          SELECT h.id, h.created_at, qt.t, length(h.tsv_simple)::float8 AS len
            FROM hit h JOIN qt ON h.tsv_simple @@ qt.qs OR h.tsv_en @@ qt.qe
        ),
        st AS (
-         SELECT count(*)::float8 AS n,
-                greatest(avg(length(o.tsv_simple)), 1)::float8 AS avgdl
-           FROM observations o WHERE ${FILTER_O}
+         SELECT ${pr ? "$14::float8" : "greatest(p.tsv_rows, 1)::float8"} AS n,
+                greatest(p.tsv_len_sum::float8 / greatest(p.tsv_rows, 1), 1) AS avgdl
+           FROM projects p WHERE p.project_id = $1
        ),
        w AS (
          SELECT m.id, m.created_at, m.t,
                 ln(1 + (st.n - df.df + 0.5) / (df.df + 0.5)) AS idf,
                 1.2 * (0.25 + 0.75 * m.len / st.avgdl) AS kn
-           FROM m JOIN (SELECT t, count(*)::float8 AS df FROM m GROUP BY t) df
+           FROM m JOIN ${
+             pr
+               ? "(SELECT t, df::float8 AS df FROM unnest($12::text[], $13::bigint[]) AS d(t, df))"
+               : "(SELECT t, count(*)::float8 AS df FROM m GROUP BY t)"
+           } df
              ON df.t = m.t
           CROSS JOIN st
        ),
        pool AS (
          SELECT id, created_at, array_agg(t) AS ts, array_agg(idf) AS idfs,
-                max(kn) AS kn
+                max(kn) AS kn${pr ? ", sum(idf * 2.2 / (1 + kn)) AS s1" : ""}
            FROM w GROUP BY id, created_at
           ORDER BY sum(idf * 2.2 / (1 + kn)) DESC, created_at ASC, id ASC
           LIMIT $8 * ${BM25_POOL_FACTOR}
        )
        SELECT p.id,
-              round(sum(x.idf * tf.tf * 2.2 / (tf.tf + p.kn))::numeric, 9)::float8 AS r
+              round(sum(x.idf * tf.tf * 2.2 / (tf.tf + p.kn))::numeric, 9)::float8 AS r${
+                pr
+                  ? `,
+              (SELECT count(*) FROM pool)::int AS pool_rows,
+              (SELECT min(s1) FROM pool)::float8 AS pool_low`
+                  : ""
+              }
          FROM pool p
          JOIN observations o ON o.id = p.id
         CROSS JOIN LATERAL unnest(p.ts, p.idfs) AS x(t, idf)
         CROSS JOIN LATERAL (
           SELECT coalesce((SELECT array_length(u.positions, 1)
                              FROM unnest(o.tsv_simple) u WHERE u.lexeme = x.t), 1)::float8 AS tf
+          OFFSET 0
         ) tf
         GROUP BY p.id, p.created_at
         ORDER BY r DESC, p.created_at ASC, p.id ASC LIMIT $8`
     : `SELECT NULL::bigint AS id, NULL::float8 AS r WHERE false AND $7::text IS NULL`;
   return `WITH vec AS (${vec}),
     fts AS (${fts})
-    SELECT ${CAND_COLS}, vec.d AS vd, fts.r AS fr,
+    SELECT ${CAND_COLS}, vec.d AS vd, fts.r AS fr,${pr ? " fts.pool_rows, fts.pool_low," : ""}
            EXISTS (SELECT 1 FROM observation_entities e
                     WHERE e.observation_id = o.id AND e.key = ANY($9::text[])) AS entity_match
       FROM observations o
@@ -176,6 +202,49 @@ export async function hnswSettings(tx: Tx, efSearch: number): Promise<void> {
   await tx.unsafe(`SET LOCAL hnsw.ef_search = ${ef}`);
 }
 
+/** `work_mem` setting value for `mb` megabytes; `null` = leave the default. */
+export function workMemValue(mb: number | undefined): string | null {
+  return mb && mb > 0 ? `${Math.trunc(mb)}MB` : null;
+}
+
+/** Transaction-local settings for one search (never a session `SET`). */
+export async function searchSettings(
+  tx: Tx,
+  vector: VectorMode,
+  opts: SearchSqlOptions,
+): Promise<void> {
+  if (vector === "hnsw") await hnswSettings(tx, opts.efSearch);
+  const wm = workMemValue(opts.workMemMb);
+  if (wm) await tx`SELECT set_config('work_mem', ${wm}, true)`;
+}
+
+type SearchRow = CandRow & {
+  vd: number | null;
+  fr: number | null;
+  pool_rows?: number | null;
+  pool_low?: number | null;
+};
+
+const byDistance = (a: SearchRow, b: SearchRow) =>
+  Number(a.vd) - Number(b.vd) ||
+  a.created_at.getTime() - b.created_at.getTime() ||
+  num(a.id) - num(b.id);
+const byScore = (a: SearchRow, b: SearchRow) =>
+  Number(b.fr) - Number(a.fr) ||
+  a.created_at.getTime() - b.created_at.getTime() ||
+  num(a.id) - num(b.id);
+
+const vectorList = (rows: SearchRow[]) =>
+  rows
+    .filter((r) => r.vd !== null)
+    .sort(byDistance)
+    .map(toCandidate);
+const ftsList = (rows: SearchRow[]) =>
+  rows
+    .filter((r) => r.fr !== null)
+    .sort(byScore)
+    .map(toCandidate);
+
 export async function searchCandidates(
   sql: SQL,
   ps: ProjectScope,
@@ -184,43 +253,66 @@ export async function searchCandidates(
 ): Promise<CandidateLists> {
   const tsquery = ftsQuery(q.terms);
   return withScope(sql, ps, async (tx) => {
+    const [p] =
+      await tx`SELECT row_count, tsv_rows FROM projects WHERE project_id = ${ps.projectId}`;
     let vector: VectorMode = "none";
     if (q.queryVector) {
-      const [p] =
-        await tx`SELECT row_count FROM projects WHERE project_id = ${ps.projectId}`;
       vector =
         q.forcePlan ??
         (num(p?.row_count ?? 0) > opts.exactMaxRows ? "hnsw" : "exact");
     }
-    if (vector === "hnsw") {
-      await hnswSettings(tx, opts.efSearch);
-    }
-    const text = buildCandidateSql({ vector, fts: tsquery !== "" });
+    await searchSettings(tx, vector, opts);
     const params = candidateParams(sql, ps, q, vector);
-    const rows = (await tx.unsafe(text, params)) as (CandRow & {
-      vd: number | null;
-      fr: number | null;
-    })[];
-    const vec = rows
-      .filter((r) => r.vd !== null)
-      .sort(
-        (a, b) =>
-          Number(a.vd) - Number(b.vd) ||
-          a.created_at.getTime() - b.created_at.getTime() ||
-          num(a.id) - num(b.id),
-      );
-    const fts = rows
-      .filter((r) => r.fr !== null)
-      .sort(
-        (a, b) =>
-          Number(b.fr) - Number(a.fr) ||
-          a.created_at.getTime() - b.created_at.getTime() ||
-          num(a.id) - num(b.id),
-      );
+    const split =
+      tsquery === ""
+        ? null
+        : await pruneSplit(
+            tx,
+            q,
+            params.slice(0, 4),
+            num(p?.tsv_rows ?? 0),
+            opts.pruneMinRows,
+          );
+    if (!split) {
+      const text = buildCandidateSql({ vector, fts: tsquery !== "" });
+      const rows = (await tx.unsafe(text, params)) as SearchRow[];
+      return { vector: vectorList(rows), fts: ftsList(rows), plan: vector };
+    }
+    const rows = (await tx.unsafe(
+      buildCandidateSql({ vector, fts: true, prune: true }),
+      [
+        ...params,
+        split.rareQuery,
+        pgArray(sql, split.terms, "TEXT"),
+        pgArray(sql, split.dfs, "BIGINT"),
+        split.n,
+      ],
+    )) as SearchRow[];
+    const head = rows.find((r) => r.pool_rows != null);
+    const accepted = acceptPruned({
+      rows: num(head?.pool_rows ?? 0),
+      low: head?.pool_low == null ? null : Number(head.pool_low),
+      pool: q.limit * BM25_POOL_FACTOR,
+      bound: split.bound,
+    });
+    if (accepted) {
+      return {
+        vector: vectorList(rows),
+        fts: ftsList(rows),
+        plan: vector,
+        prune: "hit",
+      };
+    }
+    // Fallback: the full keyword half only; the vector list stands.
+    const full = (await tx.unsafe(
+      buildCandidateSql({ vector: "none", fts: true }),
+      candidateParams(sql, ps, q, "none"),
+    )) as SearchRow[];
     return {
-      vector: vec.map(toCandidate),
-      fts: fts.map(toCandidate),
+      vector: vectorList(rows),
+      fts: ftsList(full),
       plan: vector,
+      prune: "fallback",
     };
   });
 }

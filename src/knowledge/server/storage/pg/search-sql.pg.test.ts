@@ -15,6 +15,7 @@ import {
   buildCandidateSql,
   candidateParams,
   hnswSettings,
+  searchSettings,
   type VectorMode,
 } from "./search-sql.js";
 import { createPgStorage } from "./storage.js";
@@ -153,6 +154,67 @@ describe.skipIf(skip)("Postgres hybrid candidates", () => {
       limit: 10,
     });
     expect(lists.fts.map((c) => c.id)).toEqual([thrice, once]);
+  });
+
+  it("should take N and avgdl from the project's stored statistics", async () => {
+    const s = storage();
+    const ps = await setupProject(s, freshTenant(), "alice");
+    for (let i = 0; i < 4; i++) {
+      await s.createObservation(ps, input({ title: `zorblat note ${i}` }));
+    }
+    const q = {
+      queryVector: null,
+      terms: ["zorblat"],
+      modelId: MODEL.modelKey,
+      limit: 10,
+    };
+    const score = () =>
+      withScope(app, ps, async (tx) => {
+        const rows = await tx.unsafe(
+          buildCandidateSql({ vector: "none", fts: true }),
+          candidateParams(app, ps, q, "none"),
+        );
+        return Number(rows[0].fr);
+      });
+    const before = await score();
+    // N grows → the term's idf grows, so the score does too. A per-query
+    // count of the visible rows would not see this.
+    const su = new SQL({ url: pg.superUrl, max: 1 });
+    try {
+      await su`UPDATE projects SET tsv_rows = tsv_rows + 1000,
+        tsv_len_sum = tsv_len_sum + 1000 * (tsv_len_sum / tsv_rows)
+        WHERE tenant_id = ${ps.tenantId} AND project_id = ${ps.projectId}`;
+    } finally {
+      await su.close();
+    }
+    expect(await score()).toBeGreaterThan(before);
+  });
+
+  it("should set work_mem for the search transaction only", async () => {
+    const s = createPgStorage(app, {
+      exactMaxRows: 5,
+      efSearch: 100,
+      workMemMb: 24,
+    });
+    const ps = await setupProject(s, freshTenant(), "alice");
+    const one = new SQL({ url: pg.appUrl, max: 1 });
+    try {
+      const [d] = await one`SELECT current_setting('work_mem') AS v`;
+      const inside = await withScope(one, ps, async (tx) => {
+        await searchSettings(tx, "none", {
+          exactMaxRows: 5,
+          efSearch: 100,
+          workMemMb: 24,
+        });
+        const [r] = await tx`SELECT current_setting('work_mem') AS v`;
+        return r.v;
+      });
+      expect(inside).toBe("24MB");
+      const [after] = await one`SELECT current_setting('work_mem') AS v`;
+      expect(after.v).toBe(d.v);
+    } finally {
+      await one.close();
+    }
   });
 
   it("should never materialize the project's rows (load: 100k-row projects)", async () => {

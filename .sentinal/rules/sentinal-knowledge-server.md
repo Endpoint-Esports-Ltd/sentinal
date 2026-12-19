@@ -16,7 +16,7 @@ src/knowledge/
 ├── server/        # `sentinal knowledge-server serve|migrate|tokens|namespaces|projects|aliases|canary`
 │   ├── routes/    # /v1/meta, /v1/locate, /v1/projects/{pid}/observations|search|context|specs|…
 │   ├── storage/   # contract + in-memory impl (tests) + pg/ (Postgres, RLS, HNSW, embed jobs)
-│   ├── search/    # hybrid FTS + vector retrieval (the deferred search-SLO work lives here)
+│   ├── search/    # hybrid FTS + vector retrieval pipeline (SQL in storage/pg/search-*.ts)
 │   ├── embed/     # embedder + queue (`--role embed|all`)
 │   ├── project-access.ts  # D9 resolution: alias → rules → hint → single writable ns → 409/404
 │   └── HA.md      # topology, drain, Bun.SQL rule, rate limits, read-your-writes
@@ -64,6 +64,22 @@ or `withScope` (a connection of its own). A plain pooled `` sql`…` `` occasion
 under main-thread stalls (Bun 1.3.10), which hung writes and SIGTERM. Startup checks, migrations
 and the readiness `SELECT 1` are the only plain queries left. `Bun.SQL` has no `LISTEN`: embed
 replicas poll (`EMBED_POLL_MS`).
+
+## Search SQL (`storage/pg/search-sql.ts`, `search-prune.ts`)
+
+- **Results are the contract.** Any speed change must keep `search-rescore.pg.test.ts` (frozen
+  reference statement, 220 queries) and `search-prune.pg.test.ts` (pruned against unpruned)
+  green. Compare sorted `id:score` lists: the statement's outer `SELECT` is unordered
+  (`searchCandidates` sorts in JS).
+- **N / avgdl come from `projects.tsv_rows` / `tsv_len_sum`** (V3 triggers), over all of the
+  project's rows. A new write path needs nothing: `storage.pg.test.ts` checks the stats against
+  a recount after every contract (`testing/pg-stats.ts`).
+- **Pruning** (`PRUNE_MIN_ROWS`, default 30k; `forcePrune` for tests): df is always exact and
+  counted in ONE pass (`dfSql`). A correlated per-term count re-read the project per term and
+  made pruning 2× slower than no pruning.
+- `work_mem` per search transaction only (`SEARCH_WORK_MEM_MB`, `set_config(…, true)`).
+- Bench: `src/knowledge/server/bench/search-explain.bench.ts` against a `tests/load/seed.ts`
+  database.
 
 ## Client gotchas
 

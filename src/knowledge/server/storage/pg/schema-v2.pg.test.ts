@@ -79,8 +79,9 @@ describe.skipIf("skip" in env)("migration V2 (Postgres)", () => {
       await tx`INSERT INTO schema_migrations (version, name) VALUES (1, 'observations-core')`;
     });
     const r = await runMigrations(owner, { appRole: pg.appRole });
-    expect(r.applied).toEqual([2]);
-    expect(LATEST_VERSION).toBe(2);
+    // Later migrations (V3+) apply in the same run.
+    expect(r.applied[0]).toBe(2);
+    expect(LATEST_VERSION).toBeGreaterThanOrEqual(2);
   }, 60_000);
 
   afterAll(async () => {

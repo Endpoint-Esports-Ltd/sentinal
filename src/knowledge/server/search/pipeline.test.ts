@@ -2,7 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { rrf } from "../../../retrieval/index.js";
 import { newUuidV7 } from "../../protocol/index.js";
 import { createMemoryStorage } from "../storage/memory.js";
-import type { Candidate, ProjectScope } from "../storage/types.js";
+import type {
+  Candidate,
+  KnowledgeStorage,
+  ProjectScope,
+} from "../storage/types.js";
+import { createServerMetrics } from "../metrics.js";
 import { createEmbedQueue } from "../embed/queue.js";
 import { createFakeEmbedder } from "../testing/fake-embedder.js";
 import {
@@ -139,6 +144,31 @@ describe("searchProject", () => {
     await mk("worktree slot pool keyed by project");
     return { storage, ps };
   }
+
+  it("should count the storage's pruning outcome", async () => {
+    const { ps } = await seeded();
+    const metrics = createServerMetrics();
+    for (const prune of ["hit", "fallback", undefined] as const) {
+      const storage = {
+        searchCandidates: async () => ({
+          vector: [],
+          fts: [],
+          plan: "none" as const,
+          prune,
+        }),
+      } as unknown as KnowledgeStorage;
+      await searchProject({
+        storage,
+        embedder: null,
+        ps,
+        req: { query: "sidecar retry", limit: 5 },
+        metrics,
+      });
+    }
+    const text = metrics.registry.render();
+    expect(text).toContain('sentinal_search_prune_total{result="hit"} 1');
+    expect(text).toContain('sentinal_search_prune_total{result="fallback"} 1');
+  });
 
   it("should be FTS-only and degraded without an embedder", async () => {
     const { storage, ps } = await seeded();
