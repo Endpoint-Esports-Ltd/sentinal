@@ -10,6 +10,7 @@ export const OIDC: OidcConfig = {
   clientId: "sentinal-cli",
   scope: "openid offline_access",
   tenantClaim: "urn:zitadel:iam:user:resourceowner:id",
+  endpointHosts: [],
 };
 
 const b64 = (v: unknown) =>

@@ -1,7 +1,7 @@
 # Knowledge Login: OIDC Discovery Allow-List Implementation Plan
 
 Created: 2026-12-19
-Status: PENDING
+Status: IN_PROGRESS
 Approved: Yes
 Iterations: 1
 Worktree: No
@@ -151,11 +151,11 @@ callers). Each uses Task 1's helper, and they touch disjoint files.
 
 ## Progress Tracking
 
-- [ ] Task 1: `oidc.endpointHosts` + `endpointAllowed` (Wave 1)
+- [x] Task 1: `oidc.endpointHosts` + `endpointAllowed` (Wave 1)
 - [ ] Task 2: Discovery honours the allow-list (Wave 2)
 - [ ] Task 3: Refresh re-checks the token endpoint (Wave 2)
 - [ ] Task 4: Docs (Wave 3)
-      **Total Tasks:** 4 | **Completed:** 0 | **Remaining:** 4
+      **Total Tasks:** 4 | **Completed:** 1 | **Remaining:** 3
 
 ## Implementation Tasks
 

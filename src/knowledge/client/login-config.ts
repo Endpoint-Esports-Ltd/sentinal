@@ -15,6 +15,32 @@ import { configHome, type Env, type FileReader } from "./config.js";
 export const DEFAULT_TENANT_CLAIM = "urn:zitadel:iam:user:resourceowner:id";
 export const DEFAULT_LOGIN_SCOPE = "openid offline_access";
 
+const HOST_RE = /^[A-Za-z0-9.-]+(:\d{1,5})?$/;
+
+/** `host[:port]` as `URL.host` spells it (lowercase, no default port), or null. */
+function normalizeHost(entry: string): string | null {
+  if (!HOST_RE.test(entry)) return null;
+  try {
+    const u = new URL(`https://${entry}`);
+    return u.pathname === "/" && !u.username && !u.search ? u.host : null;
+  } catch {
+    return null;
+  }
+}
+
+const EndpointHostsSchema = z
+  .array(
+    z
+      .string()
+      .refine((e) => normalizeHost(e) !== null, {
+        message: "oidc.endpointHosts entries must be bare hosts (host[:port])",
+      })
+      .transform((e) => normalizeHost(e)!),
+    { message: "oidc.endpointHosts must be a list of hosts" },
+  )
+  .max(10, { message: "oidc.endpointHosts takes at most 10 hosts" })
+  .transform((hs) => [...new Set(hs)]);
+
 const OidcSchema = z.object({
   issuer: z.string().refine(isAllowedServerUrl, {
     message: "oidc.issuer must be https (http only on loopback)",
@@ -23,6 +49,11 @@ const OidcSchema = z.object({
   scope: z.string().min(1).max(1000).optional(),
   audience: z.string().min(1).max(500).optional(),
   tenantClaim: z.string().min(1).max(200).optional(),
+  /**
+   * Extra hosts (exact `host[:port]`) the issuer's discovery endpoints may
+   * live on. Every one of them receives the refresh token.
+   */
+  endpointHosts: EndpointHostsSchema.optional(),
 });
 
 export interface OidcConfig {
@@ -31,12 +62,43 @@ export interface OidcConfig {
   scope: string;
   audience?: string;
   tenantClaim: string;
+  /** Normalized `host[:port]` list; `[]` = the issuer's host only. */
+  endpointHosts: string[];
+}
+
+/**
+ * May `url` receive tokens for `issuer`? https (http only on loopback) and
+ * its host is the issuer's or one of `endpointHosts` (exact `host[:port]`).
+ * D8: the one check behind discovery, logout and refresh.
+ */
+export function endpointAllowed(
+  url: string,
+  issuer: string,
+  endpointHosts: readonly string[],
+): boolean {
+  if (!isAllowedServerUrl(url)) return false;
+  try {
+    const host = new URL(url).host.toLowerCase();
+    return (
+      host === new URL(issuer).host.toLowerCase() ||
+      endpointHosts.includes(host)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export interface LoginConfigDeps {
   env: Env;
   readFile: FileReader;
   homedir: () => string;
+}
+
+/** `oidc.<path>: <message>` for a schema issue. */
+function issueText(i: z.core.$ZodIssue | undefined): string {
+  if (!i) return "invalid";
+  const path = i.path.map(String).join(".");
+  return path ? `oidc.${path}: ${i.message}` : i.message;
 }
 
 type Result = { ok: true; oidc: OidcConfig } | { ok: false; error: string };
@@ -82,7 +144,7 @@ export function oidcFor(d: LoginConfigDeps, name: string): Result {
   if (!r.success) {
     return {
       ok: false,
-      error: `${name}: oidc { issuer, clientId } is missing or invalid (${r.error.issues[0]?.message ?? "invalid"})`,
+      error: `${name}: oidc { issuer, clientId } is missing or invalid (${issueText(r.error.issues[0])})`,
     };
   }
   return {
@@ -93,6 +155,7 @@ export function oidcFor(d: LoginConfigDeps, name: string): Result {
       scope: r.data.scope ?? DEFAULT_LOGIN_SCOPE,
       ...(r.data.audience ? { audience: r.data.audience } : {}),
       tenantClaim: r.data.tenantClaim ?? DEFAULT_TENANT_CLAIM,
+      endpointHosts: r.data.endpointHosts ?? [],
     },
   };
 }
