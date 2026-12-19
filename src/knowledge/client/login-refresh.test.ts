@@ -174,6 +174,40 @@ describe("refreshLogins", () => {
       expect(idp.refreshes).toEqual([]);
     });
 
+    it("should refuse through the real oidcFor when an entry is malformed", async () => {
+      const { oidcFor } = await import("./login-config.js");
+      const idp = fakeIdp([]);
+      seed(idp.now(), 1000);
+      const raw = JSON.stringify({
+        servers: [
+          {
+            name: "team",
+            url: "https://k.example",
+            login: true,
+            oidc: {
+              issuer: OIDC.issuer,
+              clientId: OIDC.clientId,
+              endpointHosts: ["https://tokens.example"],
+            },
+          },
+        ],
+      });
+      const r = await refresh(idp, (n) =>
+        oidcFor(
+          {
+            env: { SENTINAL_HOME: "/h" },
+            readFile: () => raw,
+            homedir: () => "/h",
+          },
+          n,
+        ),
+      );
+      expect(r.status).toBe("failed");
+      expect(r.warnings[0]).toContain("oidc config is invalid");
+      expect(r.warnings[0]).toContain("endpointHosts");
+      expect(idp.refreshes).toEqual([]);
+    });
+
     it("should keep login's rule without a lookup: the saved issuer's host only", async () => {
       const idp = fakeIdp([], {}, { endpointBase: OTHER });
       seed(idp.now(), 1000, { tokenEndpoint: `${OTHER}/oauth/token` });

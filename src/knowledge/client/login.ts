@@ -156,6 +156,8 @@ export async function discover(
         "discovery endpoints must be https (http only on loopback)",
       );
     }
+    // Kept separate from endpointAllowed (which checks https too) for the
+    // distinct message; do not drop the host check below.
     // D8: tokens go to the configured issuer's host, or a host the user
     // listed — any other host would receive the refresh token on every refresh.
     if (u !== undefined && !endpointAllowed(u, issuer, endpointHosts)) {

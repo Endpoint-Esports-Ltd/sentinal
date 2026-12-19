@@ -149,6 +149,8 @@ describe("oidc.endpointHosts", () => {
       "user@x.example",
       "x.example:99999",
       "[::1]",
+      "tokens.example.",
+      "a..example",
       "",
       42,
     ]) {

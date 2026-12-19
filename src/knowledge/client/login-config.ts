@@ -15,7 +15,8 @@ import { configHome, type Env, type FileReader } from "./config.js";
 export const DEFAULT_TENANT_CLAIM = "urn:zitadel:iam:user:resourceowner:id";
 export const DEFAULT_LOGIN_SCOPE = "openid offline_access";
 
-const HOST_RE = /^[A-Za-z0-9.-]+(:\d{1,5})?$/;
+/** Labels of letters, digits and `-`, dot-separated (no empty or trailing label), optional port. */
+const HOST_RE = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:\d{1,5})?$/;
 
 /** `host[:port]` as `URL.host` spells it (lowercase, no default port), or null. */
 function normalizeHost(entry: string): string | null {
