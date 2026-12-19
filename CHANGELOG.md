@@ -1,3 +1,13 @@
+# [1.51.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.50.2...v1.51.0) (2026-12-19)
+
+
+### Features
+
+* **knowledge-server:** POST /usage and GET /v1/namespaces ([babaeaa](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/babaeaa06d3b4444b0f37fbfe97ee2867f717501))
+* **knowledge:** client reports usage via POST /usage; assign offers server-listed namespaces ([6daf965](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/6daf9653e7dd910751e9e90a6a8896c95b96b572))
+* **knowledge:** sentinal knowledge namespaces ([eee5624](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/eee5624923d3b0a7265e8c8f54fba36549d68075))
+* **knowledge:** usage/namespace protocol schemas; storage markUsed, reads stop counting ([91c61ed](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/91c61ed65e76ac8ab95e240cec3a7f085fc465bb))
+
 ## [1.50.2](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.50.1...v1.50.2) (2026-12-19)
 
 
