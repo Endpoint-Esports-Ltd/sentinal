@@ -389,13 +389,10 @@ describe.skipIf(SKIP !== null)("knowledge E2E — routing", () => {
     T,
   );
 
-  // FOLLOW-UP "CLI ignores the D10 hard error for project-local server keys"
-  // (master plan, Deferred follow-ups; recorded by the coordinator in Phase
-  // 8): interactive resolution suppresses the `knowledge-config` notice and
-  // nothing else reports it, so `knowledge servers` prints "local (no server
-  // covers this project)" and exits 0 for a project-local file that names
-  // `url` — D10 calls that key a hard error. Flip to it() once fixed.
-  it.failing(
+  // D10: the CLI reports a forbidden project-local key and exits non-zero
+  // (interactive resolution suppresses the notice, so `openKnowledge` reads
+  // the project file itself — fixed after Phase 8 found it).
+  it(
     "`knowledge servers` exits non-zero naming a forbidden project-local key",
     async () => {
       const j = withBadProjectFile();

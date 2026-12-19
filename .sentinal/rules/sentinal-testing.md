@@ -131,9 +131,8 @@ its reason without `SENTINAL_E2E_KNOWLEDGE=1`, Docker, the `pgvector/pgvector:pg
 - **OpenCode 2**: activate the location's plugin (`GET /api/plugin?location…` until `active`)
   before creating the session, or `session.created` is missed. **OpenCode 1** is a bundle smoke
   (`targets/opencode/dist/sentinal.mjs` + mock ctx in a `bun` subprocess), not a real binary.
-- A product bug the E2E finds is escalated and pinned with `it.failing` naming its follow-up
-  (today: "CLI ignores the D10 hard error for project-local server keys",
-  `knowledge-routing.e2e.ts`).
+- A product bug the E2E finds is escalated and pinned with `it.failing` naming its follow-up;
+  flip it to `it()` with the fix (none pinned today).
 
 ## Running a Single Test
 

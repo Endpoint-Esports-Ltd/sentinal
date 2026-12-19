@@ -17,6 +17,9 @@ export function credentialKind(s: ServerConfig): string {
 
 export async function describeResolution(ctx: KnowledgeCtx): Promise<string> {
   if (!ctx.op) return "local (no knowledge server configured)";
+  if (ctx.projectConfigError) {
+    return `local (project config error: ${ctx.projectConfigError})`;
+  }
   let r;
   try {
     r = await ctx.op.resolve(ctx.projectKey);
@@ -47,5 +50,7 @@ export async function runServers(ctx: KnowledgeCtx): Promise<CommandResult> {
     );
   }
   lines.push("", `Project ${ctx.projectKey}: ${await describeResolution(ctx)}`);
-  return { lines, exitCode: 0 };
+  // D10: a forbidden or invalid project-local file is a hard error.
+  // Without a server the file routes nothing, so it is not an error then.
+  return { lines, exitCode: ctx.op && ctx.projectConfigError ? 1 : 0 };
 }

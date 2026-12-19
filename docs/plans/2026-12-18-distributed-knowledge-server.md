@@ -380,14 +380,10 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - **Writable-namespace listing (Phase 6 plan approval).** No endpoint lists the namespaces a caller
   can write to. `knowledge assign`/`push` combine the admin list, the 409 `writableNamespaces`,
   the default namespace and free entry. Add a caller-scoped listing endpoint.
-- **CLI ignores the D10 hard error for project-local server keys (Phase 8 E2E).** Agents and hooks
-  honour D10: a project-local `.sentinal/knowledge.json` that names `url`/`token*`/`login` keeps
-  the project local and raises one `knowledge-config` notification. `sentinal knowledge servers`
-  does not: it prints "local (no server covers this project)" and exits 0. In
-  `src/knowledge/client/resolve.ts`, `notifyOnce()` returns null when interactive, and
-  `describeResolution` (`src/cli/commands/knowledge/servers.ts`) renders that null as "no server".
-  Fix: the CLI should report the config error and exit non-zero. The `it.failing` case in
-  `tests/e2e/knowledge-routing.e2e.ts` covers it.
+- ~~**CLI ignores the D10 hard error for project-local server keys (Phase 8 E2E).**~~ **Fixed**
+  by the coordinator before master verification: `openKnowledge` records
+  `readProjectSelection(...).error` as `projectConfigError`, `describeResolution` names it, and
+  `knowledge servers` exits 1. The E2E case is a normal `it()` again.
 - **OpenCode 2 TDD guard and relative write paths (possible, Phase 8 E2E).** The Phase 8 worker
   saw the V2 TDD guard resolve a relative `path` on a write incorrectly. This is unconfirmed and
   has no repro yet. Reproduce it against `src/opencode/v2/normalize.ts` + `tddGuardLookup` before

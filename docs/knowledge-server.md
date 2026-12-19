@@ -121,7 +121,8 @@ overrides per observation type. `memory_save` takes an explicit `visibility` too
 `{ "server": "<name>" }`, to pick one of _your_ servers; it is honoured only when that server's
 `match` covers the repository. Any `url`, `token`, `tokenEnv`, `tokenFile` or `login` key in it is
 a hard error and the project stays local, so a cloned repository can neither redirect your memory
-nor borrow a credential (see [Limits](#limits) for how the CLI reports it today).
+nor borrow a credential. `sentinal knowledge servers` (and `doctor`) name the offending key, and
+`knowledge servers` exits 1.
 
 ## Routing and discovery
 
@@ -325,9 +326,5 @@ Known gaps, stated plainly; each is a recorded follow-up of the
 - **OIDC providers whose endpoints are on another host than the issuer** (e.g. Google) cannot be
   used with `knowledge login` yet: discovery endpoints off the issuer's host are refused until a
   per-server allow-list exists.
-- **The CLI ignores the D10 hard error for project-local server keys**: with a project-local
-  `.sentinal/knowledge.json` that names `url` (or a token key), hooks and agents correctly keep
-  the project local and raise a notification, but `sentinal knowledge servers` prints "local (no
-  server covers this project)" and exits 0 instead of naming the key (found by the Phase 8 E2E).
 - **OpenCode 1** is covered by a bundle smoke, not by a real OpenCode 1 binary.
 - **Not synced**: TDD cycles, worktrees and session liveness stay local by design.

@@ -83,10 +83,10 @@ replicas poll (`EMBED_POLL_MS`).
 - **Resolution (D10)** — cache → `/v1/locate` (discovery wins over `match`) → only covering /
   only server → unresolved (local + one `knowledge-unresolved` notification per process). The
   resolver memoizes per process; an MCP server and the sidecar are two processes.
-- **Interactive resolution suppresses notices** (`notifyOnce` with `interactive`): the CLI shows
-  a forbidden project-local key as "local (no server covers this project)" — the follow-up "CLI
-  ignores the D10 hard error for project-local server keys" (pinned by an `it.failing` in
-  `tests/e2e/knowledge-routing.e2e.ts`).
+- **Interactive resolution suppresses notices** (`notifyOnce` with `interactive`), so the CLI
+  cannot learn a D10 config error from the resolver. `openKnowledge` reads the project file itself
+  (`readProjectSelection` → `KnowledgeCtx.projectConfigError`); `describeResolution` names it and
+  `knowledge servers` exits 1 (only when a server is configured).
 - **Server config is read at start.** Changing `SENTINAL_KNOWLEDGE_*` needs a sidecar restart; the
   server reloads `tokens.json` every second.
 

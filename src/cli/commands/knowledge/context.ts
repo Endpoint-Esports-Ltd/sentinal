@@ -14,6 +14,7 @@ import { canonicalProjectKey } from "../../../sidecar/project-key.js";
 import {
   configHome,
   loadClientConfig,
+  readProjectSelection,
   type ClientConfig,
   type Env,
   type FileReader,
@@ -46,6 +47,12 @@ export interface KnowledgeCtx {
   op: OperatorApi | null;
   config: ClientConfig;
   projectKey: string;
+  /**
+   * The project's `.sentinal/knowledge.json` is invalid or names a forbidden
+   * key (D10 hard error). The resolver keeps the project local but stays
+   * silent when interactive, so the CLI reports it from here.
+   */
+  projectConfigError?: string;
   /** `$SENTINAL_HOME`. */
   home: string;
   warnings: string[];
@@ -93,6 +100,7 @@ export async function openKnowledge(d: CliDeps): Promise<KnowledgeCtx> {
     op: client.operator(),
     config,
     projectKey,
+    projectConfigError: readProjectSelection(projectKey, readFile).error,
     home,
     warnings,
     async close() {
