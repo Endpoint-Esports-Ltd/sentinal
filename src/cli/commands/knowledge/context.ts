@@ -25,6 +25,7 @@ import {
   type KnowledgeClient,
 } from "../../../knowledge/client/index.js";
 import type { OperatorApi } from "../../../knowledge/client/client-api.js";
+import { oidcFor } from "../../../knowledge/client/login-config.js";
 import { refreshLogins } from "../../../knowledge/client/login-refresh.js";
 
 export interface CliDeps {
@@ -75,6 +76,7 @@ export async function openKnowledge(d: CliDeps): Promise<KnowledgeCtx> {
   const warnings = [...config.errors];
   await refreshLogins({
     names: config.servers.filter((s) => s.login).map((s) => s.name),
+    oidc: (name) => oidcFor({ env: d.env, readFile, homedir }, name),
     home,
     fetch: d.fetch as never,
     now: d.now,

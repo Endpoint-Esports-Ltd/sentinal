@@ -117,6 +117,71 @@ describe("refreshLogins", () => {
     expect(idp.refreshes).toEqual([]);
   });
 
+  describe("re-check against the current oidc config", () => {
+    const OTHER = "https://tokens.example";
+    const ok =
+      (endpointHosts: string[], issuer = OIDC.issuer) =>
+      () =>
+        ({ ok: true, oidc: { ...OIDC, issuer, endpointHosts } }) as const;
+    async function refresh(
+      idp: ReturnType<typeof fakeIdp>,
+      oidc?: Parameters<typeof refreshLogins>[0]["oidc"],
+    ) {
+      const warnings: string[] = [];
+      const r = await refreshLogins({
+        names: ["team"],
+        home,
+        fetch: idp.fetch,
+        now: idp.now,
+        warn: (w) => warnings.push(w),
+        oidc,
+      });
+      return { status: r[0]!.status, warnings };
+    }
+
+    it("should refresh at a listed host and stop once it is removed", async () => {
+      const idp = fakeIdp([], {}, { endpointBase: OTHER });
+      seed(idp.now(), 1000, { tokenEndpoint: `${OTHER}/oauth/token` });
+      expect((await refresh(idp, ok(["tokens.example"]))).status).toBe(
+        "refreshed",
+      );
+      seed(idp.now(), 1000, { tokenEndpoint: `${OTHER}/oauth/token` });
+      const r = await refresh(idp, ok([]));
+      expect(r.status).toBe("failed");
+      expect(r.warnings[0]).toContain("oidc.endpointHosts");
+      expect(idp.refreshes).toEqual(["rt-0"]);
+    });
+
+    it("should refuse when the configured issuer changed since login", async () => {
+      const idp = fakeIdp([]);
+      seed(idp.now(), 1000);
+      const r = await refresh(idp, ok([], "https://other-id.example"));
+      expect(r.status).toBe("failed");
+      expect(r.warnings[0]).toContain("issuer changed");
+      expect(idp.refreshes).toEqual([]);
+    });
+
+    it("should name an invalid oidc config instead of a refused host", async () => {
+      const idp = fakeIdp([]);
+      seed(idp.now(), 1000);
+      const r = await refresh(idp, () => ({
+        ok: false,
+        error:
+          "team: oidc { issuer, clientId } is missing or invalid (oidc.endpointHosts.0: bad)",
+      }));
+      expect(r.status).toBe("failed");
+      expect(r.warnings[0]).toContain("oidc config is invalid");
+      expect(idp.refreshes).toEqual([]);
+    });
+
+    it("should keep login's rule without a lookup: the saved issuer's host only", async () => {
+      const idp = fakeIdp([], {}, { endpointBase: OTHER });
+      seed(idp.now(), 1000, { tokenEndpoint: `${OTHER}/oauth/token` });
+      expect((await refresh(idp)).status).toBe("failed");
+      expect(idp.refreshes).toEqual([]);
+    });
+  });
+
   it("should never throw", async () => {
     const idp = fakeIdp([]);
     seed(idp.now(), 1000);
@@ -138,12 +203,31 @@ describe("refresh through the knowledge client", () => {
     const { MemoryStore } = await import("../../memory/store.js");
     const { MemoryService } = await import("../../memory/service.js");
     const { createKnowledgeClient } = await import("./index.js");
-    const idp = fakeIdp([], {}, { refresh: ["ok"] });
-    seed(idp.now(), 1000);
+    // The token endpoint is on another host, allowed by the config's
+    // oidc.endpointHosts: proves the client passes the oidc lookup through.
+    const idp = fakeIdp(
+      [],
+      {},
+      { refresh: ["ok"], endpointBase: "https://tokens.example" },
+    );
+    seed(idp.now(), 1000, {
+      tokenEndpoint: "https://tokens.example/oauth/token",
+    });
     const store = new MemoryStore(":memory:");
     const logs: string[] = [];
     const config = JSON.stringify({
-      servers: [{ name: "team", url: "https://k.example", login: true }],
+      servers: [
+        {
+          name: "team",
+          url: "https://k.example",
+          login: true,
+          oidc: {
+            issuer: OIDC.issuer,
+            clientId: OIDC.clientId,
+            endpointHosts: ["tokens.example"],
+          },
+        },
+      ],
     });
     const client = createKnowledgeClient({
       store,

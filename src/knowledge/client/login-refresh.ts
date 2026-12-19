@@ -2,8 +2,12 @@
  * Login token refresh (Phase 6, Deviation 8): `login` servers whose access
  * token expires within 5 minutes and that hold a refresh token get a
  * `grant_type=refresh_token` call to the store's token endpoint (recorded at
- * login from the configured issuer's discovery; must be https, http only on
- * loopback). Run by the sidecar's knowledge client on start and each drain
+ * login from the configured issuer's discovery). Before any request the
+ * endpoint is re-checked against the server's CURRENT oidc config
+ * (`endpointAllowed`: https, the issuer's host or `oidc.endpointHosts`), so
+ * removing a host stops refreshes there; a changed issuer or an invalid oidc
+ * config refuses too. Without an `oidc` lookup only the saved issuer's host
+ * is allowed (login's own rule). Run by the sidecar's knowledge client on start and each drain
  * tick, and by every `knowledge` CLI command.
  *
  * Concurrency (sidecar tick vs CLI): the store is re-read just before the
@@ -13,7 +17,7 @@
  * A failure is a warning naming the server only — never a secret, never a
  * throw — and leaves the file to expire naturally.
  */
-import { isAllowedServerUrl } from "../protocol/client-config.js";
+import { endpointAllowed, type oidcFor } from "./login-config.js";
 import {
   readLoginStore,
   storeFromTokens,
@@ -35,6 +39,28 @@ export interface RefreshDeps {
   now?: () => number;
   warn?: (message: string) => void;
   withinMs?: number;
+  /** The server's current oidc config (`oidcFor`), re-checked before each refresh. */
+  oidc?: (name: string) => ReturnType<typeof oidcFor>;
+}
+
+const trimSlash = (s: string) => s.replace(/\/+$/, "");
+
+/** Why the saved token endpoint may not receive the refresh token, or null. */
+function refusal(
+  name: string,
+  store: LoginStore,
+  d: RefreshDeps,
+): string | null {
+  const cfg = d.oidc?.(name);
+  if (cfg && !cfg.ok) return `oidc config is invalid: ${cfg.error}`;
+  if (cfg && trimSlash(cfg.oidc.issuer) !== trimSlash(store.issuer)) {
+    return "the configured issuer changed since login";
+  }
+  const issuer = cfg ? cfg.oidc.issuer : store.issuer;
+  const hosts = cfg ? cfg.oidc.endpointHosts : [];
+  return endpointAllowed(store.tokenEndpoint, issuer, hosts)
+    ? null
+    : "token endpoint is not allowed (https on the issuer's host or in oidc.endpointHosts)";
 }
 
 const same = (a: LoginStore, b: LoginStore | null) =>
@@ -53,12 +79,12 @@ async function refreshOne(
   ) {
     return { status: "skipped" };
   }
-  if (!isAllowedServerUrl(first.tokenEndpoint)) {
-    return { status: "failed", error: "token endpoint is not https" };
-  }
   // Re-read right before the request: another process may have refreshed.
   const before = readLoginStore(d.home, name);
   if (!before || !same(first, before)) return { status: "concurrent" };
+  // Checked on the store the request will use, before anything is sent.
+  const refused = refusal(name, before, d);
+  if (refused) return { status: "failed", error: refused };
   const fetch = d.fetch ?? ((i, init) => globalThis.fetch(i, init));
   let status: number;
   let body: Record<string, unknown> = {};
