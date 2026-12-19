@@ -118,3 +118,23 @@ inference from the HTTP tier **when the roles run on separate nodes**, scales
 each tier independently, and keeps inference stalls off the HTTP tier. A
 multi-node measurement on dedicated hardware is a follow-up (with the search
 SLO carry-over).
+
+## Search cost (search-pruning plan, 2026-12-19)
+
+The keyword half of search is the expensive part on large projects. Three changes keep it
+bounded, and none changes a result:
+
+- **Corpus statistics on write.** BM25's N and average length come from
+  `projects.tsv_rows` / `tsv_len_sum` (schema V3), kept by triggers on `observations`. The
+  UPDATE trigger fires only when a text column changes the tsvector length, so `markUsed` and
+  decay never lock `projects`.
+- **tf once per term.** The rescoring lateral carries `OFFSET 0`, so the planner does not
+  inline it and evaluate the tf subquery twice.
+- **Exact-df MaxScore pruning** from `PRUNE_MIN_ROWS` (default 30k) rows
+  (`storage/pg/search-prune.ts`). One pass counts every term's df; rows are matched on the rare
+  terms only, and the pruned list is kept only when its pass-1 floor is above what any
+  common-only row could score. Otherwise the full keyword half runs again
+  (`sentinal_search_prune_total{result="fallback"}`).
+
+`SEARCH_WORK_MEM_MB` (default 8) is set per search transaction with `set_config(…, true)`;
+never use a session `SET` on pooled connections.

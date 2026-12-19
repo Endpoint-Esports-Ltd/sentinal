@@ -281,6 +281,26 @@ slower. One pass over the rows matching any term, with `count(*) FILTER` per ter
 and returns the same counts. Pre-Mortem 1 did not fire (saving ~70% of the database time at
 100k).
 
+## Eval
+
+Task 6, 2026-12-19, Postgres 17 + pgvector, gte-small q8. nDCG@10 per query set, before
+(`d1d58e5`, the commit before Task 2) and after (Task 5): **identical to four decimals on both
+corpora**, and equal to the Phase 4 record. Paired-bootstrap 95% CI of server − local-sidecar:
+
+| Set | Synthetic server | CI             | Private server | CI             |
+| --- | ---------------- | -------------- | -------------- | -------------- |
+| A   | .540             | [+.007, +.109] | .944           | [−.025, +.023] |
+| B   | .998             | [+.001, +.017] | .724           | [−.092, +.043] |
+| C   | .959             | [−.003, +.008] | .914           | [−.019, +.024] |
+| D   | .325             | [+.014, +.148] | .590           | [−.088, +.053] |
+
+Session recall: synthetic .758, private .884 (unchanged). Gate: every CI's upper bound ≥ 0 —
+**pass** on both. The eval projects are far below `PRUNE_MIN_ROWS`, so pruning does not run
+there; its equivalence is covered by `search-prune.pg.test.ts`. The keyword-only check
+(`SENTINAL_EVAL_COMPONENT=fts`, synthetic) is unchanged as well. Private corpus: aggregate
+numbers only. The process exits 133 after the verdict on both commits (documented in
+`tests/eval/README.md`).
+
 ## Execution Waves
 
 All sequential: every task changes the same search path, and each re-runs the bench.
@@ -329,9 +349,9 @@ All sequential: every task changes the same search path, and each re-runs the be
 - [x] Task 3: Statistics from `projects` + search `work_mem` (Wave 3)
 - [x] Task 4: Single-pass tf rescoring with identical results (Wave 4)
 - [x] Task 5: Exact-df MaxScore pruning for large projects (Wave 5)
-- [ ] Task 6: Eval gate, synthetic + private (Wave 6)
+- [x] Task 6: Eval gate, synthetic + private (Wave 6)
 - [ ] Task 7: Load re-measure (search, write ack, embedding lag) + docs (Wave 7)
-      **Total Tasks:** 7 | **Completed:** 5 | **Remaining:** 2
+      **Total Tasks:** 7 | **Completed:** 6 | **Remaining:** 1
 
 ## Implementation Tasks
 
@@ -572,8 +592,8 @@ All sequential: every task changes the same search path, and each re-runs the be
 
 **Definition of Done:**
 
-- [ ] Synthetic gate passes; private gate passes or is escalated
-- [ ] `## Eval` section filled; `git diff` contains no private query text (scan as in the master plan's merge procedure)
+- [x] Synthetic gate passes; private gate passes or is escalated
+- [x] `## Eval` section filled; `git diff` contains no private query text (scan as in the master plan's merge procedure)
 
 **Verify:**
 
