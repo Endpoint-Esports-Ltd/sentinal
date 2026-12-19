@@ -1,79 +1,97 @@
 /**
- * Freshness helper tests
- *
- * `applyFreshness` is the SINGLE shared formula used by both the hybrid
- * strategy and the FTS-only fallback: recency is ADDED to the base score
- * first, then the sum is MULTIPLIED by the (floored) quality score.
+ * `src/memory/search/freshness.ts` is a thin adapter over the retrieval
+ * core's multiplicative freshness (Phase 10), shared by the hybrid and the
+ * FTS-only paths, plus the positional base score both keyword paths use.
  */
 
 import { describe, it, expect } from "bun:test";
-import { applyFreshness, MAX_RECENCY_BOOST } from "./freshness.js";
-import { SEARCH_CONSTANTS } from "../types.js";
+import { applyFreshness as coreFreshness } from "../../retrieval/freshness.js";
 import type { Observation } from "../types.js";
+import {
+  applyFreshness,
+  keywordBaseScore,
+  LOCAL_FRESHNESS,
+} from "./freshness.js";
 
-const DAY = 24 * 60 * 60 * 1000;
+const DAY = 86_400_000;
+const NOW = 1_800_000_000_000;
 
 function obs(overrides: Partial<Observation> = {}): Observation {
-  const now = Date.now();
   return {
     id: 1,
     sessionId: "s",
     projectPath: "/p",
-    timestamp: now,
-    type: "discovery",
+    timestamp: NOW - DAY,
+    type: "decision",
     title: "t",
     content: "c",
     filePaths: [],
     tags: [],
     metadata: {},
-    qualityScore: 1.0,
+    qualityScore: 1,
     ...overrides,
-  } as Observation;
+  };
 }
 
-describe("applyFreshness", () => {
-  it("adds recency boost first, then multiplies by quality (order matters)", () => {
-    const now = Date.now();
-    // Fresh (age ~0) → recency factor ~1 → boost ~MAX_RECENCY_BOOST.
-    const o = obs({ timestamp: now, qualityScore: 0.5 });
-    const base = 1.0;
-    // Expected: (base + ~MAX_RECENCY_BOOST) * 0.5, NOT base*0.5 + boost.
-    const expected = (base + MAX_RECENCY_BOOST) * 0.5;
-    expect(applyFreshness(base, o, now)).toBeCloseTo(expected, 5);
+describe("applyFreshness (adapter over the core)", () => {
+  it("equals the core formula with the local profile", () => {
+    const o = obs({
+      qualityScore: 0.6,
+      useCount: 3,
+      lastUsedAt: NOW - 2 * DAY,
+    });
+    expect(applyFreshness(0.03, o, NOW)).toBe(
+      coreFreshness(0.03, o, NOW, LOCAL_FRESHNESS),
+    );
   });
 
-  it("applies no recency boost once age exceeds the recency window", () => {
-    const now = Date.now();
-    const old = now - (SEARCH_CONSTANTS.RECENCY_WINDOW_MS + DAY);
-    const o = obs({ timestamp: old, qualityScore: 1.0 });
-    // No boost → base * quality = base.
-    expect(applyFreshness(1.0, o, now)).toBeCloseTo(1.0, 5);
+  it("is a tie-breaker: age and use never reorder adjacent keyword ranks", () => {
+    // rank 0, a year old, never used vs rank 1, brand new, used 100 times
+    const oldTop = applyFreshness(
+      keywordBaseScore(0),
+      obs({ timestamp: NOW - 365 * DAY }),
+      NOW,
+    );
+    const newSecond = applyFreshness(
+      keywordBaseScore(1),
+      obs({ timestamp: NOW, useCount: 100, lastUsedAt: NOW }),
+      NOW,
+    );
+    expect(oldTop).toBeGreaterThan(newSecond);
+    // …but exact ties go to the fresher row
+    expect(applyFreshness(0.02, obs({ timestamp: NOW }), NOW)).toBeGreaterThan(
+      applyFreshness(0.02, obs({ timestamp: NOW - 60 * DAY }), NOW),
+    );
   });
 
-  it("floors the quality multiplier at 0.1", () => {
-    const now = Date.now();
-    const old = now - (SEARCH_CONSTANTS.RECENCY_WINDOW_MS + DAY); // no boost
-    const o = obs({ timestamp: old, qualityScore: 0.0 });
-    expect(applyFreshness(1.0, o, now)).toBeCloseTo(0.1, 5);
-  });
-
-  it("defaults missing qualityScore to 1.0", () => {
-    const now = Date.now();
-    const old = now - (SEARCH_CONSTANTS.RECENCY_WINDOW_MS + DAY);
-    const o = obs({ timestamp: old });
-    delete (o as { qualityScore?: number }).qualityScore;
-    expect(applyFreshness(2.0, o, now)).toBeCloseTo(2.0, 5);
+  it("is multiplicative: a zero base stays zero", () => {
+    expect(applyFreshness(0, obs(), NOW)).toBe(0);
   });
 
   it("ranks a fresher, higher-quality observation above a stale one at equal base", () => {
-    const now = Date.now();
-    const fresh = obs({ timestamp: now, qualityScore: 1.0 });
-    const stale = obs({
-      timestamp: now - (SEARCH_CONSTANTS.RECENCY_WINDOW_MS + DAY),
-      qualityScore: 0.2,
-    });
-    expect(applyFreshness(1.0, fresh, now)).toBeGreaterThan(
-      applyFreshness(1.0, stale, now),
+    const fresh = applyFreshness(0.02, obs(), NOW);
+    const stale = applyFreshness(
+      0.02,
+      obs({ timestamp: NOW - 300 * DAY, qualityScore: 0.3 }),
+      NOW,
     );
+    expect(fresh).toBeGreaterThan(stale);
+  });
+
+  it("demotes invalidated and superseded observations", () => {
+    const ok = applyFreshness(0.02, obs(), NOW);
+    expect(applyFreshness(0.02, obs({ supersededBy: 9 }), NOW)).toBeLessThan(
+      ok,
+    );
+    expect(
+      applyFreshness(0.02, obs({ invalidatedAt: NOW - 1 }), NOW),
+    ).toBeLessThan(ok);
+  });
+});
+
+describe("keywordBaseScore", () => {
+  it("is the RRF score of a single keyword list (k = 60)", () => {
+    expect(keywordBaseScore(0)).toBeCloseTo(1 / 61, 10);
+    expect(keywordBaseScore(9)).toBeCloseTo(1 / 70, 10);
   });
 });

@@ -46,6 +46,7 @@ src/                       # Shared TypeScript (consumed by BOTH targets)
 ├── tdd/                   # TDD cycle state + MCP tools
 ├── utils/                 # hook-output, file-length, tdd, git, shell
 ├── opencode/              # OpenCode helpers; engine/ (host-neutral, both plugins), v2/ (OpenCode 2 adapter)
+├── knowledge/             # Knowledge server: protocol/, auth/, server/ (Postgres), client/ (sidecar)
 ├── orca/                  # Orca CLI adapter, dispatch engine, orca_* MCP tools
 └── worktree/              # Git worktree management (create/adopt/ownership) + MCP tools
 
@@ -54,6 +55,7 @@ targets/                   # Target-specific wrappers (SHIPPED TO USERS — see 
 └── opencode/              # V1 + V2 plugin adapters, rules, commands, opencode.json
 
 templates/                 # Command templates with {{placeholders}} — generated into targets/
+deploy/                    # Knowledge server image, compose stack, Helm chart (ops guide)
 scripts/                   # generate-commands.js, install.sh, release-build.mjs, embed-assets.mjs
 docs/plans/                # /spec workflow plan files (YYYY-MM-DD-<slug>.md)
 bin/sentinal.sh            # CLI shim
@@ -97,6 +99,16 @@ bin/sentinal.sh            # CLI shim
 - **OpenCode 1 and 2** — one engine (`src/opencode/engine/`), two adapters, two bundles
   (`plugins/sentinal.mjs` for V1, `plugins/sentinal/` for V2, both always installed). OpenCode 2 is
   primary, 1 deprecated. See `sentinal-opencode-v2.md`.
+- **Knowledge server (optional shared memory)** — `src/knowledge/`: a Postgres-backed server
+  (`sentinal knowledge-server …`) and a client that lives only in the sidecar. With a server
+  configured, a project's memory/specs/notifications are keyed by a **portable project id**
+  (`src/project/portable-id.ts`, from the git remote) instead of the local path; without one,
+  local mode is byte-identical. Local client tables: migrations **V17** (`observations.uid` /
+  `remote_id` / `visibility`, `outbox`, `knowledge_sync_state`, `knowledge_cache`,
+  `remote_observations`, `knowledge_handles`) and **V18** (`knowledge_outbox_binding`,
+  `knowledge_dead_letter`, `knowledge_spec_sync`, `knowledge_notification_mirror`). Deployment in
+  `deploy/`. See `sentinal-knowledge-server.md`, `docs/knowledge-server.md`,
+  `docs/knowledge-server-operations.md`.
 - **Sidecar pattern** — `src/sidecar/server.ts` runs a long-lived HTTP server (Unix socket preferred). Hooks, the MCP server, and the OpenCode plugin all connect via `SidecarClient` to avoid per-invocation SQLite cold starts. See `sentinal-sidecar.md`.
 - **Hook I/O protocol** — Claude Code hooks read JSON from stdin, write JSON to stdout. Exit code 2 with stderr = block. See `sentinal-hooks-development.md`.
 - **MCP server** — single `sentinal` server exposing 28 tools across 6 domains (memory, spec, tdd, worktree, analysis, project). See `sentinal-mcp-servers.md`.

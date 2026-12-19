@@ -1,0 +1,33 @@
+# Load balancer for the knowledge server's api replicas.
+# KNOWLEDGE_SITE_ADDRESS is ":8080" (plain HTTP, published on loopback by
+# default) or, with compose.tls.yaml, a domain name — Caddy then obtains and
+# renews a certificate automatically (or set `tls internal` for a lab).
+{
+	admin off
+}
+
+{$KNOWLEDGE_SITE_ADDRESS::8080} {
+	# /metrics stays inside the stack (the servers default to METRICS=loopback).
+	@blocked path /metrics /metrics/*
+	respond @blocked 404
+
+	reverse_proxy {
+		# Every replica of the `api` service, re-resolved from Docker DNS.
+		dynamic a {
+			name api
+			port 7433
+			refresh 5s
+		}
+		lb_policy round_robin
+		lb_try_duration 5s
+		fail_duration 10s
+		# Bodies above 2 MiB are refused by the server's listener anyway.
+		request_buffers 2MiB
+	}
+
+	encode gzip
+	log {
+		output stdout
+		format json
+	}
+}

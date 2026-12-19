@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "subjects": {
+    "000000000000000001": {
+      "tenant": "000000000000000000",
+      "scopes": ["knowledge:read", "knowledge:write"],
+      "namespaces": ["endpoint"]
+    },
+    "000000000000000002": {
+      "tenant": "000000000000000000",
+      "scopes": ["knowledge:read"],
+      "namespaces": ["hcd"]
+    }
+  }
+}

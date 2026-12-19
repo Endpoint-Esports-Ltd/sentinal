@@ -24,14 +24,14 @@ All Sentinal MCP servers use the `mcp__plugin_sentinal_` prefix. Tools are avail
 | 2    | `memory_timeline` | Get chronological context around an anchor ID |
 | 3    | `memory_get`      | Fetch full details for specific IDs only      |
 
-| Tool              | Key Params                                               |
-| ----------------- | -------------------------------------------------------- |
-| `memory_search`   | `query` (required), `project`, `type`, `limit`           |
-| `memory_timeline` | `anchor` (ID, required), `depth`, `project`              |
-| `memory_get`      | `ids` (array, required)                                  |
-| `memory_save`     | `title`, `content`, `type` (required), `project`, `tags` |
-| `memory_stats`    | (none)                                                   |
-| `memory_share`    | `ids`, `project`                                         |
+| Tool              | Key Params                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| `memory_search`   | `query` (required), `project`, `scope`, `type`, `limit`, `author`                             |
+| `memory_timeline` | `anchor` (ID, required), `depth`, `project`, `author`                                         |
+| `memory_get`      | `ids` (array, required)                                                                       |
+| `memory_save`     | `title`, `content`, `type` (required), `project`, `tags`, `filePaths`, `shared`, `visibility` |
+| `memory_stats`    | (none)                                                                                        |
+| `memory_share`    | `ids`, `project`                                                                              |
 
 **Observation types:** `decision`, `discovery`, `error`, `fix`, `pattern`.
 
@@ -40,7 +40,16 @@ memory_search(query="authentication flow", project="/path/to/repo", limit=5)
 memory_timeline(anchor=22865, depth=3)
 memory_get(ids=[22865, 22866])
 memory_save(title="Short title", content="Important finding", type="discovery", project="/path/to/repo")
+memory_save(title="Draft idea", content="Not ready for the team", type="discovery", visibility="private")
+memory_search(query="retry policy", author="alice")
 ```
+
+**Knowledge server (when configured).** For a project routed to a team knowledge server the same
+tools read and write the server. `visibility` is `team` (default for decisions, discoveries and
+patterns) or `private` (only you; auto-captured errors and fixes are private); `author` filters
+`memory_search` / `memory_timeline` to one author (local observations have no author);
+`memory_share` also promotes a private server observation to team and marks it shared. A project
+with no server stays local and nothing above changes.
 
 ---
 

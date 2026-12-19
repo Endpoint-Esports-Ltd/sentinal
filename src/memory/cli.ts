@@ -11,6 +11,7 @@
  *   sentinal memory export --format json
  *   sentinal memory stats
  *   sentinal memory prune --older-than 90d
+ *   sentinal memory reembed [--status]
  *
  * Run directly: bun src/memory/cli.ts <command> [options]
  */
@@ -19,6 +20,8 @@ import { MemoryStore } from "./store.js";
 import { MemoryService } from "./service.js";
 import { OBSERVATION_TYPES } from "./types.js";
 import { runMemorySetup } from "./setup.js";
+import { runReembedCommand } from "./cli-reembed.js";
+import { loadCustomSqlite } from "./vector-store.js";
 import type { MemorySetupOptions } from "./setup.js";
 import {
   runSearch,
@@ -91,6 +94,11 @@ export async function runSetupCommand(
   return result.report;
 }
 
+/** `memory setup --force` skips the v3 failure back-off. */
+export function setupOptionsFromArgs(args: ParsedArgs): MemorySetupOptions {
+  return { forceV3: args.flags.force === "true" };
+}
+
 // ─── Help ────────────────────────────────────────────────────────────────────
 
 function showHelp(): string {
@@ -111,7 +119,10 @@ Commands:
   decay              Decay quality scores by age (--dry-run to preview)
   maintain <action>  Run decay|prune|stats (prune needs --apply to delete)
   repair             Check integrity and rebuild FTS index
-  setup              Install native deps for vector search (~/.sentinal/deps)
+  setup              Install native deps for vector search (~/.sentinal/deps;
+                     --force retries a backed-off v3 install now)
+  reembed            Embed observations missing current-model vectors
+                     (resumable; --status shows vector coverage)
 
 Options:
   --project <path>   Filter by project path
@@ -127,7 +138,8 @@ Options:
   --tags <a,b,c>     Comma-separated tags (update)
   --files <a,b,c>    Comma-separated file paths (update)
   --dry-run          Preview without writing (decay/maintain)
-  --apply            Actually delete (maintain prune)`;
+  --apply            Actually delete (maintain prune)
+  --status           Show vector coverage only (reembed)`;
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -140,7 +152,11 @@ export async function runCli(argv: string[]): Promise<string> {
   // Database instance exists in the process.
   switch (args.command) {
     case "setup":
-      return await runSetupCommand();
+      return await runSetupCommand(setupOptionsFromArgs(args));
+    case "reembed":
+      // vector search needs Homebrew SQLite on macOS, set before any open
+      loadCustomSqlite();
+      return await runReembedCommand(args);
     case "help":
     case "--help":
     case "-h":

@@ -76,6 +76,25 @@ The handler list is built per request so `spyOn(module, …)` stubs still interc
 - Never normalize `/project-context` or `/config/compaction` — they take **disk** paths.
 - ⛔ Never resolve a blank value: `resolveProjectIdentity("")` uses the sidecar's own cwd.
 
+## Knowledge client (shared memory)
+
+`src/sidecar/knowledge-context.ts` attaches one `KnowledgeClient` per `SidecarContext` (a WeakMap,
+so `SidecarContext` keeps its shape). Without a configured server it attaches nothing and does no
+I/O. Details: `sentinal-knowledge-server.md`.
+
+- **Routes that go remote** for a routed project (`knowledgeFor(ctx, project)` → route, else
+  `null` = the unchanged local path): `POST /observation` (`memory-routes.ts`, write-through +
+  outbox), `GET /context` (session restore), `/memory/search|timeline|get|update|delete`,
+  `/spec/sync` (`spec-routes.ts`). Hooks and both OpenCode adapters need no change.
+- **`POST /session` mirrors notifications** (`session-routes.ts`, `SESSION_MIRROR_MS = 1500`): the
+  project's server notifications are copied into the local table before the route answers, so the
+  session-start digest shows them; a mirror that misses the bound finishes in the background and
+  surfaces next session.
+- **Flushes**: session end ≤ 3 s in the background (`flushOnSessionEnd`), shutdown ≤ 5 s before the
+  store closes (`flushBeforeStop`, called on SIGTERM); what remains stays in the outbox.
+- **Env is read at start**: a changed `SENTINAL_KNOWLEDGE_*` needs `sentinal sidecar stop` (it
+  restarts on next use). The resolver memoizes per process.
+
 ## SidecarClient Usage
 
 ```ts

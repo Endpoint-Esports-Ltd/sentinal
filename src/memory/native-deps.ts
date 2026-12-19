@@ -1,7 +1,8 @@
 /**
  * Native Dependency Resolution
  *
- * `@xenova/transformers` and `sqlite-vec` cannot live inside `bun --compile`
+ * `@xenova/transformers`, `@huggingface/transformers` (v3, `<deps>/hf3`) and
+ * `sqlite-vec` cannot live inside `bun --compile`
  * binaries (native .node/.dylib artifacts resolve from node_modules, which
  * does not exist inside a standalone executable). Both are therefore marked
  * external at build time, and this module resolves them at runtime:
@@ -18,6 +19,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { platform, arch } from "node:os";
 import { getSentinalHome } from "./db-path.js";
+import type { TransformersV3Module } from "../retrieval/types.js";
+
+export type { TransformersV3Module };
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -72,6 +76,8 @@ export interface ResolveOptions {
 export interface NativeDepsStatus {
   transformers: boolean;
   sqliteVec: boolean;
+  /** `@huggingface/transformers` v3 — present only when requested (`includeV3`). */
+  transformersV3?: boolean;
   /** Remediation command when anything is missing, null when all available. */
   hint: string | null;
   /** Captured resolution errors (empty when everything resolved). */
@@ -190,21 +196,107 @@ export async function resolveSqliteVecPath(
   return null;
 }
 
+// ─── @huggingface/transformers v3 (retrieval core) ────────────────────────────
+
+/**
+ * v3 is provisioned in its OWN directory: its onnxruntime-node (1.21) and
+ * v2's (1.14) would both claim `<deps>/bin/napi-v3/…/onnxruntime_binding.node`.
+ */
+export const HF3_DIR_NAME = "hf3";
+
+/** Self-contained v3 bundle, relative to the deps dir. */
+export const HF3_BUNDLE_REL_PATH = join(
+  HF3_DIR_NAME,
+  "bundle",
+  "transformers.bundle.mjs",
+);
+
+function asV3Module(mod: unknown): TransformersV3Module | null {
+  const m = mod as Partial<TransformersV3Module> | null;
+  return m && typeof m.pipeline === "function" && m.env
+    ? (m as TransformersV3Module)
+    : null;
+}
+
+/**
+ * Resolve `@huggingface/transformers` v3: bare import (running from source),
+ * then the self-contained bundle built by `sentinal memory setup`. No
+ * node_modules / createRequire fallbacks: the 2026-12-18 spike showed a
+ * compiled binary cannot resolve an external file's own bare imports.
+ * Returns null when unavailable. This is the loader the retrieval core's
+ * embedder is given (it never imports transformers itself).
+ */
+export async function resolveTransformersV3(
+  opts: ResolveOptions = {},
+): Promise<TransformersV3Module | null> {
+  const importer = opts.importer ?? defaultImporter;
+  const depsDir = opts.depsDir ?? getDepsDir();
+  const errors = opts.errors;
+
+  const attempt = async (label: string, spec: string) => {
+    const mod = asV3Module(await importer(spec));
+    if (!mod) errors?.push(`${label}: module has no pipeline()`);
+    return mod;
+  };
+
+  try {
+    const mod = await attempt(
+      "transformers v3 bare import",
+      "@huggingface/transformers",
+    );
+    if (mod) return mod;
+  } catch (e) {
+    errors?.push(`transformers v3 bare import: ${(e as Error).message}`);
+  }
+
+  const bundlePath = join(depsDir, HF3_BUNDLE_REL_PATH);
+  if (!existsSync(bundlePath)) {
+    errors?.push(`transformers v3 bundle: ${bundlePath} not found`);
+    return null;
+  }
+  try {
+    return await attempt(
+      "transformers v3 bundle",
+      pathToFileURL(bundlePath).href,
+    );
+  } catch (e) {
+    errors?.push(`transformers v3 bundle import: ${(e as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * The default v3 loader, exported under the name an embedder Worker expects
+ * (`loaderModule` = this file's URL — see src/retrieval/embedder-worker.ts).
+ */
+export function loadTransformers(): Promise<TransformersV3Module | null> {
+  return resolveTransformersV3();
+}
+
+export interface StatusOptions extends ResolveOptions {
+  /** Also resolve v3 (reported as `transformersV3`; never affects `hint`). */
+  includeV3?: boolean;
+}
+
 /** Availability report with remediation hint. */
 export async function nativeDepsStatus(
-  opts: ResolveOptions = {},
+  opts: StatusOptions = {},
 ): Promise<NativeDepsStatus> {
   const errors: string[] = [];
   const optsWithErrors = { ...opts, errors };
-  const [transformers, sqliteVecPath] = await Promise.all([
+  const [transformers, sqliteVecPath, v3] = await Promise.all([
     resolveTransformers(optsWithErrors),
     resolveSqliteVecPath(optsWithErrors),
+    opts.includeV3 ? resolveTransformersV3(optsWithErrors) : undefined,
   ]);
   const transformersOk = transformers !== null;
   const sqliteVecOk = sqliteVecPath !== null;
   return {
     transformers: transformersOk,
     sqliteVec: sqliteVecOk,
+    ...(opts.includeV3 ? { transformersV3: v3 != null } : {}),
+    // `hint` still keys on v2 for existing callers; v3 is reported via
+    // `transformersV3` (setup requires it since Phase 10).
     hint: transformersOk && sqliteVecOk ? null : SETUP_HINT,
     errors,
   };

@@ -26,6 +26,8 @@ import type {
 } from "./types.js";
 import type { ObservationType } from "./types.js";
 import { sanitizeObservationFields } from "./sanitize.js";
+import { enrichAfterInsert } from "./observation-enrich.js";
+import { UsageRecorder } from "./service-usage.js";
 import {
   addObservationDeduped,
   type DedupedObservationResult,
@@ -53,6 +55,7 @@ export class MemoryService {
   private store: MemoryStore;
   private vectorStore: VectorStore | null;
   private orchestrator: SearchOrchestrator | null;
+  private usage = new UsageRecorder((ids, at) => this.store.recordUse(ids, at));
 
   constructor(storeOrOptions?: MemoryStore | MemoryServiceOptions) {
     if (!storeOrOptions || storeOrOptions instanceof MemoryStore) {
@@ -96,21 +99,13 @@ export class MemoryService {
         : obs;
 
     const inserted = this.store.insertObservation(cleanObs);
+    enrichAfterInsert(this.store, inserted);
 
     // Auto-index vectors in background (non-blocking)
     if (this.vectorStore?.isAvailable()) {
-      this.vectorStore
-        .indexObservation(
-          inserted.id,
-          inserted.title,
-          inserted.content,
-          inserted.tags,
-          inserted.projectPath,
-          inserted.timestamp,
-        )
-        .catch(() => {
-          /* Vector indexing failure is non-fatal */
-        });
+      this.vectorStore.indexObservation(inserted).catch(() => {
+        /* Vector indexing failure is non-fatal */
+      });
     }
 
     return inserted;
@@ -195,18 +190,9 @@ export class MemoryService {
     // Re-index the vector: remove the stale embedding, then add the new one.
     if (this.vectorStore?.isAvailable()) {
       this.vectorStore.removeObservation(id);
-      this.vectorStore
-        .indexObservation(
-          updated.id,
-          updated.title,
-          updated.content,
-          updated.tags,
-          updated.projectPath,
-          updated.timestamp,
-        )
-        .catch(() => {
-          /* Vector re-indexing failure is non-fatal */
-        });
+      this.vectorStore.indexObservation(updated).catch(() => {
+        /* Vector re-indexing failure is non-fatal */
+      });
     }
 
     return updated;
@@ -340,7 +326,24 @@ export class MemoryService {
     return this.store.prune(olderThanMs);
   }
 
+  // ─── Usage (Phase 10) ─────────────────────────────────────────────────
+
+  /** Record that these observations were returned to a caller (batched). */
+  recordUse(ids: readonly number[]): void {
+    this.usage.record(ids);
+  }
+
+  /** Write pending usage now. */
+  flushUsage(): void {
+    this.usage.flush();
+  }
+
+  pendingUsage(): number {
+    return this.usage.pending();
+  }
+
   close(): void {
+    this.usage.flush();
     this.store.close();
   }
 

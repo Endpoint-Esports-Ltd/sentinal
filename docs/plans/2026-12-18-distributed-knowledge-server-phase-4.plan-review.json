@@ -1,0 +1,84 @@
+{
+  "review_summary": "The plan covers every binding carry-over (freshness tie-breaker, fusionWeights, Postgres eval parity, split-role p99 gate, tokensFileState readiness, Zitadel check plus the resolveGrants fallback, private purge, commit LSN) and the D9/D11 scope, with sound file ownership. The main risks are in the V2 schema and the new privileged paths. Uniqueness keys that leave out the tenant would create cross-tenant oracles. The purge RLS exception is broader than it needs to be. Alias creation can bypass the D9 squatting block. V2 omits the app-role GRANTs. The LSN is captured before commit. Cache invalidation and authorization ordering are not specified.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "risk_quality",
+      "title": "V2 uniqueness keys are not tenant-qualified (cross-tenant existence oracle / DoS)",
+      "description": "Task 2 declares `project_aliases (tenant, alias_id PK, …)`, `specs (tenant, project, slug PK, …)`, `spec_events (… uid unique …)` and `notifications (… uid unique …)`. If the PK or unique constraint is on `slug`, `alias_id` or `uid` alone, a tenant's INSERT … ON CONFLICT collides with another tenant's row, which RLS hides. That yields a unique violation, or an ON CONFLICT DO UPDATE against an invisible row (an RLS error). Either way it is an existence oracle across tenants, and a client could pre-claim another tenant's UUIDv7 uids or spec slugs. Phase 2 keys observations by `(tenant_id, uid)` for exactly this reason. RLS is tenant-only, so the same applies across projects inside a tenant: an alias_id or spec slug keyed without project_id collides between namespaces.",
+      "suggested_fix": "In Task 2, spell out the keys: `project_aliases PRIMARY KEY (tenant_id, alias_id)`, `specs PRIMARY KEY (tenant_id, project_id, slug)`, `spec_events UNIQUE (tenant_id, uid)`, `notifications UNIQUE (tenant_id, uid)`, `notification_reads PRIMARY KEY (tenant_id, notification_id, subject)`. Add a contract/PG test: the same uid, slug or alias in two tenants (and two projects) succeeds independently, and the error never reveals the other row."
+    },
+    {
+      "severity": "must_fix",
+      "category": "task_completeness",
+      "title": "Migration V2 omits GRANTs for the app role on new tables and sequences",
+      "description": "V1 (`schema.ts:202-206`) explicitly GRANTs SELECT/INSERT/UPDATE/DELETE on each table and USAGE on `observations_id_seq` to the non-owner app role. Task 2 lists the new tables and policies but no GRANTs. Without them, every Phase 4 storage call fails with permission denied on Postgres, while the in-memory contract suite still passes. The `audit_log` table also needs a tamper policy.",
+      "suggested_fix": "In Task 2, add GRANTs on namespace_rules, project_aliases, specs, spec_events, notifications and notification_reads, plus USAGE on any new identity sequences. Grant `audit_log` INSERT and SELECT only, with no UPDATE or DELETE, so the audit trail is append-only for the app role. Add a DoD line: the app role can CRUD every new table, and an UPDATE or DELETE on audit_log is refused."
+    },
+    {
+      "severity": "must_fix",
+      "category": "risk_quality",
+      "title": "Purge RLS exception is broader than D11 needs",
+      "description": "Task 2 adds a `purge` SELECT/DELETE exception on observations '(+ vectors/entities cascade)'. Two problems. (1) The exception is keyed only on `sentinal.role='purge'`. Inside that transaction it makes every private row of every author visible, and it allows deleting team rows through the purge path too. D11 limits admins to deleting private content. (2) `observation_vectors` and `observation_entities` already reference observations `ON DELETE CASCADE` (`schema.ts:124,137,147`). Postgres runs referential cascades without applying RLS, so relaxing those tables' SELECT policy is unnecessary. It would also expose private embeddings and entity values, which can be partly inverted to recover content, to any query that runs under the purge role.",
+      "suggested_fix": "Make the policy predicate `current_setting('sentinal.role', true) = 'purge' AND visibility = 'private'` on observations SELECT and DELETE only. Do not add the exception on vectors or entities; rely on the FK cascade, and add a PG test proving cascaded vector and entity rows disappear. Keep purge SQL to `DELETE … WHERE visibility='private' AND … RETURNING id`, and extend the grep guard so `purge.ts` contains no `SELECT` of title, content or metadata columns. The purge must also bump the project generation, which invalidates the result cache."
+    },
+    {
+      "severity": "must_fix",
+      "category": "risk_quality",
+      "title": "Alias creation can bypass D9's squatting block and hijack another namespace's project id",
+      "description": "Task 5 adds `PUT /v1/admin/aliases` but does not say whose admin right it requires. Task 3 refuses an alias only when the alias id 'has an assignment/data'. An admin of namespace A could therefore alias a not-yet-written project id, for example one an admin of B has reserved by rule. That alias id is then resolved to A's canonical project on every route. Writes from B's users land in A, and the D9 step-2 block never runs because alias resolution happens first. Chained aliases are also unaddressed: an alias whose canonical is itself an alias, or whose canonical is unassigned.",
+      "suggested_fix": "Require `admin` on the canonical project's namespace. Refuse an alias id that matches any namespace rule (explicit id or a verified origin) unless the caller is also admin of that namespace. Refuse a canonical that is itself an alias, and a canonical that is unassigned. Resolve exactly one hop. Add negative tests to `admin-namespaces.test.ts` and `isolation.test.ts`: alias onto a rule-reserved id → 404/409 without naming the namespace; alias chain refused; alias by a non-admin of the canonical's namespace → 404."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Commit LSN captured before commit breaks read-your-writes",
+      "description": "Task 9 returns `lsn` from writes and the Assumptions rely on `pg_current_wal_lsn()`. If it is called inside the write's `sql.begin` (where all storage calls run), it returns a position before the transaction's commit record. A standby could pass the `x-sentinal-min-lsn` gate before the write is visible, which defeats the contract. The plan also never says how the gate is satisfied on the primary.",
+      "suggested_fix": "Specify that the LSN is read after commit on the same connection (or as `pg_current_wal_insert_lsn()` immediately after `sql.begin` resolves). State that on the primary (`pg_is_in_recovery() = false`) the gate is a no-op, and that on a standby it compares against `pg_last_wal_replay_lsn()`. Add a PG test: the returned LSN is ≥ the WAL position observed after commit."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Result-cache correctness: authorize before lookup, and list every generation-bumping mutation",
+      "description": "Task 8 keys the cache on (tenant, subject, project, generation, …). Two things are left unspecified. (a) The lookup must happen only after `resolveProject` and `authorize`; otherwise a revoked or narrowed token, or a project moved to a namespace the caller can no longer read, can still be served cached results until the TTL expires. (b) It is not stated which mutations bump the generation. Promote/demote (visibility), the share flag, purge, prune/decay, team dedupe `authors` updates, alias add and spec writes all change results; Task 4 bumps only on spec change.",
+      "suggested_fix": "Add to Task 8 Key Decisions: 'cache lookup happens after resolveProject + authorize, never before'. List the mutations that bump `projects.generation`: observation write, dedupe update, share, promote (manual and auto), decay, prune, purge, alias add on the canonical, and move. Add DoD tests: after a promote, another subject's search misses the cache; after a scope revocation the request is 404 even with a warm cache."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Eval parity gate is weaker than the carry-over and the categories are ambiguous",
+      "description": "The carry-over is 'server >= local-sidecar on every category'. Task 8's DoD is 'server ≥ local-sidecar on A/B/C/D (CI hi ≥ 0)'. A CI upper bound ≥ 0 is a non-inferiority criterion: it accepts a server that scores worse whenever the interval is wide. It also gates per set, while the pre-mortem talks about per-category recall (e.g. `sessions` 0.717). It is unclear whether 'category' means set A–D or the per-query categories inside them.",
+      "suggested_fix": "Define the gate explicitly in Task 8. Per category as reported by the eval harness (list them), require the point estimate of the server metric (nDCG@10 and recall@10) to be ≥ local-sidecar, and report the bootstrap CI alongside. If a CI-based criterion is kept, justify it and get approval as a Deviation. Record the full table in the plan."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Mark-read and namespace notifications: id oracle across namespaces",
+      "description": "RLS on notifications is tenant-only. `POST /v1/notifications/read {ids}` takes arbitrary ids with no project context. If the storage inserts `notification_reads` for any id in the tenant, or reports how many ids were marked, a caller can probe for notification ids in namespaces they cannot read. Task 4's DoD covers only per-subject isolation.",
+      "suggested_fix": "In Task 6, filter ids to notifications whose namespace (or project's namespace) the caller can read before inserting. Return an identical response, e.g. 204 or `{marked: n}` counting only readable ids, whether a foreign id exists or not. Add the case to `isolation.test.ts`."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Auto-promotion at use time depends on markUsed being author-only and inside the author's RLS scope",
+      "description": "Deviation 1 relies on 'only the author can raise use_count of a private row'. That holds for RLS-scoped reads. However, the embed queue's `withEmbedScope` relaxes private visibility, as might the canary or maintenance paths. Any of them could reach `markUsed` and promote a private row with no author action. Promotion also changes visibility, so it must audit-log and bump the generation. D11 says 'author's own use_count', and the Deviation needs user approval.",
+      "suggested_fix": "In Task 7, state that the promotion check runs only in the author-scoped `getObservations(markUsed)` path and that it checks `author = principal.subject`. Grep-guard that embed, purge and canary modules never call markUsed. Add a test: the embed queue processing a private row over the threshold does not promote it. Surface Deviation 1 for explicit approval."
+    },
+    {
+      "severity": "suggestion",
+      "category": "risk_quality",
+      "title": "Rate limiting keyed on authenticated principal leaves auth failures unthrottled",
+      "description": "Task 9's bucket is keyed on `tenant|subject`, which exists only after authentication succeeds. Failed bearer attempts (token guessing, introspection-amplified calls to Zitadel) are unlimited.",
+      "suggested_fix": "Add a per-remote-address bucket for 401 responses and for introspection calls, documented in HA.md as per-replica."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "Unauthenticated /metrics exposure",
+      "description": "Task 10 makes `/metrics` public, with `METRICS=off` to disable it. Labels exclude tenant, project and subject. Even so, route-level counts, embedding lag and the tokens-file state reveal operational information on an internet-facing listener.",
+      "suggested_fix": "Default `/metrics` to loopback-only or a separate `METRICS_ADDR`, or require a bearer when AUTH is not `none`. Document this in HA.md."
+    }
+  ]
+}

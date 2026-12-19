@@ -1,0 +1,87 @@
+{
+  "review_summary": "Iteration 3 fixes all 12 earlier findings. The server CLI moved to Phases 2 and 4, Phase 7 is now Wave 4, the docs are split, the Bun.SQL spike and RLS were added, the trust rule and project-local config hardening are in, flush fails loudly, V17 adds only nullable columns, and Phase 7 extras are optional. What is left: stale Wave-1 wording from the restructure, Phase 2's auth dependency written two ways, a package.json ownership leak in Phase 3, a hidden Wave-2 dependency on how the transformers module is loaded, a session-context ETag that ignores the query, and assign-on-first-write squatting plus write-path existence leaks in the namespace design. The FTS claim checks out: fts.ts:46-54 quotes each term and joins them with a space, which FTS5 reads as AND.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "task_completeness",
+      "title": "Phase 3 stub still claims package.json, which Phase 9 owns in the same wave",
+      "issue": "Master File ownership (row 3) says Phase 3 owns `src/knowledge/auth/**` only and uses WebCrypto, so Phase 9 owns `package.json` in Wave 1. The Phase 3 stub still lists `package.json`/`bun.lock` as conditional.",
+      "evidence": "phase-3.md:38 '**Files (owned):** `src/knowledge/auth/**`, plus `package.json`/`bun.lock` only if a JOSE dependency is approved.' vs master:286 'no new dependency: Phase 9 owns `package.json` in Wave 1'. Both are Wave 1.",
+      "fix": "Remove the package.json clause from phase-3.md:38. If a JOSE library is ever approved, Phase 9 adds it, or it waits for a later wave."
+    },
+    {
+      "severity": "must_fix",
+      "category": "hidden_dependency",
+      "title": "Stale 'Wave 1' ownership of src/cli/index.ts, and Phase 10's `sentinal memory reembed` may edit the CLI registry in Wave 2",
+      "issue": "Phase 2 moved to Wave 2, but two stubs still say it owns `src/cli/index.ts` in Wave 1. Phase 10 (also Wave 2) adds a `sentinal memory reembed [--status]` subcommand and owns the 'memory CLI'. If memory subcommands are registered in `src/cli/index.ts` or `src/cli/commands/memory*.ts`, Phase 10 edits a file Phase 2 owns, or a file nobody owns, in the same wave.",
+      "evidence": "phase-2.md:48 'registered in `src/cli/index.ts` (this phase owns that file in Wave 1)'. phase-1.md:31 '`src/cli/index.ts` belongs to Phase 2 in Wave 1'. phase-10.md:27 '`sentinal memory reembed [--status]`'. Master:288 lists the 'memory CLI' under `src/memory/**`. Where memory subcommands are registered was not verified.",
+      "fix": "Fix the wording to 'Wave 2' in phase-1.md and phase-2.md. Find where `sentinal memory …` subcommands are registered. If that is outside `src/memory/`, either give the file to Phase 10 explicitly with Phase 2 not touching it, or have Phase 2 expose a registration hook that Phase 10 uses without editing index.ts. Add the exact file to the ownership table."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "Phase 2 says both that it may wire the real `authenticate` and that it uses a stub; the graph has no 3→2 edge",
+      "issue": "Master contract: 'Phase 2 codes against this interface with a stub … Phase 4 wires the real one.' Phase 2's header says the real one may be wired there, because Phase 3 lands in Wave 1, but its DoD still specifies the stub. The mermaid graph and the Phases table show Phase 2 depending on 9 only.",
+      "evidence": "phase-2.md:18 'Phase 3 (auth) lands in Wave 1, so the real `authenticate` may be wired here' vs phase-2.md:63 'An `authenticate` stub returns the local principal' and master:103-104.",
+      "fix": "Choose one. Recommended: Phase 2 wires the real `authenticate` with `AUTH=none` as the default, so the RLS and cross-namespace negative tests run against real principals. Add P3→P2 to the graph and the Phases table, and update the master contract text. Otherwise remove the 'may be wired here' clause."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "How the compiled binary loads @huggingface/transformers is owned by Phase 10 (src/memory/native-deps.ts), but Phases 9 and 2 need it",
+      "issue": "Today `native-deps.ts` resolves `@xenova/transformers` from `~/.sentinal/deps`, and `setup.ts`/`setup-bundle.ts` provision and bundle it. The Phase 9 embedder in `src/retrieval/` must not import from `src/memory`, and Phase 2's server (Wave 2, compiled binary and Docker) needs the same resolution while Phase 10 is rewriting native-deps in parallel. Phase 7 also assumes 'embeddings.ts, native-deps.ts resolve them', but the server path goes through the retrieval embedder. In addition, if Phase 9 replaces the `@xenova/transformers` dependency in package.json in Wave 1, `setup.ts` and its tests break until Phase 10 lands. Those tests read the version from root `dependencies['@xenova/transformers']`. The `src/cli/target-assets.test.ts` bundle guard also lists only `@xenova/transformers`.",
+      "evidence": "src/memory/native-deps.ts:87-149 (bare import, then a deps-dir require of '@xenova/transformers'). src/memory/setup.test.ts:77-88. src/memory/setup-bundle.ts:44 (hardcoded `@xenova/transformers/src/transformers.js` entry). src/cli/target-assets.test.ts:277. phase-7.md:26.",
+      "fix": "Phase 9: the embedder takes an injected `loadTransformers()` and does not import native-deps. Phase 9 also *adds* `@huggingface/transformers` alongside `@xenova` (removed later by Phase 10) and updates the target-assets guard list (assign that file). Phase 10 owns the new native-deps resolver. Phase 2 receives a loader at server boot. State which phase provides the compiled-binary loader the server uses (Phase 10's resolver, imported by the server; check that it has no bun:sqlite import), and add P10→P2 if needed. Also spike v3 inside `bun --compile`: v3 pulls in `onnxruntime-node` (native `.node`) and `sharp`, which is exactly the failure class in the sentinal-compiled-bundling skill, and the setup-bundle single-file approach may not carry over."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Assign-on-first-write lets any writer squat a predictable project id, and the write path leaks project existence that locate hides",
+      "issue": "pid1_ ids are SHA-256 of public origins, so anyone can compute them. Phase 2 assigns an unassigned project to the caller's only writable namespace with no rule check (rules arrive in Phase 4). D9 keeps that fallback even when another namespace's rule matches the project. Within a tenant, a principal with write on namespace `scratch` can therefore pre-claim `github.com/endpoint-esports-ltd/sentinal` before its real owners write. Locate is careful to answer the same 'unknown' for unknown and forbidden ids, but a write to an id assigned elsewhere returns 403 'naming the missing grant' (Phase 3), an unassigned one returns 409 with candidates, and a new one returns 201. That is an existence and namespace-name oracle. Locate also has no batch cap or rate limit stated (Phase 4's per-principal limit is in-memory per replica).",
+      "evidence": "master:80 (D9: '…or when the principal can write to exactly one namespace'). phase-2.md:55. phase-3.md:36 '403 naming the missing grant'. phase-2.md:53 (locate). phase-4.md:28,37.",
+      "fix": "(1) If any namespace's rule matches an unassigned project, only that namespace is eligible; the sole-writable-namespace fallback never applies, and a rule-match the caller cannot write to is answered as 404/unknown. (2) For pid1_ ids, the server verifies `sha256('v1\\n'+displayName) == id` before an origin rule can match, so client-supplied displayName cannot spoof a rule. pid1r_ and pidl_ ids never match origin rules. (3) Return the same 404 for writes and reads to projects assigned in namespaces the caller cannot access, and don't name the namespace. Return 409 candidates only from namespaces the caller can write. (4) Cap the locate batch (e.g. ≤100 ids) and rate-limit it. (5) Add negative tests for squatting and the oracle in Phases 2 and 4."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "The session-context ETag `W/\"gen-<n>-<cfg>\"` ignores the per-request query, so a 304 can serve the wrong context",
+      "issue": "Session context includes hybrid hits on a git-derived query (branch, active plan and task, changed files, last prompt) and entity matches for the files being changed. Those inputs come from the client and change while the project's generation stays the same, so a generation-only ETag returns 304 for a different query. Search-time freshness decay (`applyFreshness(score, obs, now)`) also changes over time without a generation bump. The Phase 4 result cache key does include the query, which shows the gap is specific to the ETag.",
+      "evidence": "master:186-188 (inputs), master:211-213 (ETag `W/\"gen-<n>-<cfg>\"`), phase-2.md:43, phase-4.md:43 (result cache keyed with the normalized query).",
+      "fix": "Make the ETag `W/\"gen-<n>-<cfg>-<sha(normalized request inputs)>-<day bucket>\"`, or accept 304 only when the request-input hash matches. Add a test where the generation is unchanged and changed files differ, which must produce 200. Also state that `last_used_at`/`use_count` updates do NOT bump the generation, or the cache never hits."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "RLS keyed on `SET LOCAL` needs a non-owner role and every statement in a transaction",
+      "issue": "Postgres RLS is bypassed by the table owner and superusers unless `FORCE ROW LEVEL SECURITY` is set. `SET LOCAL` outside a transaction is a no-op with a warning, so with the Bun.SQL pool any query that runs outside `sql.begin` silently sees an unset tenant. Depending on the policy, that means every row or none.",
+      "evidence": "master:123-126 ('row-level security keyed on a per-transaction `SET LOCAL sentinal.tenant`'). D7 lists Bun.SQL behaviour as unverified.",
+      "fix": "Phase 2: `ALTER TABLE … FORCE ROW LEVEL SECURITY`. Run migrations as the owner role and the app as a separate non-owner role (document both in the Phase 7 Helm/compose). Write policies that deny when `current_setting('sentinal.tenant', true)` is null. Have the storage layer run every call inside `sql.begin`. Add the 'unset tenant returns 0 rows' case to the Bun.SQL spike."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "Phases 4 and 5 both add new files to src/knowledge/protocol/ in Wave 3, and Phase 6's glob overlaps Phase 4's",
+      "issue": "'New files only' does not stop both workers creating the same filename (e.g. `assignment.ts`). Phase 6 owns `src/cli/commands/knowledge*.ts`, which also matches Phase 4's `knowledge-server*.ts`. That is a different wave, so not a conflict, but it is ambiguous for plan_impact.",
+      "evidence": "master:289-291, phase-4.md:41, phase-5.md:56, phase-6.md:43.",
+      "fix": "Give each phase a prefix (`protocol/server-*.ts` for Phase 4, `protocol/client-*.ts` for Phase 5), or have Phase 2 pre-create the schemas both need. Change Phase 6's glob to `knowledge.ts`/`knowledge-client*.ts`."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "MMR is stated as part of the session-context pipeline, but Phase 9 makes it conditional",
+      "issue": "Master's Ranking section says context is 'fused, then MMR (λ≈0.7), then packed', and `mmr()` is in the fixed core API. Phase 9 says to use it only if the harness's session-start set shows a benefit, 'otherwise drop it'. Phase 2/10 implementers may hard-wire it.",
+      "evidence": "master:188 vs master:185 and phase-9.md:66.",
+      "fix": "Change master:188 to '…then MMR (λ≈0.7) if Phase 9's session-start eval shows a gain…'. Have `buildSessionContext` take an optional `diversify` flag, with the default set by Phase 9's result."
+    },
+    {
+      "severity": "suggestion",
+      "category": "requirement_coverage",
+      "title": "'A server per org OR a namespace per org' is implicit only",
+      "issue": "The user asked for both topologies. Tenant (IdP org) plus namespace supports both, and D10 supports multiple servers, but no phase states or tests the 'one server per org' setup (tokens-only, `default` tenant, one namespace) next to 'one shared server, namespace per org'.",
+      "evidence": "master:80-81. Phase 8 tests two servers for discovery (phase-8.md:29), but no topology guidance is assigned.",
+      "fix": "Have Phase 7's operations doc and Phase 8's client guide describe both topologies, with sample values and knowledge.json for each."
+    }
+  ]
+}

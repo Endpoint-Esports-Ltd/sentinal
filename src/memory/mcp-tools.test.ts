@@ -550,3 +550,130 @@ describe("memory_search scope", () => {
     expect(descriptions[0]).toContain('"all"');
   });
 });
+
+describe("team fields on the memory MCP tools (Phase 6)", () => {
+  const row = (id: number, title: string, author?: string) => ({
+    id,
+    title,
+    type: "decision",
+    timestamp: Date.UTC(2026, 0, 2),
+    score: 1,
+    estimatedTokens: 10,
+    snippet: "",
+    tags: [],
+    filePaths: [],
+    ...(author ? { author, remote: true } : {}),
+  });
+
+  it("should pass visibility and shared to the sidecar on memory_save", async () => {
+    const sent: any[] = [];
+    const client = {
+      getActiveSessions: async () => [],
+      addObservation: async (o: unknown) => {
+        sent.push(o);
+        return { id: 7 };
+      },
+    };
+    const tools = captureTools(registerMemoryTools, {
+      client: client as never,
+    });
+    const dir = realpathSync(makeTmpDir());
+    try {
+      await tools.get("memory_save")!({
+        title: "t",
+        content: "c",
+        type: "decision",
+        project: dir,
+        visibility: "private",
+      });
+      expect(sent[0]).toMatchObject({ visibility: "private" });
+      await tools.get("memory_save")!({
+        title: "t2",
+        content: "c",
+        type: "decision",
+        project: dir,
+      });
+      expect("visibility" in sent[1]).toBe(false);
+      expect("shared" in sent[1]).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should store an explicit visibility on a local row (direct mode)", async () => {
+    const store = new MemoryStore(":memory:");
+    try {
+      const tools = captureTools(registerMemoryTools, { store });
+      const dir = realpathSync(makeTmpDir());
+      const r = await tools.get("memory_save")!({
+        title: "local private",
+        content: "c",
+        type: "decision",
+        project: dir,
+        visibility: "private",
+      });
+      const id = Number(/#(\d+)/.exec(r.content[0].text)![1]);
+      const v = store
+        .getRawDb()
+        .prepare("SELECT visibility FROM observations WHERE id = ?")
+        .get(id) as { visibility: string };
+      expect(v.visibility).toBe("private");
+      rmSync(dir, { recursive: true, force: true });
+    } finally {
+      store.close();
+    }
+  });
+
+  it("should send author and add an Author column only when rows carry one", async () => {
+    const calls: any[] = [];
+    const client = {
+      memorySearch: async (o: any) => {
+        calls.push(o);
+        return o.author ? [row(1, "mine", "alice")] : [row(2, "plain")];
+      },
+    };
+    const tools = captureTools(registerMemoryTools, {
+      client: client as never,
+    });
+    const a = await tools.get("memory_search")!({
+      query: "q",
+      project: "/p",
+      author: "alice",
+    });
+    expect(calls[0].author).toBe("alice");
+    expect(a.content[0].text).toContain("| Author |");
+    expect(a.content[0].text).toContain("| alice |");
+    const b = await tools.get("memory_search")!({ query: "q", project: "/p" });
+    expect("author" in calls[1]).toBe(false);
+    expect(b.content[0].text).not.toContain("Author");
+  });
+
+  it("should note that local rows have no author", async () => {
+    const client = { memorySearch: async () => [row(2, "plain")] };
+    const tools = captureTools(registerMemoryTools, {
+      client: client as never,
+    });
+    const r = await tools.get("memory_search")!({
+      query: "q",
+      project: "/p",
+      author: "alice",
+    });
+    expect(r.content[0].text).toContain("plain");
+    expect(r.content[0].text).toContain("no author");
+  });
+
+  it("should send author on memory_timeline", async () => {
+    const calls: any[] = [];
+    const client = {
+      memoryTimeline: async (o: any) => {
+        calls.push(o);
+        return { anchor: 1, entries: [], totalBefore: 0, totalAfter: 0 };
+      },
+    };
+    const tools = captureTools(registerMemoryTools, {
+      client: client as never,
+    });
+    await tools.get("memory_timeline")!({ anchor: 1, author: "bob" });
+    expect(calls[0].author).toBe("bob");
+  });
+});

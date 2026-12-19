@@ -1,0 +1,91 @@
+{
+  "review_summary": "The plan covers D5 and the D9 grant model well, adds no new dependency, stays inside src/knowledge/auth/**, and already handles the classic JWT risks (alg allowlist, alg/kty binding, required exp, constant-time static lookup, token-hash cache keys). It still has several paths that fail open or grant too much: introspection accepts a token with no aud, Zitadel roles granted by another org count in the user's home tenant, the flattened scopes/namespaces fields over-grant, and the 403 builder can leak a namespace name. Fix these before approval.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "untested_assumption",
+      "title": "Flattened Principal fields over-grant when grants are present (Deviation 1)",
+      "description": "Deviation 1 says: when grants is present, 'scopes/namespaces are still filled (union / keys) so callers reading only the contract fields stay correct for coarse checks'. That claim is false. With knowledge:endpoint:write + knowledge:hcd:read, the union gives scopes={write,read} and namespaces={endpoint,hcd}. Any Phase 2/4 code that checks the master contract fields (scopes.has('knowledge:write') && namespaces.has('hcd')) without calling authorize() then allows a write to hcd. This is the exact case Pre-Mortem #2 names. The contract fields are what Phase 2 is told to consume, so this fails open.",
+      "suggested_fix": "Flatten conservatively. Principal.scopes holds only globally granted scopes (roles knowledge:read|write|admin), never the union of per-namespace scopes. namespaces stays as the keys, so a flat check fails closed. Add a test that a contract-fields-only check denies write on hcd. Also document in principal.ts and the Phase 2 hand-off that authorization must go through authorize()/can(), never through direct field reads."
+    },
+    {
+      "severity": "must_fix",
+      "category": "untested_assumption",
+      "title": "Zitadel roles granted by another org are applied to the user's home tenant",
+      "description": "Task 7 maps the roles object '{ \"<role>\": { \"<orgId>\": \"<domain>\" } }' by its keys only, but takes the tenant from urn:zitadel:iam:user:resourceowner:id. Through Zitadel project grants, an admin of org B can give a user of org A the role knowledge:admin or knowledge:<ns>:write. Keying on the role name alone turns that into admin or write in tenant A, which is cross-tenant privilege escalation and contradicts the hard-isolation boundary in D9.",
+      "suggested_fix": "For the Zitadel object shape, count a role only when its orgId map contains the principal's tenantId (configurable, on by default). Add a claims.test.ts case: a role granted under another orgId gives no scope or grant."
+    },
+    {
+      "severity": "must_fix",
+      "category": "risk_quality",
+      "title": "Introspection accepts a token with no aud, and iss/aud are only checked 'if present'",
+      "description": "Task 6 says: 'validate iss if present equals issuer; aud if configured and present'. OIDC_AUDIENCE is mandatory for oidc (Task 8), but an introspection response without aud is still accepted. That covers any active token in the IdP issued to another client or application, a confused-deputy risk. RFC 7662 does not guarantee the server filters by audience.",
+      "suggested_fix": "When an audience is configured, require aud to be present and to contain it. Allow absence only through an explicit opt-out (e.g. SENTINAL_KNOWLEDGE_SERVER_OIDC_INTROSPECTION_REQUIRE_AUD=false, documented for Zitadel PATs if needed). Add negative tests for a missing aud and a foreign aud."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Unverified: Zitadel PAT introspection returns the tenant claim and project roles",
+      "description": "Context says 'introspection responses carry the same claims plus active, scope, exp'. This is not verified. Zitadel adds urn:zitadel:iam:user:resourceowner:* and project role claims only under certain scopes or project settings (e.g. 'assert roles on authentication'). For PATs, which have no requested scopes, they may be missing. Task 7 then returns invalid_token for every PAT, and D5's 'opaque tokens (e.g. Zitadel PATs)' path is broken in practice. The fake IdP would only reproduce the plan's assumption.",
+      "suggested_fix": "Mark this as an explicit assumption with a fallback: the tenant falls back to the introspection 'urn:zitadel:iam:user:resourceowner:id' and, if that is absent, to a configured static tenant only when explicitly set. Capture or quote a real Zitadel introspection response for a PAT as the integration fixture, or record it as an open item for the coordinator."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "403 builder names the namespace, which conflicts with D9's no-existence-leak rule",
+      "description": "Task 1's forbiddenResponse(denial) returns '403 JSON naming the grant', and AuthzDenial has kind 'namespace'|'project' with the namespace. D9 requires that a project in a namespace the caller can't read returns the same 404 PROJECT_NOT_FOUND and 'never names the namespace'. The 404 mapping is deferred to Phase 2, but the only response helper this phase ships leaks the namespace. Phase 2 can easily call it on a project-scoped route.",
+      "suggested_fix": "Have forbiddenResponse omit the namespace and project id for kind 'namespace'|'project' unless an explicit {revealResource:true} is passed. Alternatively, export a notFoundParityResponse() helper and document on AuthzDenial that project-scoped routes must map namespace and project denials to 404. Add a test that the default 403 body contains neither name."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "JWS header key-injection parameters are not explicitly ignored",
+      "description": "Task 4 rejects crit and binds alg to the JWK, but does not say that the header fields jwk, jku, x5u and x5c are never used as key sources. getKey(header) receives the full header, so an implementer could honour an embedded jwk (CVE-2018-0114-style). The plan also does not require JWK.alg, when present, to equal the header alg, or restrict RSA keys to at least 2048 bits and EC keys to crv P-256 only.",
+      "suggested_fix": "In Task 4, select keys from the JWKS cache only by kid/kty/alg, and add a test where a token carrying a header jwk signed by an attacker key is rejected. Require jwk.alg === header.alg when present and reject RSA moduli under 2048 bits."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "HTTPS enforcement covers only the issuer, not jwks_uri or introspection_endpoint",
+      "description": "Task 5 says 'https required unless the host is loopback' for discovery. A discovery document could still point jwks_uri or introspection_endpoint at plain http, or another host. That exposes the client secret (Basic auth) and allows key substitution over the network. fetch also follows redirects by default.",
+      "suggested_fix": "Apply the same https-unless-loopback check to jwks_uri and introspection_endpoint. Use redirect: 'error' (or 'manual') for introspection and JWKS fetches. Add tests that an http jwks_uri is rejected."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "none mode behind a same-host reverse proxy gives every remote caller admin",
+      "description": "Task 3 checks only the bind address and optional ctx.remoteAddress. A loopback bind fronted by nginx or Caddy on the same host sees every request as 127.0.0.1, so localPrincipal (all scopes incl. admin, namespaces '*') is granted to the internet. That is the most likely real misconfiguration of 'none'.",
+      "suggested_fix": "In none mode, refuse requests (401) that carry Forwarded / X-Forwarded-For / X-Real-IP headers unless an explicit opt-in is set. Test it, and document that Phase 2 must pass remoteAddress from Bun.serve's server.requestIP(req)."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "D11 private visibility relies on subjects that can collide across auth modes",
+      "description": "D11 makes 'private' readable only by its author (= Principal.subject). A static token's subject is free text in the tokens file, which also lets the operator set any tenant. A JWT's subject comes from a configurable subjectClaim, which could be set to a user-editable claim such as email or preferred_username. Either way, one principal can take another's subject in the same tenant and read their private observations.",
+      "suggested_fix": "Make the subject unique to its source: prefix by via (e.g. 'token:<id>' for static tokens, raw sub for JWT and introspection), or document and test the canonical subject format. Warn in loadAuthConfig when subjectClaim is not 'sub'. Validate that tenant and subject are non-empty strings matching a safe regex."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Inconsistent outage status (401 vs 503) and an untested composition fallback order",
+      "description": "The Risks table says an introspection outage gives '401 temporarily_unavailable-style failure with 503 hint', while Task 1 defines status 401|503. Task 8 also does not say whether a JWT-shaped token that fails verification falls through to introspection or to static lookup. It must not quietly succeed through a weaker path, and the DoD has no test for it.",
+      "suggested_fix": "Settle on status 503 with error=temporarily_unavailable everywhere. In Task 8, add a DoD item and test: a JWT-shaped bearer that fails verification returns 401 invalid_token and is never sent to introspection or none, and a bad bearer with none enabled is 401, not a local principal."
+    },
+    {
+      "severity": "suggestion",
+      "category": "risk_quality",
+      "title": "Cap bearer length and reject ID tokens used as access tokens",
+      "description": "No maximum Authorization length is set before base64/JSON decoding and hashing, a cheap DoS. If OIDC_AUDIENCE is set to a client id, an OIDC ID token would pass aud/iss/exp checks and work as an access token.",
+      "suggested_fix": "Reject bearers over about 8 KB with 401 invalid_request before parsing. Optionally reject JWTs whose typ is not 'at+jwt'/'JWT', or that carry a nonce claim (ID-token marker), behind a config default."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "Validate the OIDC projects claim and roles-derived namespaces with the contract regexes",
+      "description": "Task 2 applies the namespace and project regexes to the tokens file, but Task 7 does not say the same for the projects claim or the <ns> parsed from knowledge:<ns>:<action> roles.",
+      "suggested_fix": "Reuse the tokens-file regexes in claims.ts and drop (not error on) entries that don't match, with a test."
+    }
+  ]
+}

@@ -21,15 +21,32 @@ import type { NativeDepsStatus, ResolveOptions } from "./native-deps.js";
 import { loadCustomSqlite } from "./vector-store.js";
 import { buildTransformersBundle, isBundleFresh } from "./setup-bundle.js";
 import type { BundleBuildOptions, BundleBuildResult } from "./setup-bundle.js";
+import {
+  TRANSFORMERS_V3_VERSION,
+  isV3BundleFresh,
+  provisionTransformersV3,
+  runV3Step,
+  v3BackoffRemaining,
+} from "./setup-v3.js";
+import type { ProvisionV3Options, ProvisionV3Result } from "./setup-v3.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-/** Runs a command, returns its exit code. Throws on spawn failure (ENOENT). */
-export type SetupSpawner = (cmd: string[], cwd: string) => number;
+/**
+ * Runs a command, returns its exit code. Throws on spawn failure (ENOENT).
+ * `env` holds extra variables merged over process.env (v3's CUDA skip).
+ */
+export type SetupSpawner = (
+  cmd: string[],
+  cwd: string,
+  env?: Record<string, string>,
+) => number;
 
 export interface PinnedVersions {
   sqliteVec: string | null;
   transformers: string | null;
+  /** `@huggingface/transformers` (retrieval core); never null — pinned fallback. */
+  transformersV3: string;
 }
 
 export interface MemorySetupOptions {
@@ -47,6 +64,17 @@ export interface MemorySetupOptions {
   bundleBuilder?: (opts: BundleBuildOptions) => Promise<BundleBuildResult>;
   /** Injectable bundle freshness check for tests. Default: isBundleFresh. */
   bundleFreshFn?: (depsDir: string) => boolean;
+  /**
+   * True when v3 needs no work (bundle fresh, or a failed attempt is still
+   * backing off). Default: isV3BundleFresh || v3BackoffRemaining.
+   */
+  v3SatisfiedFn?: (depsDir: string) => boolean;
+  /** True when the v3 bundle is built and current. Default: isV3BundleFresh. */
+  v3FreshFn?: (depsDir: string) => boolean;
+  /** Injectable v3 provisioner for tests. Default: provisionTransformersV3. */
+  v3Provisioner?: (opts: ProvisionV3Options) => Promise<ProvisionV3Result>;
+  /** Ignore the v3 failure back-off (explicit user runs). */
+  forceV3?: boolean;
 }
 
 export interface MemorySetupResult {
@@ -71,9 +99,17 @@ export function readPinnedVersions(): PinnedVersions {
     return {
       sqliteVec: pkg.dependencies?.["sqlite-vec"] ?? null,
       transformers: pkg.dependencies?.["@xenova/transformers"] ?? null,
+      transformersV3:
+        pkg.dependencies?.["@huggingface/transformers"] ??
+        TRANSFORMERS_V3_VERSION,
     };
   } catch {
-    return { sqliteVec: null, transformers: null };
+    // Compiled binary: never install an unpinned v3.
+    return {
+      sqliteVec: null,
+      transformers: null,
+      transformersV3: TRANSFORMERS_V3_VERSION,
+    };
   }
 }
 
@@ -84,8 +120,16 @@ function pinned(name: string, version: string | null): string {
 // ─── Spawning ────────────────────────────────────────────────────────────────
 
 /** Default spawner: run synchronously with inherited stdio. */
-function defaultSpawner(cmd: string[], cwd: string): number {
-  const result = spawnSync(cmd[0]!, cmd.slice(1), { stdio: "inherit", cwd });
+function defaultSpawner(
+  cmd: string[],
+  cwd: string,
+  env?: Record<string, string>,
+): number {
+  const result = spawnSync(cmd[0]!, cmd.slice(1), {
+    stdio: "inherit",
+    cwd,
+    env: env ? { ...process.env, ...env } : process.env,
+  });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }
@@ -183,6 +227,12 @@ function releaseLock(depsDir: string): void {
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
 
+const V3_BACKOFF_LINES = [
+  "",
+  "@huggingface/transformers: MISSING (required for vector search) — a recent",
+  "attempt failed and is backing off. Retry now: sentinal memory setup --force",
+];
+
 /**
  * Provision the deps dir, bundle transformers for compiled binaries, and
  * verify native deps resolve afterwards. Fast no-op when already
@@ -200,6 +250,13 @@ export async function runMemorySetup(
   const sqliteLoader = opts.sqliteLoader ?? loadCustomSqlite;
   const bundleBuilder = opts.bundleBuilder ?? buildTransformersBundle;
   const bundleFreshFn = opts.bundleFreshFn ?? isBundleFresh;
+  const v3SatisfiedFn =
+    opts.v3SatisfiedFn ??
+    ((dir: string) =>
+      isV3BundleFresh(dir) ||
+      (!opts.forceV3 && v3BackoffRemaining(dir, Date.now()) !== null));
+  const v3Provisioner = opts.v3Provisioner ?? provisionTransformersV3;
+  const v3FreshFn = opts.v3FreshFn ?? isV3BundleFresh;
 
   const lines: string[] = ["Memory Setup", "============", ""];
   lines.push(`Deps dir: ${depsDir}`);
@@ -210,9 +267,16 @@ export async function runMemorySetup(
   // installed version — auto-setup runs on every install/update, so the
   // common case must cost milliseconds.
   const preStatus = await statusFn({ depsDir });
-  if (preStatus.transformers && preStatus.sqliteVec && bundleFreshFn(depsDir)) {
-    lines.push("", "Already provisioned — nothing to do.");
-    return { ok: true, report: lines.join("\n") };
+  const v2Fresh =
+    preStatus.transformers && preStatus.sqliteVec && bundleFreshFn(depsDir);
+  const v3Satisfied = v3SatisfiedFn(depsDir);
+  if (v2Fresh && v3Satisfied) {
+    if (v3FreshFn(depsDir)) {
+      lines.push("", "Already provisioned — nothing to do.");
+      return { ok: true, report: lines.join("\n") };
+    }
+    lines.push(...V3_BACKOFF_LINES);
+    return { ok: false, report: lines.join("\n") };
   }
 
   // 0b. Concurrency lock — freshness only protects against COMPLETED runs.
@@ -222,9 +286,29 @@ export async function runMemorySetup(
     return { ok: false, report: lines.join("\n") };
   }
   try {
-    return await provision();
+    if (v2Fresh) {
+      // Only v3 is stale: never re-run the v2 install.
+      const v3ok = await provisionV3();
+      return { ok: v3ok, report: lines.join("\n") };
+    }
+    const result = await provision();
+    const v3ok = v3Satisfied ? v3FreshFn(depsDir) : await provisionV3();
+    if (!v3ok && v3Satisfied) lines.push(...V3_BACKOFF_LINES);
+    return { ok: result.ok && v3ok, report: lines.join("\n") };
   } finally {
     releaseLock(depsDir);
+  }
+
+  async function provisionV3(): Promise<boolean> {
+    const spawner = opts.spawner;
+    const step = await runV3Step(v3Provisioner, {
+      depsDir,
+      force: opts.forceV3,
+      version: readPinnedVersions().transformersV3,
+      ...(spawner ? { spawner: (cmd, o) => spawner(cmd, o.cwd, o.env) } : {}),
+    });
+    lines.push(...step.lines);
+    return step.ok;
   }
 
   async function provision(): Promise<MemorySetupResult> {
@@ -263,13 +347,11 @@ export async function runMemorySetup(
 
     // 2b. Bundle transformers for compiled binaries (spike-proven recipe).
     // Runs BEFORE status verification so the bundle path resolves below.
-    let bundleOk = false;
     try {
       const bundleResult = await bundleBuilder({
         depsDir,
         spawner: (cmd, o) => spawner(cmd, o?.cwd ?? depsDir),
       });
-      bundleOk = bundleResult.ok;
       if (bundleResult.report.length) {
         lines.push("", ...bundleResult.report);
       }
@@ -281,25 +363,12 @@ export async function runMemorySetup(
     const status = await statusFn({ depsDir });
     lines.push(
       "",
-      `@xenova/transformers: ${status.transformers ? "OK" : "MISSING"}`,
+      `@xenova/transformers: ${status.transformers ? "OK" : "MISSING (legacy, unused)"}`,
       `sqlite-vec:           ${status.sqliteVec ? "OK" : "MISSING"}`,
     );
     if (status.errors?.length) {
       lines.push("", "Resolution details:");
       for (const err of status.errors) lines.push(`  - ${err}`);
-    }
-
-    // When transformers is unresolvable AND no bundle was produced, compiled
-    // binaries cannot get semantic search — be honest about why.
-    if (!status.transformers && !bundleOk) {
-      lines.push(
-        "",
-        "Note: without the self-contained bundle, compiled sentinal binaries",
-        "cannot load @xenova/transformers (bun --compile does not resolve",
-        "node_modules for external modules). Install bun (https://bun.sh) or",
-        "ensure npx works, then re-run: sentinal memory setup",
-        "Keyword (FTS) search continues to work everywhere.",
-      );
     }
 
     // 4. macOS needs Homebrew SQLite for extension loading
@@ -311,11 +380,13 @@ export async function runMemorySetup(
       );
     }
 
-    const ok = status.transformers && status.sqliteVec;
+    // Phase 10: the embedder runs on v3 (checked by the caller); v2
+    // (@xenova/transformers) is legacy and no longer required.
+    const ok = status.sqliteVec;
     lines.push(
       "",
       ok
-        ? "Setup complete. Restart the sidecar to enable vector search."
+        ? "sqlite-vec ready. Restart the sidecar to enable vector search."
         : `Setup incomplete — native deps still unavailable. ${SETUP_HINT}`,
     );
 

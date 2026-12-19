@@ -35,6 +35,7 @@ import {
 } from "../../sidecar/server.js";
 import { logSidecar } from "../../utils/file-log.js";
 import { stopServer } from "../../dashboard/lifecycle.js";
+import { createSignalShutdown } from "./sidecar-shutdown.js";
 
 export function registerSidecarCommand(program: Command): void {
   const sidecar = program
@@ -221,23 +222,26 @@ async function runStart(opts: {
   // Enable session-aware shutdown — sidecar stays alive while sessions exist
   enableSessionAwareShutdown(result);
 
-  const shutdown = () => {
-    logSidecar("sidecar: shutting down: signal");
-    console.log("\nShutting down sidecar...");
-    // Stop the dashboard alongside the sidecar on explicit signal.
-    try {
-      const activeSessions = result.ctx.store.getActiveSessions();
-      if (activeSessions.length === 0) {
-        stopServer();
-        logSidecar("sidecar: dashboard stopped");
+  // Bounded knowledge flush before the store closes (Phase 6, Task 13).
+  const shutdown = createSignalShutdown(result.ctx, {
+    log: logSidecar,
+    exit: (code) => process.exit(code),
+    stop: () => {
+      console.log("\nShutting down sidecar...");
+      // Stop the dashboard alongside the sidecar on explicit signal.
+      try {
+        const activeSessions = result.ctx.store.getActiveSessions();
+        if (activeSessions.length === 0) {
+          stopServer();
+          logSidecar("sidecar: dashboard stopped");
+        }
+      } catch {
+        /* non-fatal */
       }
-    } catch {
-      /* non-fatal */
-    }
-    stopSidecar(result.server, result.ctx, result.httpServer);
-    process.exit(0);
-  };
+      stopSidecar(result.server, result.ctx, result.httpServer);
+    },
+  });
 
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
 }

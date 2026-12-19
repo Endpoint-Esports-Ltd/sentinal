@@ -1,0 +1,192 @@
+# Sentinal knowledge server — on-prem compose stack (Phase 7).
+#
+#   cp .env.example .env && $EDITOR .env      # set every change-me-* value
+#   docker compose up -d --build --wait
+#   docker compose run --rm tokens create --id agents --subject agents \
+#     --scope knowledge:write --namespace '*'  # prints the token once
+#
+# Topology (the recommended default, src/knowledge/server/HA.md): two
+# `--role api` replicas behind Caddy, one `--role embed` replica, pgvector
+# Postgres. One-shot services: tokens-init, migrate, namespaces; on demand:
+# canary (profile `canary`), tokens and admin (profile `tools`).
+# Overlays: compose.tls.yaml (Caddy automatic HTTPS), compose.oidc.yaml
+# (Zitadel/OIDC). See README.md and docs/knowledge-server-operations.md.
+
+name: sentinal-knowledge
+
+x-image: &image
+  image: ${KNOWLEDGE_IMAGE:-sentinal-knowledge:local}
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+    args:
+      VERSION: ${KNOWLEDGE_VERSION:-0.0.0-local}
+  read_only: true
+  tmpfs:
+    - /tmp
+  user: "10001:10001"
+
+x-app-env: &app-env
+  SENTINAL_KNOWLEDGE_SERVER_DATABASE_URL: postgres://sentinal_app:${KNOWLEDGE_APP_DB_PASSWORD:?set KNOWLEDGE_APP_DB_PASSWORD in .env}@postgres:5432/sentinal
+  SENTINAL_KNOWLEDGE_SERVER_AUTH: ${KNOWLEDGE_AUTH:-tokens}
+  SENTINAL_KNOWLEDGE_SERVER_TOKENS_FILE: /var/lib/sentinal/secrets/tokens.json
+
+x-server: &server
+  <<: *image
+  restart: unless-stopped
+  # Must exceed DRAIN_MS + 15 s (the server's own force-exit deadline).
+  stop_grace_period: 40s
+  volumes:
+    - secrets:/var/lib/sentinal/secrets:ro
+    - ${KNOWLEDGE_CONFIG_DIR:-./examples}:/config:ro
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    tokens-init:
+      condition: service_completed_successfully
+
+x-server-env: &server-env
+  <<: *app-env
+  SENTINAL_KNOWLEDGE_SERVER_DRAIN_MS: ${KNOWLEDGE_DRAIN_MS:-10000}
+  SENTINAL_KNOWLEDGE_SERVER_WRITE_TIMEOUT_MS: ${KNOWLEDGE_WRITE_TIMEOUT_MS:-30000}
+  SENTINAL_KNOWLEDGE_SERVER_METRICS: ${KNOWLEDGE_METRICS:-loopback}
+  SENTINAL_KNOWLEDGE_SERVER_RATE_PER_MIN: ${KNOWLEDGE_RATE_PER_MIN:-600}
+  SENTINAL_KNOWLEDGE_SERVER_DB_MAX: ${KNOWLEDGE_DB_MAX:-10}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${KNOWLEDGE_POSTGRES_PASSWORD:?set KNOWLEDGE_POSTGRES_PASSWORD in .env}
+      KNOWLEDGE_OWNER_DB_PASSWORD: ${KNOWLEDGE_OWNER_DB_PASSWORD:?set KNOWLEDGE_OWNER_DB_PASSWORD in .env}
+      KNOWLEDGE_APP_DB_PASSWORD: ${KNOWLEDGE_APP_DB_PASSWORD:?set KNOWLEDGE_APP_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-sentinal.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sentinal"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No published port: only the stack reaches Postgres. Back it up with
+    # pg_basebackup + WAL archiving (docs/knowledge-server-operations.md).
+
+  # Creates an empty tokens file once, so the servers start with AUTH=tokens
+  # before any token exists (they reload the file every second).
+  tokens-init:
+    <<: *image
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - umask 077; f=/var/lib/sentinal/secrets/tokens.json; [ -s "$$f" ] || printf '{"version":1,"tokens":[]}\n' > "$$f"
+    volumes:
+      - secrets:/var/lib/sentinal/secrets
+    restart: "no"
+
+  migrate:
+    <<: *image
+    command: ["migrate"]
+    environment:
+      SENTINAL_KNOWLEDGE_SERVER_MIGRATE_DATABASE_URL: postgres://sentinal_owner:${KNOWLEDGE_OWNER_DB_PASSWORD:?set KNOWLEDGE_OWNER_DB_PASSWORD in .env}@postgres:5432/sentinal
+      SENTINAL_KNOWLEDGE_SERVER_APP_ROLE: sentinal_app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *server
+    command: ["serve", "--role", "api"]
+    environment:
+      <<: *server-env
+    deploy:
+      replicas: 2
+
+  embed:
+    <<: *server
+    command: ["serve", "--role", "embed"]
+    environment:
+      <<: *server-env
+      # Inference threads = the CPUs this replica gets; "0" (every core the
+      # runtime sees) oversubscribes a host shared with Postgres and the api
+      # replicas (Phase 7 load run). Polls fast: Bun.SQL has no LISTEN.
+      SENTINAL_KNOWLEDGE_SERVER_EMBED_THREADS: "2"
+      SENTINAL_KNOWLEDGE_SERVER_EMBED_POLL_MS: "100"
+
+  lb:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      KNOWLEDGE_SITE_ADDRESS: ":8080"
+    ports:
+      - "${KNOWLEDGE_HTTP_BIND:-127.0.0.1}:${KNOWLEDGE_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    # Traffic only after the namespaces exist. Depending on the one-shot also
+    # lets `docker compose up --wait` accept its exit (0).
+    depends_on:
+      api:
+        condition: service_started
+      namespaces:
+        condition: service_completed_successfully
+
+  # Declarative namespaces + auto-assignment rules (idempotent; re-run with
+  # `docker compose up namespaces` after editing the file).
+  namespaces:
+    <<: *image
+    entrypoint: ["sentinal-apply-namespaces"]
+    command: ["/config/namespaces.txt"]
+    environment:
+      <<: *app-env
+    volumes:
+      - ${KNOWLEDGE_NAMESPACES_FILE:-./examples/namespaces.txt}:/config/namespaces.txt:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # Recall canary (exit 1 below recall@10 0.95). Run it from cron:
+  #   docker compose --profile canary run --rm canary
+  canary:
+    <<: *image
+    profiles: ["canary"]
+    command: ["canary"]
+    environment:
+      <<: *app-env
+      SENTINAL_KNOWLEDGE_SERVER_CANARY_TARGETS: ${KNOWLEDGE_CANARY_TARGETS:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # docker compose run --rm tokens create|list|revoke …
+  tokens:
+    <<: *image
+    profiles: ["tools"]
+    entrypoint: ["sentinal", "knowledge-server", "tokens"]
+    environment:
+      SENTINAL_KNOWLEDGE_SERVER_TOKENS_FILE: /var/lib/sentinal/secrets/tokens.json
+    volumes:
+      - secrets:/var/lib/sentinal/secrets
+    depends_on:
+      tokens-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # docker compose run --rm admin namespaces list | projects … | aliases …
+  admin:
+    <<: *image
+    profiles: ["tools"]
+    entrypoint: ["sentinal", "knowledge-server"]
+    environment:
+      <<: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+volumes:
+  pgdata:
+  secrets:
+  caddy-data:

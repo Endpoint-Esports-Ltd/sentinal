@@ -1,0 +1,82 @@
+{
+  "pass_summary": "Phase 8 matches the plan and the binding approval answers: an isolated opt-in E2E harness (phase8- docker only, env scrub + loopback/temp-root guard, PID-only kills) covers the ephemeral, team, outage/WRITE_TIMEOUT/killed-job, security, routing and OpenCode scenarios, plus docs and rules. No product code changed. The remaining issues are a stale comment that contradicts the measured WRITE_TIMEOUT behaviour, and a few guard and assertion gaps that could weaken the test's safety or let checks pass trivially.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 5,
+  "truths_total": 7,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "spec_compliance",
+      "title": "Outage file header still claims the HTTP client retries WRITE_TIMEOUT itself",
+      "description": "tests/e2e/knowledge-outage.e2e.ts:6-9 says the write is retried 'both through the HTTP client's own retry and through the outbox + flush'. The test body (lines 176-191) and accepted deviation 2 say otherwise: the write-through call queues the write, and the outbox replay (flush) re-sends the same uid. Task 5's notes in the plan (line 267) still describe the old expectation, and the plan has no recorded deviation for it. The rules say WRITE_TIMEOUT 'is retried like any 503', which is ambiguous about which layer does the retry.",
+      "suggested_fix": "Rewrite the header comment in knowledge-outage.e2e.ts to match the measured behaviour (write-through gets the 503, the write goes to the outbox, and flush/drain re-sends the same uid). Add the measured behaviour as a recorded deviation note under Task 5 in the plan. In .sentinal/rules/sentinal-knowledge-server.md, say whether the retry happens at the outbox replay or at the HTTP layer."
+    },
+    {
+      "severity": "suggestion",
+      "category": "risk_mitigation",
+      "title": "OpenCode spawns do not re-run assertKnowledgeEnvContained right before spawning",
+      "description": "Plan line 79 says every custom spawn, including the OpenCode 1 subprocess and the OpenCode 2 server, calls assertEnvContained + assertKnowledgeEnvContained first. In tests/e2e/knowledge-opencode.e2e.ts:214-224, the OpenCode 2 env is built from serverEnv(sb) plus the knowledge URL and token, then passed to startServer without the knowledge guard. The OpenCode 1 Bun.spawn at :324 uses j.env without calling the guard again. The risk is low: createJob scrubs sb.env in place and runs the guard at creation, and the URL is the loopback server.",
+      "suggested_fix": "Call assertEnvContained(env, sb.home) and assertKnowledgeEnvContained(env, [root, sb.home]) on the OpenCode 2 env before startServer, and on j.env before the OpenCode 1 Bun.spawn. Alternatively, expose job.guard() and call it at both points."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "localTitles() returns [] on a missing DB or a query error, so 'not.toContain' checks can pass trivially",
+      "description": "tests/e2e/knowledge/job.ts:229-243 returns [] when memory.db does not exist or the SELECT throws. That means expect(b.localTitles()).not.toContain(title) (knowledge-ephemeral.e2e.ts:118, knowledge-opencode.e2e.ts:280/344) passes even if B never opened its own DB. Pre-mortem 1 is still largely covered by the server count = 1 check and the server-only author token:agents.",
+      "suggested_fix": "Add an existence check where the assertion is meant as proof, e.g. expect(existsSync(join(b.sentinalHome,'memory.db'))).toBe(true) after startSidecar. Let localTitles rethrow query errors instead of returning []."
+    },
+    {
+      "severity": "suggestion",
+      "category": "spec_compliance",
+      "title": "The plan's artifact table names exports that do not exist",
+      "description": "The Goal Verification artifact table lists server.ts exports `startKnowledgeServer`, `serverCli`. The implementation exports `createKnowledgeServer`, which has start()/stop()/restart()/admin()/adminOk()/createToken(). This is the accepted deviation 1, but the table was not updated, so future audits that grep for the names will fail.",
+      "suggested_fix": "Update the artifact row for tests/e2e/knowledge/server.ts to `createKnowledgeServer` (start/admin/createToken)."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "kill9 SIGKILLs the PID from sidecar.pid without checking which process it belongs to",
+      "description": "tests/e2e/knowledge/job.ts:271-281 reads <sentinalHome>/sidecar.pid and sends SIGKILL with no check that the PID still belongs to this job's sidecar. If the sidecar already exited and the PID was reused, an unrelated process would be killed. This is unlikely in a short test window, but the project's PID-ownership principle (runtime_stop) avoids exactly this.",
+      "suggested_fix": "Before the kill, check that the process is still this job's sidecar: confirm the socket is healthy, or that `ps -o command= -p <pid>` contains the job's SENTINAL_HOME. Skip the kill otherwise."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "SENTINAL_E2E_KNOWLEDGE=1 knowledge E2E passes (only it.failing for escalated bugs) and leaves no phase8- containers",
+      "status": "uncertain",
+      "evidence": "Shell access was denied, so it was not re-run. Each file's afterAll asserts its container is gone (listPhase8Containers). The orchestrator reports 34 pass / 0 fail with no leftovers. The only it.failing is at knowledge-routing.e2e.ts:398 and names its follow-up."
+    },
+    {
+      "truth": "--test-name-pattern \"job B recalls job A\" matches 0 tests in the default suite",
+      "status": "uncertain",
+      "evidence": "Not re-run. Files use *.e2e.ts / *.spec-e2e.ts names, which default discovery excludes, and describe.skipIf gates on SENTINAL_E2E_KNOWLEDGE=1. The orchestrator reports 0 tests."
+    },
+    {
+      "truth": "knowledge-ephemeral asserts B finds A's memory via memory-restore and memory_search with distinct homes/clones",
+      "status": "verified",
+      "evidence": "knowledge-ephemeral.e2e.ts:114-142 checks home and clone differ, the memory-restore stdout contains 'zircon cache layer', and memory_search returns the title with author token:agents. Server count = 1 at :144."
+    },
+    {
+      "truth": "knowledge-outage asserts Postgres count = 1 per uid after the WRITE_TIMEOUT retry and after flush",
+      "status": "verified",
+      "evidence": "knowledge-outage.e2e.ts:151,157 (outage flush), :187-191 (at least 2 forwarded creates, one uid, count 1), :208,215 (held writes replayed with the same uid set, count 1), :247 (killed job, count 1)."
+    },
+    {
+      "truth": "docs/knowledge-server.md links the operations guide, has both client samples (defaultNamespace + two match entries) and a Limits section naming the OIDC allow-list",
+      "status": "verified",
+      "evidence": "Link at line 11; match entries at 86/94 and 249/256; defaultNamespace at 87/272; '## Limits' at 306; 'allow-list' at 327. Config keys and CLI flags (login/--route/--client-id, flush --timeout, push --non-interactive) match src/knowledge/protocol/client-config.ts and src/cli/commands/knowledge.ts."
+    },
+    {
+      "truth": "docs/knowledge-server-operations.md contains `sentinal knowledge login`",
+      "status": "verified",
+      "evidence": "Line 316. The samples now use the acme/globex placeholders, and no endpoint-esports origins remain in the docs (approval 5)."
+    },
+    {
+      "truth": ".sentinal/rules/sentinal-knowledge-server.md contains sql.begin and withScope",
+      "status": "verified",
+      "evidence": "The 'Bun.SQL rule' section says every hot-path statement runs in `sql.begin` or `withScope`."
+    }
+  ]
+}

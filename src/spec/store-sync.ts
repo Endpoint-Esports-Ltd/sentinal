@@ -16,6 +16,7 @@ import {
   specKey,
   withDeferredFks,
 } from "../memory/spec-key.js";
+import { emitSpecSynced } from "./sync-hooks.js";
 import type { Spec } from "./types.js";
 
 /** `syncFromPlanFile` with an already-canonical key. */
@@ -156,6 +157,8 @@ export function syncPlanCanonical(
     );
   }
 
+  // Phase 6: the knowledge client pushes the spec to the project's server.
+  emitSpecSynced({ projectPath, slug: spec.id, key });
   return { ...spec, key, projectPath };
 }
 

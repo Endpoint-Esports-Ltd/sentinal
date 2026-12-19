@@ -100,7 +100,7 @@ function buildCurrentPlatform() {
   }
   execSync(
     `bun build --compile --target=${target} src/cli/index.ts --outfile ${outfile} ` +
-      `--external @xenova/transformers --external sqlite-vec ` +
+      `--external @xenova/transformers --external @huggingface/transformers --external sqlite-vec ` +
       `--define __SENTINAL_VERSION__="'${version}'"`,
     { cwd: REPO_ROOT, stdio: "inherit" },
   );

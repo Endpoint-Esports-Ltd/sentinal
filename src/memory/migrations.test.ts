@@ -60,6 +60,7 @@ describe("runMigrations", () => {
         .all() as Array<{ version: number }>
     ).map((r) => r.version);
     expect(recorded).toContain(15);
+    expect(recorded).toContain(16);
     const cols = (
       db.prepare("PRAGMA table_info(worktrees)").all() as Array<{
         name: string;

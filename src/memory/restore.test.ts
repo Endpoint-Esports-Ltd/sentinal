@@ -72,8 +72,9 @@ describe("restoreContext", () => {
       projectPath: "/test/project",
     });
 
-    expect(result.markdown).toContain("### Key Decisions");
-    expect(result.markdown).toContain("Chose repository pattern");
+    expect(result.markdown).toContain(
+      "[decision] Chose repository pattern for data access",
+    );
   });
 
   it("should include recent discoveries", async () => {
@@ -88,8 +89,7 @@ describe("restoreContext", () => {
       projectPath: "/test/project",
     });
 
-    expect(result.markdown).toContain("### Recent Discoveries");
-    expect(result.markdown).toContain("CDK virtual scroll");
+    expect(result.markdown).toContain("[discovery] CDK virtual scroll");
   });
 
   it("should include patterns", async () => {
@@ -104,8 +104,7 @@ describe("restoreContext", () => {
       projectPath: "/test/project",
     });
 
-    expect(result.markdown).toContain("### Patterns");
-    expect(result.markdown).toContain("class-validator");
+    expect(result.markdown).toContain("[pattern] All DTOs use class-validator");
   });
 
   it("should show unresolved errors as active issues", async () => {
@@ -122,35 +121,7 @@ describe("restoreContext", () => {
       projectPath: "/test/project",
     });
 
-    expect(result.markdown).toContain("### Active Issues");
-    expect(result.markdown).toContain("Race condition");
-  });
-
-  it("should NOT show errors that have been fixed", async () => {
-    service.addObservation(
-      makeObservation({
-        type: "error",
-        title: "Build failed due to missing import",
-        filePaths: ["src/app.ts"],
-        timestamp: Date.now() - 10000,
-      }),
-    );
-
-    service.addObservation(
-      makeObservation({
-        type: "fix",
-        title: "Fixed missing import in app.ts",
-        filePaths: ["src/app.ts"],
-        timestamp: Date.now() - 5000,
-      }),
-    );
-
-    const result = await restoreContext(service, {
-      projectPath: "/test/project",
-    });
-
-    // Error should not appear in Active Issues since it was fixed
-    expect(result.markdown).not.toContain("### Active Issues");
+    expect(result.markdown).toContain("[error] Race condition");
   });
 
   it("should include recent fixes", async () => {
@@ -165,8 +136,7 @@ describe("restoreContext", () => {
       projectPath: "/test/project",
     });
 
-    expect(result.markdown).toContain("### Recent Fixes");
-    expect(result.markdown).toContain("Fixed auth token");
+    expect(result.markdown).toContain("[fix] Fixed auth token");
   });
 
   it("should respect recentLimit", async () => {
@@ -204,8 +174,8 @@ describe("restoreContext", () => {
     expect(result.markdown).toContain("*(truncated)*");
   });
 
-  it("should format dates as YYYY-MM-DD", async () => {
-    const specificDate = new Date("2026-03-08T12:00:00Z").getTime();
+  it("should show each item's age (Phase 10 id index)", async () => {
+    const specificDate = Date.now() - 3 * 86_400_000;
     service.addObservation(
       makeObservation({
         type: "decision",
@@ -218,7 +188,7 @@ describe("restoreContext", () => {
       projectPath: "/test/project",
     });
 
-    expect(result.markdown).toContain("2026-03-08");
+    expect(result.markdown).toContain("Test date formatting (3d ago)");
   });
 
   it("should show file-context-aware related observations", async () => {
@@ -257,26 +227,9 @@ describe("restoreContext", () => {
       currentFiles: ["src/auth/auth.service.ts"],
     });
 
-    // Should have the "Related to Current Files" section
-    // with the error/fix related to auth.service.ts
-    expect(result.markdown).toContain("auth");
+    // currentFiles feed the entity list: the auth items are restored
+    expect(result.markdown).toContain("[fix] Fixed type error in auth service");
     expect(result.hasMemory).toBe(true);
-  });
-
-  it("should not show Related to Current Files when no currentFiles provided", async () => {
-    service.addObservation(
-      makeObservation({
-        type: "error",
-        title: "Some error",
-        filePaths: ["src/foo.ts"],
-      }),
-    );
-
-    const result = await restoreContext(service, {
-      projectPath: "/test/project",
-    });
-
-    expect(result.markdown).not.toContain("### Related to Current Files");
   });
 
   // ─── Semantic Restore ──────────────────────────────────────────────────

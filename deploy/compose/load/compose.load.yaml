@@ -1,0 +1,74 @@
+# Load overlay (Phase 7): the unchanged tests/load suite against the compose
+# stack, with Postgres, the servers, the LB and k6 pinned to disjoint CPUs.
+# Driven by run.sh (see README.md) — not for production.
+#
+# Defaults fit a 10-vCPU Docker VM; override any set with LOAD_CPUS_*:
+#   postgres 0-2 | api 3-4 (both replicas) | embed 5-6 | lb 7 | k6 8-9
+#   all (profile `all`, the combined comparison) 3-6, run alone.
+# Relative paths resolve against deploy/compose (the base file's directory).
+
+x-load-server-env: &load-server-env
+  SENTINAL_KNOWLEDGE_SERVER_DATABASE_URL: ${LOAD_APP_DB_URL:?run deploy/compose/load/run.sh}
+  SENTINAL_KNOWLEDGE_SERVER_APP_ROLE: sentinal_load_app
+  SENTINAL_KNOWLEDGE_SERVER_AUTH: tokens
+  SENTINAL_KNOWLEDGE_SERVER_RATE_PER_MIN: "0"
+  SENTINAL_KNOWLEDGE_SERVER_TOKENS_FILE: /load/server-tokens.json
+
+services:
+  postgres:
+    cpuset: ${LOAD_CPUS_POSTGRES:-0-2}
+    cpus: ${LOAD_CPUS_POSTGRES_N:-3}
+    # Loopback only: tests/load/seed.ts and run.sh's resets run on the host.
+    ports:
+      - "127.0.0.1:${LOAD_PG_PORT:-55432}:5432"
+
+  api:
+    cpuset: ${LOAD_CPUS_API:-3-4}
+    environment:
+      <<: *load-server-env
+    volumes:
+      - ${LOAD_OUT:?run deploy/compose/load/run.sh}:/load:ro
+
+  embed:
+    cpuset: ${LOAD_CPUS_EMBED:-5-6}
+    cpus: ${LOAD_CPUS_EMBED_N:-2}
+    environment:
+      <<: *load-server-env
+      # Default 0 (every core, the Phase 4 carry-over). Inside a cpuset, the
+      # runtime still sees the whole VM's CPUs; diagnostics may pin a count.
+      SENTINAL_KNOWLEDGE_SERVER_EMBED_THREADS: ${LOAD_EMBED_THREADS:-0}
+    volumes:
+      - ${LOAD_OUT:?run deploy/compose/load/run.sh}:/load:ro
+
+  lb:
+    cpuset: ${LOAD_CPUS_LB:-7}
+    cpus: ${LOAD_CPUS_LB_N:-1}
+
+  # --role all on the api + embed CPUs, for the split-vs-combined comparison.
+  # run.sh stops lb/api/embed first and sends k6 straight to it.
+  all:
+    image: ${KNOWLEDGE_IMAGE:-sentinal-knowledge:local}
+    profiles: ["all"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "10001:10001"
+    cpuset: ${LOAD_CPUS_ALL:-3-6}
+    command: ["serve", "--role", "all"]
+    environment:
+      <<: *load-server-env
+      SENTINAL_KNOWLEDGE_SERVER_METRICS: loopback
+    volumes:
+      - ${LOAD_OUT:?run deploy/compose/load/run.sh}:/load:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["k6"]
+    cpuset: ${LOAD_CPUS_K6:-8-9}
+    cpus: ${LOAD_CPUS_K6_N:-2}
+    volumes:
+      - ${LOAD_OUT:?run deploy/compose/load/run.sh}:/load
+      - ../../tests/load:/scripts:ro

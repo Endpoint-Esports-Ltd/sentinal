@@ -23,6 +23,8 @@ import { MemoryStore, getDbPath } from "./store.js";
 import { MemoryService } from "./service.js";
 import { registerMemoryTools } from "./mcp-tools.js";
 import { SidecarClient } from "../sidecar/client.js";
+import { PID_A, obs } from "../knowledge/server/testing/app-fixture.js";
+import { fakeServer } from "../knowledge/client/fake-server.js";
 
 interface ConnectedServer {
   client: Client;
@@ -208,6 +210,121 @@ describe("memory_maintain registration (M6b / Truth 10)", () => {
       store.close();
     }
   });
+
+  it("leaves rows of projects routed to a knowledge server untouched and says so", async () => {
+    const store = new MemoryStore(join(tempHome, "routed.db"));
+    try {
+      const old = Date.now() - 400 * 24 * 60 * 60 * 1000;
+      const add = (projectPath: string, title: string) =>
+        store.insertObservation({
+          sessionId: "s",
+          projectPath,
+          timestamp: old,
+          type: "discovery",
+          title,
+          content: "c",
+          filePaths: [],
+          tags: [],
+          metadata: {},
+        }).id;
+      const local = add("/local", "local row");
+      const routed = add("/routed", "routed row");
+      const db = store.getRawDb();
+      db.prepare(
+        "INSERT INTO knowledge_sync_state (project_path, route, project_id, watermark_id, created_at) VALUES ('/routed', 'team', 'pid1_x', 0, 0)",
+      ).run();
+      const score = (id: number) =>
+        (
+          db
+            .prepare("SELECT quality_score AS q FROM observations WHERE id = ?")
+            .get(id) as { q: number }
+        ).q;
+      const server = new McpServer({ name: "t", version: "0.0.1" });
+      registerMemoryTools(server, { store });
+      const { client, close } = await connect(server);
+      const run = async (args: Record<string, unknown>) =>
+        (
+          (await client.callTool({
+            name: "memory_maintain",
+            arguments: args,
+          })) as { content: Array<{ text: string }> }
+        ).content[0]!.text;
+      try {
+        const preview = await run({ action: "decay", dry_run: true });
+        expect(preview).toContain("1 observations would decay");
+        expect(preview).toContain("knowledge:admin");
+        expect(preview).toContain("team");
+        const decay = await run({ action: "decay" });
+        expect(decay).toContain("1 observations would decay");
+        expect(score(local)).toBeLessThan(1);
+        expect(score(routed)).toBe(1);
+        db.prepare("UPDATE observations SET quality_score = 0.01").run();
+        const prune = await run({ action: "prune" });
+        expect(prune).toContain("Pruned 1 observations");
+        expect(store.getObservation(routed)).not.toBeNull();
+        expect(store.getObservation(local)).toBeNull();
+        expect(await run({ action: "stats" })).toContain("knowledge:admin");
+      } finally {
+        await close();
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("sends routed projects' maintenance to the server in production shape (Phase 6)", async () => {
+    const fake = await fakeServer();
+    await fake.call("POST", `/v1/projects/${PID_A}/observations`, {
+      as: "alice",
+      body: obs(),
+    });
+    const seed = new MemoryStore();
+    seed
+      .getRawDb()
+      .prepare(
+        "INSERT INTO knowledge_sync_state (project_path, route, project_id, watermark_id, created_at) VALUES ('/routed', 'env', ?, 0, 0)",
+      )
+      .run(PID_A);
+    seed.close();
+    const run = async (token: string, args: Record<string, unknown>) => {
+      const server = new McpServer({ name: "t", version: "0.0.1" });
+      registerMemoryTools(server, {
+        client: SidecarClient.buildForTest("http://127.0.0.1:1"),
+        store: null,
+        knowledge: {
+          env: {
+            SENTINAL_HOME: tempHome,
+            SENTINAL_KNOWLEDGE_URL: "http://127.0.0.1:9",
+            SENTINAL_KNOWLEDGE_TOKEN: token,
+          },
+          fetch: fake.fetch,
+          sleep: async () => {},
+        },
+      });
+      const { client, close } = await connect(server);
+      try {
+        return (
+          (await client.callTool({
+            name: "memory_maintain",
+            arguments: args,
+          })) as { content: Array<{ text: string }> }
+        ).content[0]!.text;
+      } finally {
+        await close();
+      }
+    };
+    const admin = await run("admin", { action: "decay", dry_run: true });
+    expect(admin).toContain("env /routed: [DRY RUN] decay:");
+    expect(
+      fake.calls.filter(
+        (c) => c === `POST /v1/projects/${PID_A}/admin/maintain`,
+      ),
+    ).toHaveLength(1);
+    expect(await run("alice", { action: "prune" })).toContain(
+      "requires knowledge:admin on env",
+    );
+    expect(await run("alice", { action: "stats" })).toContain("total 1");
+  }, 30_000);
 
   it("getDbPath resolves under the isolated home (sanity for the scoped open)", () => {
     expect(getDbPath()).toBe(join(tempHome, "memory.db"));

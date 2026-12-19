@@ -271,14 +271,28 @@ describe("pre-edit context keyed by the file's project", () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  function fakeClient(projects: string[]): SidecarClient {
+  function fakeClient(
+    projects: string[],
+    seen: Array<{ recordUse?: boolean }> = [],
+  ): SidecarClient {
     return {
-      memorySearch: async (q: { project?: string }) => {
+      memorySearch: async (q: { project?: string; recordUse?: boolean }) => {
         projects.push(q.project ?? "");
+        seen.push(q);
         return [];
       },
     } as unknown as SidecarClient;
   }
+
+  it("should ask the sidecar to record use of the hits it shows", async () => {
+    const seen: Array<{ recordUse?: boolean }> = [];
+    await processPreEditGuide({
+      filePath: join(b, "src", "x.ts"),
+      cwd: a,
+      client: fakeClient([], seen),
+    });
+    expect(seen[0]?.recordUse).toBe(true);
+  }, 30_000);
 
   it("editing B/src/x.ts from cwd A searches B's memories", async () => {
     const projects: string[] = [];

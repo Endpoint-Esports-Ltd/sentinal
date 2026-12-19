@@ -1,0 +1,30 @@
+# OIDC overlay (Zitadel): agents and humans present Zitadel tokens — JWTs are
+# verified against the issuer's JWKS, opaque tokens (PATs of service users)
+# through RFC 7662 introspection. Static tokens stay enabled for break-glass
+# and CI. Zitadel setup (project, roles, the `knowledge_tenant` Action,
+# service users): docs/knowledge-server-operations.md.
+#
+#   docker compose -f compose.yaml -f compose.oidc.yaml up -d --wait
+#
+# Zitadel PATs carry no resource-owner claim, so a Zitadel Action adds
+# `knowledge_tenant` (the org id) and the server reads it as the tenant.
+# Tokens with no role claims can be mapped per subject with
+# KNOWLEDGE_OIDC_SUBJECT_GRANTS_FILE=/config/subject-grants.json
+# (examples/subject-grants.example.json; mounted from KNOWLEDGE_CONFIG_DIR).
+
+x-oidc-env: &oidc-env
+  SENTINAL_KNOWLEDGE_SERVER_AUTH: oidc,tokens
+  SENTINAL_KNOWLEDGE_SERVER_OIDC_ISSUER: ${KNOWLEDGE_OIDC_ISSUER:?set KNOWLEDGE_OIDC_ISSUER in .env}
+  SENTINAL_KNOWLEDGE_SERVER_OIDC_AUDIENCE: ${KNOWLEDGE_OIDC_AUDIENCE:?set KNOWLEDGE_OIDC_AUDIENCE (the Zitadel project id) in .env}
+  SENTINAL_KNOWLEDGE_SERVER_OIDC_TENANT_CLAIM: ${KNOWLEDGE_OIDC_TENANT_CLAIM:-knowledge_tenant}
+  SENTINAL_KNOWLEDGE_SERVER_OIDC_INTROSPECTION_CLIENT_ID: ${KNOWLEDGE_OIDC_INTROSPECTION_CLIENT_ID:-}
+  SENTINAL_KNOWLEDGE_SERVER_OIDC_INTROSPECTION_CLIENT_SECRET: ${KNOWLEDGE_OIDC_INTROSPECTION_CLIENT_SECRET:-}
+  SENTINAL_KNOWLEDGE_SERVER_OIDC_SUBJECT_GRANTS_FILE: ${KNOWLEDGE_OIDC_SUBJECT_GRANTS_FILE:-}
+
+services:
+  api:
+    environment:
+      <<: *oidc-env
+  embed:
+    environment:
+      <<: *oidc-env

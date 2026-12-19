@@ -1,0 +1,51 @@
+{
+  "summary": "The plan covers every binding item from the stub's Scope and the Phase 4/6/7 carry-overs: ephemeral A/B recall, routing/namespaces/discovery/409/project-local url, the D11 team flows, outage plus same-uid WRITE_TIMEOUT retry, killed job with and without OUTBOX_DIR, dead letters for url/token/login/tenant changes plus the OIDC refresh drain, all three targets, the docs and the ops sign-in cross-reference. The deviations are declared and reasonable. The file-ownership rules are respected. The main risk is isolation. createSandbox spreads process.env, and assertEnvContained only checks HOME/XDG_CONFIG_HOME/CLAUDE_CONFIG_DIR/CLAUDE_PLUGIN_DATA/SENTINAL_HOME. Any SENTINAL_KNOWLEDGE_* or SENTINAL_KNOWLEDGE_SERVER_* in the developer's shell would therefore reach jobs and the server, and a job could then write to a real knowledge server or a real outbox directory. Several scenarios also need sharper assertions so they cannot pass for the wrong reason.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "must_fix": [
+    {
+      "title": "Inherited SENTINAL_KNOWLEDGE_* env can escape the sandbox",
+      "detail": "tests/e2e/harness/sandbox.ts:223-235 builds the job env as `{...process.env, HOME, …, SENTINAL_HOME}`. assertEnvContained (:322-355) does not look at SENTINAL_KNOWLEDGE_URL/_TOKEN/_TOKEN_FILE/_CONFIG/_OUTBOX_DIR/_NAMESPACE/_MODE. A developer with these set, for example to a real team server, would run jobs that write E2E observations to that server or into a real outbox.db. This matters most for a scenario that leaves the url unset, such as the 'local-only' or 'no knowledge.json' cases. The server spawn has the same problem: it inherits SENTINAL_KNOWLEDGE_SERVER_* and DATABASE_URL. Fix: in job.ts and server.ts, first delete every inherited key matching /^SENTINAL_KNOWLEDGE/ and also DATABASE_URL, then set only the values the scenario needs. Add a harness guard, unit-tested in harness.spec-e2e.ts, that fails when a URL is not loopback or when a CONFIG/TOKEN_FILE/OUTBOX_DIR path lies outside a test-owned temp root. The test-owned temp root covers the sandbox home and the killed-job 'volume' dir. Do not edit sandbox.ts; it is outside the owned paths."
+    },
+    {
+      "title": "Killed-job and outage scenarios must prove the drain, not just the final count",
+      "detail": "Task 5(b), 'without OUTBOX_DIR, write-through already delivered the pre-kill writes', can be flaky: the sidecar may still be queuing or draining when kill9() runs. Task 5(a) can pass for the wrong reason: B might write the observations itself, or A might have delivered them before the server went down. Fix for (b): poll Postgres until count = 1 per uid before kill9(), then assert the count is still 1 after the kill. Fix for (a): assert count = 0 on the server before the fresh-home flush, assert `knowledge status` from the fresh home lists the N queued rows, and assert count = 1 per uid after the flush. The fresh home must use the same url and the same token subject as A. The plan does not say this. Otherwise the binding check dead-letters the rows, which is the security scenario's expected outcome and not this one's."
+    }
+  ],
+  "should_fix": [
+    {
+      "title": "WRITE_TIMEOUT: retry happens inside the transport, not in drain/flush",
+      "detail": "src/knowledge/client/http-transport.ts has its own WRITE_TIMEOUT retry ('should surface WRITE_TIMEOUT as a transient coded error when retries run out'). The retry therefore probably comes from the transport, going back through the proxy, and not from a later drain/flush. Fix: have the proxy record request bodies. Assert at least 2 forwarded POSTs with the same uid, the second answered as a duplicate or with an idempotent 2xx, and Postgres count = 1. Also add a variant where the proxy keeps answering 503 until the transport gives up. That forces the outbox/flush path, then a flush through the proxy in pass mode with the same url (a different url would dead-letter). This covers the 'retried with the same uid' carry-over on both paths."
+    },
+    {
+      "title": "Dead-letter content check needs a positive control",
+      "detail": "Asserting that `knowledge dead-letters` output contains no title/content passes trivially if the output is empty. Fix: use unique sentinel strings in the queued titles and contents. Assert the output contains each dead-lettered id and the expected count. Assert none of the sentinel strings appear in stdout or stderr. Assert /readyz is 200 at flush time, as Pre-Mortem 3 says."
+    },
+    {
+      "title": "Spawning OC1 and the server outside sb.run skips assertEnvContained",
+      "detail": "sb.run is the only place that calls assertEnvContained, and it always runs entryCmd (dist/sentinal). The OC1 `bun` subprocess with a mock ctx, the server from source and the admin/tokens CLI are all custom spawns. Fix: have job.ts/server.ts call assertEnvContained(env, root) explicitly before every Bun.spawn. Give the server its own temp HOME/XDG_CONFIG_HOME/CLAUDE_CONFIG_DIR so the same guard applies to it. The server and its CLI run from repo cwd with bun, so also check that bunfig's test preload does not apply. It does not (preload is [test] only), but say so in the harness."
+    },
+    {
+      "title": "The in-test `git diff --quiet <base>` adapter check is brittle",
+      "detail": "Task 6 diffs against a base ref inside the test. The ref is unspecified (f1a6b80? main? distributed-knowledge?). The check fails in shallow or detached checkouts, and after a later legitimate adapter change it no longer proves anything. Fix: move 'no adapter change' to the DoD as a reviewer command with an explicit ref (`git diff --quiet distributed-knowledge -- targets/opencode/plugins src/opencode src/hooks`), or have the test skip with a reason when the ref is missing."
+    },
+    {
+      "title": "Ephemeral recall must prove the source is the server",
+      "detail": "Pre-Mortem 1 says 'B's memory.db did not contain it before the first remote read', but this is fragile: in remote mode the sidecar may mirror rows into the local DB. Fix: before B starts, assert both homes are distinct paths and that B's home has no memory.db or an empty one. Then also stop the server and confirm B's memory_search no longer returns A's title from the remote path, or that the result is marked remote with author/handle ≥ 2^40. That proves the server served it."
+    }
+  ],
+  "suggestions": [
+    {
+      "title": "State the token subject naming used for author assertions",
+      "detail": "Static-token authors are `token:${subject}` (src/knowledge/auth/tokens.ts:68). Task 4's `token:alice` therefore requires `tokens create --subject alice`. Say this explicitly. The OIDC subjects in the security tests must not start with `token:`, which mapClaims rejects."
+    },
+    {
+      "title": "Shell-glob run command depends on cwd",
+      "detail": "`bun test ./tests/e2e/knowledge-*.e2e.ts` relies on the shell expanding the glob. Document that it must run from the repo root, or list the files explicitly, matching the existing `e2e` script style."
+    },
+    {
+      "title": "Model download on first run",
+      "detail": "First run needs network for Xenova/gte-small. Add a gate.ts check that skips with a reason when the cache is empty and the model cannot be fetched, rather than letting /readyz time out."
+    }
+  ]
+}

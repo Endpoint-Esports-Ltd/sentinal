@@ -1,0 +1,13 @@
+# TLS overlay: Caddy serves https://$KNOWLEDGE_DOMAIN with an automatically
+# obtained and renewed certificate (ACME; the domain must resolve to this
+# host and ports 80/443 must be reachable).
+#
+#   docker compose -f compose.yaml -f compose.tls.yaml up -d --wait
+services:
+  lb:
+    environment:
+      KNOWLEDGE_SITE_ADDRESS: ${KNOWLEDGE_DOMAIN:?set KNOWLEDGE_DOMAIN in .env for TLS}
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"

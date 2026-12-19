@@ -52,8 +52,23 @@ export function registerSaveTool(
         .describe(
           "Also save to shared project memory (.sentinal/project-memory.json)",
         ),
+      visibility: z
+        .enum(["team", "private"])
+        .optional()
+        .describe(
+          "Knowledge-server projects: who can see it (default from config). Stored locally otherwise",
+        ),
     },
-    async ({ title, content, type, project, tags, filePaths, shared }) => {
+    async ({
+      title,
+      content,
+      type,
+      project,
+      tags,
+      filePaths,
+      shared,
+      visibility,
+    }) => {
       // Resolve real session ID when exactly one active session exists
       let sessionId = `mcp-${Date.now()}`;
       try {
@@ -80,7 +95,12 @@ export function registerSaveTool(
 
       let obsId: number;
       if (client) {
-        const result = await client.addObservation(obsPayload);
+        const result = await client.addObservation({
+          ...obsPayload,
+          // Phase 6: only sent when used, so old sidecars see today's body.
+          ...(visibility ? { visibility } : {}),
+          ...(shared ? { shared: true } : {}),
+        });
         obsId = result.id;
       } else {
         const result = service!.addObservation({
@@ -88,6 +108,12 @@ export function registerSaveTool(
           timestamp: Date.now(),
         });
         obsId = result.id;
+        if (visibility) {
+          store
+            ?.getRawDb()
+            .prepare("UPDATE observations SET visibility = ? WHERE id = ?")
+            .run(visibility, obsId);
+        }
       }
 
       // Also save to shared project memory if requested

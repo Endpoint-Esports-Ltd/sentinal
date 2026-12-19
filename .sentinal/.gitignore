@@ -1,5 +1,5 @@
 # Ignore everything in .sentinal/ except shared project memory, the runtime
-# contract, rules, and skills.
+# contract, related projects, the project id, rules, and skills.
 #
 # ⛔ HAND-MAINTAINED. `!continue-here.md` is a deliberate local customisation
 # (see docs/plans/2026-07-19-sentinal-gitignore-track-skills-rules.md:28), so
@@ -13,6 +13,7 @@
 !project-memory.json
 !runtime.json
 !related.json
+!project-id
 !continue-here.md
 !rules
 !rules/

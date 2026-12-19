@@ -60,38 +60,29 @@ export async function rebuildVectorIndex(
 
   const db = store.getRawDb();
 
-  // Clear existing vectors
-  try {
-    db.run("DELETE FROM observation_vectors");
-  } catch {
-    // Table might not exist yet — that's fine, initialize will create it
+  // Clear existing vectors (legacy v1, v2 and the meta cursor)
+  for (const table of [
+    "observation_vectors",
+    "observation_vectors_v2",
+    "observation_vector_meta",
+  ]) {
+    try {
+      db.run(`DELETE FROM ${table}`);
+    } catch {
+      // Table might not exist yet — that's fine, initialize will create it
+    }
   }
 
   // Re-index all observations
-  const rows = db
-    .prepare(
-      "SELECT id, title, content, tags, project_path, timestamp FROM observations ORDER BY id",
-    )
-    .all() as Array<{
-    id: number;
-    title: string;
-    content: string;
-    tags: string;
-    project_path: string;
-    timestamp: number;
-  }>;
+  const ids = db
+    .prepare("SELECT id FROM observations ORDER BY id")
+    .all() as Array<{ id: number }>;
 
   let indexed = 0;
-  for (const row of rows) {
-    const tags: string[] = JSON.parse(row.tags || "[]");
-    const count = await vectorStore.indexObservation(
-      row.id,
-      row.title,
-      row.content,
-      tags,
-      row.project_path,
-      row.timestamp,
-    );
+  for (const { id } of ids) {
+    const obs = store.getObservation(id);
+    if (!obs) continue;
+    const count = await vectorStore.indexObservation(obs);
     if (count > 0) indexed++;
   }
 

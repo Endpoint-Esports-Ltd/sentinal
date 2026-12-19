@@ -15,10 +15,25 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    # Postgres + pgvector for the knowledge server's opt-in *.pg.test.ts files
+    # (SENTINAL_TEST_PG_URL below). The tests create and drop their own
+    # databases and roles, so the superuser is only used by the harness.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.10
 
@@ -33,6 +48,8 @@ jobs:
       - run: bun run lint
       - run: bun run format:check
       - run: bun test --timeout 30000
+        env:
+          SENTINAL_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
 
   release:
     name: Release
@@ -43,16 +60,19 @@ jobs:
       issues: write
       pull-requests: write
     runs-on: ubuntu-latest
+    outputs:
+      # The version semantic-release just tagged ('' when nothing was released).
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.10
 
@@ -63,3 +83,28 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npx semantic-release
+
+      # @semantic-release/git commits and tags the release locally, so a new
+      # release is a v<semver> tag pointing at HEAD; otherwise nothing is.
+      - name: Released version
+        id: version
+        run: |
+          tag=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "released: ${tag:-none}"
+
+  # Multi-arch knowledge-server image (deploy.yml). Built and checked on every
+  # release; pushed to ghcr.io only when the repository variable
+  # KNOWLEDGE_IMAGE_PUSH is 'true'. Tags created with GITHUB_TOKEN trigger no
+  # workflow, hence the explicit chaining.
+  image:
+    name: Knowledge-server image
+    needs: release
+    if: needs.release.outputs.version != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+      push: ${{ vars.KNOWLEDGE_IMAGE_PUSH == 'true' }}

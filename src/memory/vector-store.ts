@@ -4,8 +4,12 @@
  * sqlite-vec integration for semantic search.
  * Manages vector embeddings alongside the main observations table.
  *
- * Uses the granular document model: each observation field (title, content, tag)
- * becomes a separate vector document for better retrieval precision.
+ * Phase 10: one composed text per observation (type, title, tags, files,
+ * content), embedded by the retrieval core as ≤ 4 chunk vectors in
+ * `observation_vectors_v2` (cosine, tagged with the model key and project,
+ * rowid `id*4 + chunk`); `observation_vector_meta` records which observations
+ * are embedded with which model (the re-embed cursor). The legacy per-field
+ * `observation_vectors` table is created but no longer written.
  *
  * Gracefully degrades: if sqlite-vec or Homebrew SQLite is unavailable,
  * `isAvailable()` returns false and callers fall back to FTS5-only search.
@@ -16,50 +20,53 @@ import { platform } from "node:os";
 import { EmbeddingService } from "./embeddings.js";
 import { EMBEDDING_CONSTANTS } from "./embeddings.js";
 import { SEARCH_CONSTANTS } from "./types.js";
+import { composeEmbeddingText } from "../retrieval/compose.js";
 import { resolveSqliteVecPath, SETUP_HINT } from "./native-deps.js";
 import {
+  CHUNKS_PER_OBSERVATION,
   deleteVectorRowsForObservation,
-  VECTORS_PER_OBSERVATION,
 } from "./vector-cleanup.js";
+import {
+  countV2Vectors,
+  coverageOf,
+  createV2Tables,
+  knnV2,
+  writeObservationVectors,
+} from "./vector-store-v2.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export interface VectorMetadata {
-  observationId: number;
-  fieldType: "title" | "content" | "tag";
-  project: string;
-  timestamp: number;
+/** What `indexObservation` needs from an observation. */
+export interface IndexableObservation {
+  id: number;
+  type?: string;
+  title: string;
+  content: string;
+  tags?: readonly string[];
+  filePaths?: readonly string[];
+  projectPath: string;
 }
 
 export interface VectorSearchOptions {
   limit?: number;
+  /** Only this project's vectors (filtered inside the KNN). */
   project?: string;
-  recencyWindowMs?: number;
 }
 
 export interface VectorResult {
-  rowid: number;
-  distance: number;
   observationId: number;
-  fieldType: string;
-  project: string;
-  timestamp: number;
+  /** Best (smallest) cosine distance over the observation's chunks. */
+  distance: number;
+  /** `1 − distance` (cosine similarity). */
+  score: number;
+}
+
+export interface VectorCoverage {
+  covered: number;
+  total: number;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-
-/** Raw row from sqlite-vec query (snake_case columns) */
-interface RawVectorRow {
-  rowid: number;
-  distance: number;
-  observation_id: number;
-  field_type: string;
-  project: string;
-  timestamp: number;
-}
-
-/** Over-fetch multiplier for KNN when post-filtering is needed */
-const KNN_OVERFETCH = 3;
 
 const HOMEBREW_SQLITE_PATHS = [
   "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib", // macOS ARM
@@ -132,6 +139,8 @@ export class VectorStore {
   }
 
   private createTables(): void {
+    // v1 (legacy per-field MiniLM vectors) is kept so old DBs and callers
+    // are unaffected; nothing writes to it any more.
     this.db.run(`
       CREATE VIRTUAL TABLE IF NOT EXISTS observation_vectors USING vec0(
         embedding float[${EMBEDDING_CONSTANTS.DIMENSIONS}],
@@ -141,6 +150,12 @@ export class VectorStore {
         +timestamp INTEGER
       )
     `);
+    createV2Tables(this.db, this.embeddings.dimensions);
+  }
+
+  /** The model key the current embedder writes and searches. */
+  get modelKey(): string {
+    return this.embeddings.modelKey;
   }
 
   /** Whether sqlite-vec is loaded and the vector table exists */
@@ -156,139 +171,123 @@ export class VectorStore {
   // ─── Document Management ──────────────────────────────────────────────
 
   /**
-   * Index an observation's fields as vector documents (granular model).
-   * Creates separate vectors for title, content, and each tag.
+   * Embed an observation's composed text (`composeEmbeddingText`: type,
+   * title, tags, files, content) as ≤ 4 chunk vectors tagged with the model
+   * key, replacing any vectors it had, and record it in
+   * `observation_vector_meta`. Returns the number of chunks written.
+   *
+   * The positional form is the pre-Phase-10 signature, kept for callers.
    */
+  async indexObservation(obs: IndexableObservation): Promise<number>;
   async indexObservation(
     observationId: number,
     title: string,
     content: string,
     tags: string[],
     project: string,
-    timestamp: number,
+    timestamp?: number,
+  ): Promise<number>;
+  async indexObservation(
+    obsOrId: IndexableObservation | number,
+    title?: string,
+    content?: string,
+    tags?: string[],
+    project?: string,
   ): Promise<number> {
-    if (!this.available || !this.embeddings.isAvailable()) return 0;
-
-    const texts: string[] = [title, content, ...tags];
-    const fieldTypes: VectorMetadata["fieldType"][] = [
-      "title",
-      "content",
-      ...tags.map(() => "tag" as const),
-    ];
-
-    const embeddings = await this.embeddings.embedBatch(texts);
-
-    const stmt = this.db.prepare(`
-      INSERT INTO observation_vectors(rowid, embedding, observation_id, field_type, project, timestamp)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
-    let indexed = 0;
-    // Reserve space: up to VECTORS_PER_OBSERVATION vectors per observation
-    const baseRowid = observationId * VECTORS_PER_OBSERVATION;
-
-    for (let i = 0; i < embeddings.length; i++) {
-      const rowid = baseRowid + i;
-      try {
-        stmt.run(
-          rowid,
-          EmbeddingService.toBlob(embeddings[i]),
-          observationId,
-          fieldTypes[i],
-          project,
-          timestamp,
-        );
-        indexed++;
-      } catch {
-        // Skip duplicates on re-index
-      }
-    }
-
-    return indexed;
+    if (!this.available) return 0;
+    const obs: IndexableObservation =
+      typeof obsOrId === "number"
+        ? {
+            id: obsOrId,
+            title: title ?? "",
+            content: content ?? "",
+            tags: tags ?? [],
+            projectPath: project ?? "",
+          }
+        : obsOrId;
+    await this.embeddings.initialize();
+    if (!this.embeddings.isAvailable()) return 0;
+    const chunks = await this.embeddings.embedDocument(
+      composeEmbeddingText({
+        type: obs.type ?? "",
+        title: obs.title,
+        content: obs.content,
+        tags: obs.tags,
+        filePaths: obs.filePaths,
+      }),
+    );
+    writeObservationVectors(this.db, obs.id, chunks, {
+      modelKey: this.embeddings.modelKey,
+      project: obs.projectPath,
+    });
+    return chunks.length;
   }
 
-  /**
-   * Remove all vector documents for an observation.
-   */
+  /** Remove all vectors (v1, v2) and vector meta of an observation. */
   removeObservation(observationId: number): void {
     if (!this.available) return;
-
-    // Delete all vectors in the reserved rowid range (shared primitive —
-    // the same cleanup the prune paths in MemoryStore use).
     deleteVectorRowsForObservation(this.db, observationId);
   }
 
   // ─── Search ───────────────────────────────────────────────────────────
 
   /**
-   * Semantic KNN search. Returns observation IDs ranked by vector similarity.
-   * Post-filters by project and recency since sqlite-vec doesn't support
-   * WHERE on auxiliary columns during KNN queries.
+   * Semantic KNN over the current model's v2 vectors, filtered by project
+   * inside the KNN (vec0 metadata columns). Chunks are max-pooled per
+   * observation. No recency window: freshness handles age.
    */
   async search(
     query: string,
     options: VectorSearchOptions = {},
   ): Promise<VectorResult[]> {
     if (!this.available || !this.embeddings.isAvailable()) return [];
-
     const limit = options.limit ?? SEARCH_CONSTANTS.DEFAULT_LIMIT;
-    const queryEmbedding = await this.embeddings.embed(query);
-    const queryBlob = EmbeddingService.toBlob(queryEmbedding);
-
-    // Over-fetch to account for post-filtering
-    const knnLimit =
-      options.project || options.recencyWindowMs
-        ? limit * KNN_OVERFETCH
-        : limit;
-
-    const rawRows = this.db
-      .prepare(
-        `SELECT rowid, distance, observation_id, field_type, project, timestamp
-         FROM observation_vectors
-         WHERE embedding MATCH ?
-           AND k = ?
-         ORDER BY distance`,
-      )
-      .all(queryBlob, knnLimit) as RawVectorRow[];
-
-    const rows = rawRows.map(deserializeVectorRow);
-
-    // Post-filter
-    let filtered = rows;
-
-    if (options.project) {
-      filtered = filtered.filter((r) => r.project === options.project);
+    const q = await this.embeddings.embed(query);
+    const rows = knnV2(this.db, EmbeddingService.toBlob(q), {
+      k: limit * CHUNKS_PER_OBSERVATION,
+      modelKey: this.embeddings.modelKey,
+      project: options.project,
+    });
+    const best = new Map<number, number>();
+    for (const r of rows) {
+      const cur = best.get(r.observationId);
+      if (cur === undefined || r.distance < cur) {
+        best.set(r.observationId, r.distance);
+      }
     }
-
-    if (options.recencyWindowMs) {
-      const cutoff = Date.now() - options.recencyWindowMs;
-      filtered = filtered.filter((r) => r.timestamp > cutoff);
-    }
-
-    return filtered.slice(0, limit);
+    return [...best.entries()]
+      .map(([observationId, distance]) => ({
+        observationId,
+        distance,
+        score: 1 - distance,
+      }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, limit);
   }
 
-  /**
-   * Get the total number of vector documents indexed.
-   */
+  // ─── Status ───────────────────────────────────────────────────────────
+
+  /** Observations embedded with the current model, of all observations. */
+  coverage(modelKey: string = this.embeddings.modelKey): VectorCoverage {
+    return coverageOf(this.db, modelKey);
+  }
+
+  /** Number of v2 vector rows (chunks) of the current model. */
   getVectorCount(): number {
     if (!this.available) return 0;
-    const row = this.db
-      .prepare("SELECT COUNT(*) as count FROM observation_vectors")
-      .get() as { count: number } | null;
-    return row?.count ?? 0;
+    return countV2Vectors(this.db, this.embeddings.modelKey);
   }
-}
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function deserializeVectorRow(row: RawVectorRow): VectorResult {
-  return {
-    rowid: row.rowid,
-    distance: row.distance,
-    observationId: row.observation_id,
-    fieldType: row.field_type,
-    project: row.project,
-    timestamp: row.timestamp,
-  };
+  /** Number of legacy v1 (per-field MiniLM) vector rows. */
+  getLegacyVectorCount(): number {
+    if (!this.available) return 0;
+    try {
+      const row = this.db
+        .prepare("SELECT COUNT(*) as count FROM observation_vectors")
+        .get() as { count: number } | null;
+      return row?.count ?? 0;
+    } catch {
+      return 0;
+    }
+  }
 }

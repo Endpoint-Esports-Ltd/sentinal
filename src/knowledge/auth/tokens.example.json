@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "tokens": [
+    {
+      "id": "ci-agents-endpoint",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tenant": "default",
+      "subject": "ci-agents",
+      "scopes": ["knowledge:read", "knowledge:write"],
+      "namespaces": ["endpoint"],
+      "expiresAt": "2027-12-31T23:59:59Z"
+    },
+    {
+      "id": "ops-admin",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "subject": "ops",
+      "scopes": ["knowledge:admin"],
+      "namespaces": "*"
+    },
+    {
+      "id": "single-project-reader",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "subject": "dashboard",
+      "scopes": ["knowledge:read"],
+      "namespaces": ["hcd"],
+      "projects": [
+        "pid1_0000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    }
+  ]
+}

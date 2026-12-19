@@ -12,6 +12,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { MemoryService } from "./service.js";
 import type { MemoryStats, VectorSearchStats } from "./types.js";
+import { formatCoverage } from "./reembed-status.js";
 import type { SidecarClient } from "../sidecar/client.js";
 import { mcpText } from "../mcp/helpers.js";
 
@@ -70,6 +71,12 @@ export function formatMemoryStats(stats: MemoryStats): string {
     }
   }
 
+  if (stats.vectorCoverage) {
+    lines.push(
+      "",
+      ...formatCoverage(stats.vectorCoverage).map((l) => `- ${l}`),
+    );
+  }
   if (stats.vector) {
     lines.push("", "### Vector Search", ...formatVectorSection(stats.vector));
   }

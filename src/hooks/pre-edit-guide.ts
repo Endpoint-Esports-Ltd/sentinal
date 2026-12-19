@@ -74,6 +74,7 @@ export async function processPreEditGuide(
         query: fileBasename,
         project,
         limit: 10,
+        recordUse: true,
       });
       hits = results as SearchHit[];
     } catch {

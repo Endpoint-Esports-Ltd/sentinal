@@ -14,6 +14,7 @@
  */
 
 import type { SidecarContext } from "./server.js";
+import { knowledgeClient } from "./knowledge-context.js";
 import { ok, fail, readBody } from "./response.js";
 import {
   MISSING_PROJECT_PATH,
@@ -70,6 +71,13 @@ export async function handleSpecMetricsRequest(
   try {
     const spec = ctx.specStore.getSpecTiming(specId, project);
     const tasks = spec ? ctx.specStore.getTaskTiming(specId, project) : [];
+    if (!spec && project) {
+      // Phase 6: a routed project's history lives on its knowledge server.
+      const remote = await knowledgeClient(ctx)
+        ?.specMetrics(project, specId)
+        .catch(() => null);
+      if (remote) return ok(remote satisfies SpecMetricsData);
+    }
     const data: SpecMetricsData = { spec, tasks };
     return ok(data);
   } catch (e) {

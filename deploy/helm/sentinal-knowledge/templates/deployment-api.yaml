@@ -1,0 +1,1 @@
+{{ include "sk.deployment" (dict "ctx" . "component" "api") }}

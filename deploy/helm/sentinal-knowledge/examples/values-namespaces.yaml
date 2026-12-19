@@ -1,0 +1,10 @@
+# One server, two namespaces (tokens-only: tenant `default`; with Zitadel use
+# the org id). The `endpoint` rule auto-assigns unassigned projects whose
+# origin matches; `hcd` projects are assigned explicitly or on first write.
+namespaces:
+  - tenant: default
+    name: endpoint
+    origins:
+      - github.com/endpoint-esports-ltd/*
+  - tenant: default
+    name: hcd

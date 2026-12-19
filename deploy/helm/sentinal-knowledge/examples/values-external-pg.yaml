@@ -1,0 +1,36 @@
+# Production: external HA Postgres (CloudNativePG shown; RDS is the same with
+# its endpoint). Create the Secrets out of band (e.g. External Secrets):
+#
+#   kubectl create secret generic knowledge-db \
+#     --from-literal=database-url='postgres://sentinal_app:…@knowledge-pg-rw:5432/sentinal' \
+#     --from-file=tokens.json=./tokens.json
+#   kubectl create secret generic knowledge-migrate \
+#     --from-literal=migrate-database-url='postgres://sentinal_owner:…@knowledge-pg-rw:5432/sentinal'
+database:
+  existingSecret: knowledge-db
+migrate:
+  existingSecret: knowledge-migrate
+api:
+  replicaCount: 3
+  antiAffinity: hard
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: sentinal-knowledge
+          app.kubernetes.io/component: api
+embed:
+  replicaCount: 2
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - knowledge.example.com
+  tls:
+    - secretName: knowledge-tls
+      hosts:
+        - knowledge.example.com

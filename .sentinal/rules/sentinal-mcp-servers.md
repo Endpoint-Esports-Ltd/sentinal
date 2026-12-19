@@ -45,6 +45,20 @@ one search per identity through the EXISTING `client.memorySearch` / `service.se
 route, so it works with old sidecars — merged round-robin (`src/memory/related-search.ts`; scores
 are not comparable across searches), deduped by id, truncated to `limit`, with a `Project` column.
 
+**Remote behaviour (knowledge server — `sentinal-knowledge-server.md`).** For a project routed to a
+knowledge server the memory tools are answered through the sidecar's knowledge client; the tool
+surface and the count (49) are unchanged:
+
+- `memory_save` takes `visibility` (`private` | `team`; defaults: auto-captured `error`/`fix`
+  private, everything else team — `knowledge.json` `visibility`). The reply's id is a **handle**
+  (≥ 2⁴⁰), accepted by `memory_get`/`memory_update`/`memory_delete`/`memory_timeline` and
+  `sentinal knowledge promote`.
+- `memory_search` results from the server carry an `Author` column (`token:<subject>` or the OIDC
+  subject) and take an `author` filter; local rows have no author (the tool says so).
+- `memory_maintain` also runs the action on the server for every routed project
+  (`remoteMaintain`, `POST …/admin/maintain`, one line per project; needs an admin scope).
+- `memory_share` (`.sentinal/project-memory.json`) is unrelated to server `team` visibility.
+
 ### Spec Workflow Domain (`src/spec/mcp-tools.ts`) — 10 tools
 
 | Tool                | Purpose                                                     |

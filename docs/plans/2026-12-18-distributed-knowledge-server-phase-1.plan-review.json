@@ -1,0 +1,56 @@
+{
+  "review_summary": "The plan covers every binding stub item (normalizer, precedence, gitignore v5, memo, the worktree invariant, globs, trust rule, CLI, portableIdForProjectKey, table tests), and its import graph is clean: identity.ts, project-key.ts and git/utils.ts reach no bun:sqlite. The main risks are two places where the trust and identity rules are weaker than D6 says: the 'trusted-no-remote' status, and local/file remotes producing portable pid1_ ids that can collide.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "scope_alignment",
+      "title": "'trusted-no-remote' goes beyond D6's trust rule",
+      "description": "D6: a committed .sentinal/project-id 'that differs from the origin-derived id is honoured only when the user's own config ... opts in'. Design decision 3 also honours the file without any opt-in whenever there is no usable remote. That covers repos with several remotes and no 'origin' (decision 7), remotes whose URL fails to parse, git-bundle or tarball checkouts, and clones whose origin was removed. In each case a committed file can claim another project's id, which is the exact 'clone claims another project's id' risk the plan's own Risks table lists as Med/High. The ambiguous multi-remote case is the worst: remotes exist, but the file wins.",
+      "suggested_fix": "Either (a) honour the file without opt-in only when the repo has zero remotes (not when they are ambiguous or unparseable), and still emit a warning; or (b) list 'trusted-no-remote' explicitly in the coordinator approval request as a deviation from D6's wording. Add unit rows for: multi-remote with no origin + file present, and unparseable remote + file present."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Local or file:// remotes give portable pid1_ ids that collide across machines",
+      "description": "Design decision 6 / Task 1: file remotes normalize to their lowercased absolute path, and relative ones (`./r`, `../repo`) take a 'path form'. A pid1_ id built from `/srv/git/app` or `../app` is marked portable (decision 5: portable = !pidl_), so unrelated repos on different machines that share a local path, or a relative remote name, get the same 'portable' id and would merge on the server in Phase 5/6. Relative remote paths also resolve differently depending on the checkout, which breaks the 'every clone resolves identically' goal.",
+      "suggested_fix": "Treat a remote that normalizes to a local path (file://, absolute, relative, or a Windows drive) as not portable: either skip it as a remote source, falling through to root commit then pidl_, or hash it under the pidl_ prefix with portable:false and a warning. Add table and resolver rows asserting that `file:///srv/git/r.git` and `../r` never produce pid1_."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "SENTINAL_PROJECT_ID is process-wide but the resolver is per-project",
+      "description": "Precedence step 1 reads `env.SENTINAL_PROJECT_ID` from process.env. The callers planned for Phase 5 (sidecar, MCP server, OpenCode V2, whose single instance serves many locations per F2) are long-lived processes that serve several projects. If that variable is in their environment, every project collapses onto one id, and it outranks even the committed file and origin. The memo key includes the env snapshot, so caching does not prevent this.",
+      "suggested_fix": "Record in the result (and warnings) that the env override applies to every project in the process. Add a cross-phase note for Phase 5 that long-lived multi-project processes must not honour SENTINAL_PROJECT_ID unless it was set per invocation (for example, accept an explicit env in deps instead of defaulting to process.env there). At minimum, add a warning in portableIdForProjectKey when source is 'env'."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "D6 calls root-commit ids non-portable; the plan sets portable: true",
+      "description": "D6: root commit 'pid1r_ ... flagged non-portable across forks'. Design decision 5 makes portable = !id.startsWith('pidl_'), so pid1r_ is portable: true with only a warning. Phase 5/6 will likely gate remote sends on `portable`, so this choice decides whether root-commit ids leave the machine silently.",
+      "suggested_fix": "Put this explicitly to the coordinator for approval. Consider a tri-state, or a separate `forkShared: true` flag, so later phases can decide whether a pid1r_ id can be sent remotely without guessing from the prefix."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "insteadOf rewrites can also make the id depend on the user",
+      "description": "The plan uses `git remote -v` because it applies `url.<x>.insteadOf`, so a short alias such as `gh:` expands to the real URL. The same mechanism also lets a corporate mirror rewrite (for example `https://github.com/` → `https://mirror.corp/gh/`) change the id for only the users who have that rule. The rewrite is the opposite of the one the plan verified.",
+      "suggested_fix": "Document this in the CLI output or warnings. Add one integration row with a mirror-style insteadOf showing the id changes, so the trade-off is intentional and recorded, and point affected users to a committed .sentinal/project-id."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "shared.test.ts is not in Phase 1's file-ownership list",
+      "description": "The File ownership table grants `src/memory/shared.ts` (gitignore allowlist) but not `src/memory/shared.test.ts`, which Task 3 modifies. Phase 6 also owns `src/memory/shared.ts`, so the two could clash on the test file when merging.",
+      "suggested_fix": "State in the plan that companion test files of owned files are included, and confine the edits to the gitignore describe blocks and the R9 block, so Phase 6 merges cleanly."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "The plugin-bundle purity guard only arrives in Phase 5",
+      "description": "The Risks table says bun:sqlite exclusion is 'covered by existing bundle guard when Phase 5 wires it'. Until then nothing stops a later edit to portable-id*.ts from pulling bun:sqlite into the graph. The current graph is clean: identity.ts, project-key.ts and git/utils.ts import only git/worktree helpers.",
+      "suggested_fix": "Add a cheap test to portable-id.test.ts: run `Bun.build` on src/project/portable-id.ts, or walk its import graph, and assert that no `bun:sqlite`, `sqlite-vec` or `@xenova/transformers` specifier appears."
+    }
+  ]
+}

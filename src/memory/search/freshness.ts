@@ -1,50 +1,56 @@
 /**
- * Freshness weighting — the single shared "recency + quality" formula.
+ * Freshness weighting — the single shared formula for every local search
+ * path (hybrid fusion, FTS-only strategy, the service's FTS fallback).
  *
- * Both the hybrid strategy and the FTS-only fallback rank results by
- * freshness so that `memory_update` (which resets timestamp) and the
- * age-based quality decay affect ranking on BOTH search paths.
- *
- * ⚠️ Order of operations MUST match the original hybrid math:
- *   1. Recency boost is ADDED to the base score first.
- *   2. The sum is THEN multiplied by the (floored) quality score.
- * i.e. `(base + recencyBoost) * quality`, NOT `base * quality + recencyBoost`.
+ * Phase 10: a thin adapter over the retrieval core's MULTIPLICATIVE
+ * freshness (`src/retrieval/freshness.ts`) — recency boost, use bonus,
+ * quality, decay since last use, and a demotion for invalidated /
+ * superseded rows — with the local profile below. The old additive `(base + 0.1·recency) ×
+ * quality` assumed 0..1 base scores; RRF scores are ≈ 0.016–0.05, which the
+ * additive boost swamped.
  */
 
-import { SEARCH_CONSTANTS } from "../types.js";
-import type { Observation } from "../types.js";
-
-/** Max recency boost added to the score for very recent observations. */
-export const MAX_RECENCY_BOOST = 0.1;
-
-/** Lower bound on the quality multiplier so decay re-orders rather than nulls. */
-const MIN_QUALITY_MULTIPLIER = 0.1;
+import {
+  applyFreshness as coreFreshness,
+  type FreshnessInput,
+  type FreshnessOptions,
+} from "../../retrieval/freshness.js";
 
 /**
- * Apply recency + quality weighting to a base relevance score.
- *
- * @param baseScore  The base relevance score (e.g. combined vector+fts, or a
- *                   positional FTS score).
- * @param obs        The observation (uses `timestamp` and `qualityScore`).
- * @param now        Current time in ms — injectable for deterministic tests.
+ * The local search profile: freshness is a TIE-BREAKER. Adjacent RRF ranks
+ * differ by only ~1.6 % (1/61 vs 1/62, also in a keyword-led fusion), so the
+ * core defaults (+10 % recency, a 180-day half-life decay at search time,
+ * +20 % use bonus) reorder relevant hits by age: measured on both eval
+ * corpora they cut nDCG@10 from .812 to .533 (synthetic) and .889 to .528
+ * (private), losing B and C to keyword-only search. With this profile the
+ * combined age + use effect stays below one rank step (≤ 1.5 %), quality
+ * (incl. the maintenance decay of stored quality scores) and the
+ * invalid/superseded demotion still apply in full.
  */
+export const LOCAL_FRESHNESS: Partial<FreshnessOptions> = {
+  maxRecencyBoost: 0.005,
+  halfLifeMs: Number.POSITIVE_INFINITY,
+  useBonusPerDoubling: 0.0025,
+  maxUseBonus: 0.01,
+};
+
+/** RRF rank offset (the core's default `k`). */
+export const RRF_K = 60;
+
+/** Weight a base relevance score by recency, use, quality and validity. */
 export function applyFreshness(
   baseScore: number,
-  obs: Observation,
+  obs: FreshnessInput,
   now: number,
 ): number {
-  let score = baseScore;
+  return coreFreshness(baseScore, obs, now, LOCAL_FRESHNESS);
+}
 
-  // Recency boost: linear decay over the recency window.
-  const age = now - obs.timestamp;
-  if (age < SEARCH_CONSTANTS.RECENCY_WINDOW_MS) {
-    const recencyFactor = 1 - age / SEARCH_CONSTANTS.RECENCY_WINDOW_MS;
-    score += recencyFactor * MAX_RECENCY_BOOST;
-  }
-
-  // Quality weighting: prioritize high-quality observations, floored so a
-  // decayed item is demoted but not zeroed out.
-  score *= Math.max(obs.qualityScore ?? 1.0, MIN_QUALITY_MULTIPLIER);
-
-  return score;
+/**
+ * Base score of the `index`-th (0-based) row of a keyword-only ranking: the
+ * RRF score of that single list, so the FTS-only paths and the hybrid fusion
+ * are on the same scale.
+ */
+export function keywordBaseScore(index: number): number {
+  return 1 / (RRF_K + index + 1);
 }

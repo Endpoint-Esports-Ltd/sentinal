@@ -1,0 +1,91 @@
+{
+  "review_summary": "The plan covers the stub's scope and the master contracts well: Scope on every storage method, FORCE RLS under a non-owner role, D9 404 parity, D11 author/visibility, ETag with subject, retrieval reuse, and file ownership. It also documents its deviations (in-process embedder, polling instead of LISTEN/NOTIFY, halfvec, no namespace column) with spike evidence. The main gaps are in the RLS and ETag details: the embed-queue methods break the 'no unscoped method' truth; pendingEmbeddings from the non-RLS embed_jobs table can leak private-row counts; checkAppRole misses role membership; vector arrival and FTS-only degradation are not reflected in the ETag; and assign-on-first-write ignores project-narrowed grants.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "definition_of_done",
+      "title": "Embed-queue storage methods have no Scope, contradicting Truth 1 and Task 3's DoD",
+      "description": "Master contract: 'the storage API requires a Principal/(tenantId, namespace) on every call; there is no unscoped method.' Truth 1 says 'every method's first parameter is scope: Scope (grep: no method without scope)', and Task 3's DoD also checks this. But Task 3 lists `claimEmbedJobs(n)`, `storeVectors(job, vectors, modelKey)`, `failEmbedJob(job, err)` and `pendingEmbeddings` without a scope, and claimEmbedJobs is deliberately cross-tenant (embed_jobs has no RLS). As written, either the DoD grep fails or the implementer quietly drops the queue methods from the check. The gap would hide the one cross-tenant code path from review.",
+      "suggested_fix": "Move the queue methods onto a separate `EmbedJobStorage` interface that takes an explicit `SystemScope = {kind: 'embed-queue'}` marker (claim) and a `Scope` (storeVectors/failEmbedJob/read texts; the job carries tenantId). Give `pendingEmbeddings` a ProjectScope. Adjust Truth 1 and the Task 3 DoD to say: 'every KnowledgeStorage method takes Scope; the only unscoped call is EmbedJobStorage.claimEmbedJobs, which returns ids only.' Add a test that claim returns no title or content."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "pendingEmbeddings / stats over the non-RLS embed_jobs table can leak counts of others' private rows",
+      "description": "embed_jobs has no RLS ('ids only'), and `stats(ps)` returns 'visible counts by type, total, pending embeddings'. Counting embed_jobs for (tenant, project) without joining observations includes other subjects' private rows. This breaks D11 ('private is readable only by its author') at the metadata level, and RLS is no safety net here. The tenant filter on embed_jobs is also purely application-side, so a missing WHERE would count other tenants' jobs.",
+      "suggested_fix": "Compute pendingEmbeddings as `SELECT count(*) FROM embed_jobs j JOIN observations o ON o.id = j.observation_id WHERE o.project_id = $p` inside withScope, so the observations RLS (tenant + visibility) filters it. Add the case 'pending count excludes another subject's private row' to the contract suite and the Task 8 stats route test."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "checkAppRole misses role membership in the owner role",
+      "description": "Task 4: 'checkAppRole(sql) → rolsuper, rolbypassrls, or owning observations ⇒ not ok.' An app role that is a MEMBER of the owner role (INHERIT, or able to SET ROLE) effectively owns the tables. Under FORCE RLS the owner is still filtered, but such a role can `ALTER TABLE … NO FORCE ROW LEVEL SECURITY` / `DISABLE ROW LEVEL SECURITY` or drop policies. A common ops setup (GRANT owner TO app) would pass the check. Checking only `observations` also misses the other tenant tables.",
+      "suggested_fix": "checkAppRole should fail when `pg_has_role(current_user, <owner of any table in the schema>, 'MEMBER')` is true for any RLS table (covering ownership and membership), plus rolsuper/rolbypassrls. Add a PG test that grants the owner role to a scratch app role and asserts checkAppRole rejects it and serve refuses to start."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Session-context ETag ignores vector arrival and the fts-only degraded mode",
+      "description": "Task 5: storeVectors 'does not bump generation … the ETag also hashes the day'. Task 6: search runs FTS-only with `degraded: \"fts-only\"` before the embedder is warm. The ETag hash covers {subject, inputs, cfg:{exactMax, model}} but not readiness or vector state. A client that fetches session context while vectors are pending or the model is cold gets a 304 for that degraded body for the rest of the UTC day, or until the next write. The master contract says 'Different inputs never get a 304'. Here identical inputs can get a stale degraded result for hours, which undercuts the client's stale-while-revalidate design.",
+      "suggested_fix": "Either never emit an ETag (or use a no-store response) when the response is degraded or the project has pending embeddings, or include `degraded` and `pendingEmbeddings > 0` in the hashed cfg. Add route tests: 'degraded response → no 304 once ready' and 'pending vectors drained → different ETag'. Alternatively, bump generation once per storeVectors batch per project, which is cheap."
+    },
+    {
+      "severity": "should_fix",
+      "category": "requirement_coverage",
+      "title": "Assign-on-first-write uses namespace-level writableNamespaces and ignores project-narrowed grants",
+      "description": "Master Principal contract: 'Principals are granted namespaces (\"*\" or a set), optionally narrowed to project ids.' `writableNamespaces(principal, candidates)` (src/knowledge/auth/authorize.ts:116) calls `can(p, 'write', ns)` without a projectId. So a principal narrowed to projects {X} could claim an unassigned project Y into a namespace (squatting, which D9 exists to prevent). Task 8's hint check ('a namespace hint the caller can write to') has the same gap.",
+      "suggested_fix": "In project-access.ts, filter candidates with `can(p, 'write', ns, projectId)` for the hint, step 2 and the 409 list (and for PUT assignment). Add a test: a project-narrowed principal writing to another unassigned project gets 404 PROJECT_NOT_FOUND (parity) or 409, never an assignment."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "UPDATE/DELETE of private rows rely on the SELECT policy being implicitly applied",
+      "description": "Task 4: 'UPDATE/DELETE of a private row also need the author (the SELECT policy applies to their WHERE).' Postgres applies SELECT policies to UPDATE/DELETE only when the statement reads columns (WHERE/RETURNING). That holds today, but it is fragile, and the embed-role exception in that SELECT policy would also extend to UPDATE/DELETE in an embed transaction. D11 says admins may only delete, and Phase 4 adds a purge path, so the per-command policies are where this belongs.",
+      "suggested_fix": "Put the visibility predicate explicitly in the UPDATE and DELETE USING clauses (`visibility='team' OR author = current_setting('sentinal.subject', true)`), without the embed exception. Add raw-SQL PG negatives: subject Y's `UPDATE observations SET title='x' WHERE id=<X private>` and `DELETE … WHERE id=…` affect 0 rows, including with sentinal.role='embed'."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "EXISTS-based SELECT policy on observation_vectors may defeat HNSW/exact-path performance",
+      "description": "Task 4: 'observation_vectors and observation_entities SELECT: tenant + EXISTS on a visible observation.' This RLS qual runs per candidate row and is non-leakproof. With HNSW + iterative_scan, the planner may filter after the index scan or fall back to a seq scan. The master SLOs (p95 ≤ 80/150 ms) and the Pre-Mortem's EXPLAIN assertions (HNSW used above the threshold) are both at risk. The search SQL already joins observations, so the EXISTS duplicates work.",
+      "suggested_fix": "Make the Task 6 PG test run its EXPLAIN assertions as the app role with RLS active (not as owner or superuser), and record the plan. If HNSW is not chosen, use a tenant-only policy on observation_vectors (vectors are reachable only through the RLS-filtered join), documented as an accepted trade-off, or denormalize `visibility, author` into observation_vectors for a sargable policy."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "uid collision with an invisible row: the replay path can 500 or leak",
+      "description": "Task 5: 'A unique violation on (tenant_id, uid) from a concurrent replay is caught and re-read as replayed.' If the colliding row is another subject's private row (a malicious or buggy client reusing a uid), the re-read under RLS returns nothing. The code then either throws (500) or returns an id that confirms the hidden row exists. The same applies to the pre-insert replay SELECT.",
+      "suggested_fix": "When the re-read finds no visible row, return 409 `{error:'INVALID_REQUEST', detail:'uid conflict'}` without an id. Add a contract case: subject Y posts subject X's private-row uid → no id or content disclosed, and no 500."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Non-default tenants cannot write anywhere until Phase 4 (namespace creation unspecified)",
+      "description": "Task 4 says the 'default' namespace is 'created lazily for other tenants (ensureTenant)'. Assign-on-first-write only considers 'exactly one existing namespace'. An OIDC tenant whose grants name `endpoint` has no `endpoint` namespace and no admin API until Phase 4, so every write gets 409 (or lands in `default` only when the grant is '*'). It is unclear whether ensureTenant seeds `default` for every tenant. The Task 8 PG e2e ('a JWT from fake-idp writes to tenant A') depends on this.",
+      "suggested_fix": "State explicitly: ensureTenant seeds namespace `default` for every new tenant, and fake-idp JWTs in the e2e use namespaces '*' or ['default']. Add a one-line Out of Scope note that named namespaces for OIDC tenants need Phase 4 admin. Optionally add a test seed helper in pg-harness for named namespaces."
+    },
+    {
+      "severity": "suggestion",
+      "category": "task_completeness",
+      "title": "PATCH fields are unspecified (promotion, invalidation)",
+      "description": "Task 2 lists 'create/update/get/delete' but defines no update schema. D11 promotion private→team (memory_share, Phase 5/6) and the validity fields (invalidated_at, superseded_by, 'set by an explicit memory_update') need server support, and the generation bump on update assumes it.",
+      "suggested_fix": "Define `ObservationPatchSchema` (.strict): title, content, tags, filePaths, metadata, visibility (author only; private→team allowed, team→private only by the author), invalidatedAt, supersededBy, citations. No author field. Add a test that a non-author cannot change visibility."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "contextQuery from tests/eval/adapters/session.ts must be re-implemented, which risks a fork",
+      "description": "Task 8 derives the session query 'as contextQuery in tests/eval/adapters/session.ts', but src/ cannot import tests/. Re-implementing it forks the logic the eval measures (master: 'Reuse, don't fork'), and src/retrieval is read-only for this phase.",
+      "suggested_fix": "Implement it once in src/knowledge/server/session-context.ts and add a parity test that compares its output with the eval adapter's on fixed inputs (test files may import tests/eval). Note it as a Phase 10 or 4 candidate to move into src/retrieval."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "The embed-role GUC exception relies only on app-side discipline",
+      "description": "`current_setting('sentinal.role', true) = 'embed'` opens private rows within the tenant to any transaction that sets it. That is no weaker than the tenant GUC itself, but it is a second bypass switch with one negative test.",
+      "suggested_fix": "Set sentinal.role only inside a single helper (`withEmbedScope`) in jobs.ts, and add a grep-style unit test that no other module contains the string 'sentinal.role'. Restrict the embed exception to the SELECT policy on observations only, not vectors/entities or UPDATE/DELETE."
+    }
+  ]
+}

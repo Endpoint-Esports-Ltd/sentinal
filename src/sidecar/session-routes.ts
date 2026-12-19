@@ -14,6 +14,38 @@ import type { SidecarContext } from "./server.js";
 import { ok, fail, readBody } from "./response.js";
 import { MISSING_PROJECT_PATH, normalizeProjectKey } from "./project-key.js";
 import type { AssistantType, NotificationType } from "../memory/types.js";
+import { flushOnSessionEnd, knowledgeClient } from "./knowledge-context.js";
+
+/** Bound on the notification mirror before `POST /session` answers. */
+export const SESSION_MIRROR_MS = 1500;
+
+/**
+ * Phase 6: mirror the project's knowledge-server notifications so the
+ * session-start digest (read right after this route answers) shows them.
+ * Strictly bounded, fails open, no I/O without a configured server. A
+ * mirror that misses the bound keeps running in the background: what it
+ * inserts surfaces in the NEXT session's digest, never this one's.
+ */
+async function mirrorNotifications(
+  ctx: SidecarContext,
+  projectPath: string,
+): Promise<void> {
+  const client = knowledgeClient(ctx);
+  if (!client) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      client
+        .syncNotifications(projectPath, { timeoutMs: SESSION_MIRROR_MS - 100 })
+        .catch(() => {}),
+      new Promise<void>((r) => {
+        timer = setTimeout(r, SESSION_MIRROR_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Handle the /session routes. Returns null for any other request. */
 export async function handleSessionRoute(
@@ -72,6 +104,7 @@ async function handleCreateSession(
       summary: null,
       transcriptPath: body.transcriptPath ?? null,
     });
+    await mirrorNotifications(ctx, projectPath);
     return ok(session);
   } catch (e) {
     // UNIQUE constraint — session already exists, return it from the store
@@ -95,6 +128,8 @@ async function handleEndSession(
     req,
   );
   ctx.store.endSession(id, body.summary);
+  // Bounded, in the background: the response never waits (Phase 5).
+  flushOnSessionEnd(ctx);
 
   if (body.notification !== false) {
     ctx.store.insertNotification({

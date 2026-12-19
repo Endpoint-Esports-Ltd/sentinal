@@ -1,0 +1,70 @@
+{
+  "review_summary": "The plan covers every binding Phase 5 scope item (D10 resolution + /v1/locate, association TTL cache, project-local rule, launch-only SENTINAL_PROJECT_ID, typed client, RemoteKnowledgeBackend, D11, V17, outbox/drainer/flushAll, prefetch/SWR/ETag/300 ms, thin client, maintain/related search, usage carry-over, local-mode proof), and it declares its file-ownership deviations. The main risk is id handling: /memory/get|update|delete take only bare ids (no project), and remote ids share one number space with local ids and with each other across routes, so 'remote wins' can make memory_delete remove a teammate's server row. The outbox also has gaps: patch/delete uniqueness, patching before remote_id is known, and the 'uid NOT IN outbox' check when the outbox lives in a separate DB.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "must_fix",
+      "category": "untested_assumption",
+      "title": "Remote/local id collision can make a destructive call hit the wrong row",
+      "description": "Plan Gotchas: 'An id that is both a remote id seen here and a local id resolves to the remote row'. Risk table rates this 'Medium/Low'. Verified: SidecarClient.deleteObservation posts only {id} (src/sidecar/client-routes-memory.ts:42), and /memory/get|update|delete carry no project. A collision is likely, not rare. A small team server numbers from 1, local DBs hold thousands of ids, and routed search results mix pending-outbox local ids with remote ids in one list (Task 7 read-your-writes). So memory_delete/memory_update on a pending local id that numerically equals a cached remote id would DELETE or PATCH a team row on the server. The keyspace is also ambiguous across routes: remote_observations has PK (route, remote_id), so two servers or projects can return the same id (Task 9 acknowledges this for related search). /memory/get then cannot choose.",
+      "suggested_fix": "Make ids unambiguous in sidecar responses. One option is to never surface a local id for a routed project: render pending outbox items with a reserved encoding, e.g. a negative id (-local_id), and map it back in get/update/delete. Another is a per-client 'handle' table (sequence → (kind, route, remote_id | local_id)) that every remote/pending result returns as its id. If neither is acceptable, at least: (a) refuse update/delete when an id matches both a local row and remote_observations (return an ambiguity error), and (b) refuse when it matches more than one route. Add a test where local id N and remote id N both exist and memory_delete(N) does not touch the server row."
+    },
+    {
+      "severity": "must_fix",
+      "category": "task_completeness",
+      "title": "Outbox UNIQUE(route, uid, kind) and patch/delete payload identity are underspecified",
+      "description": "Task 1 declares UNIQUE(route, uid, kind) with uid NOT NULL. Task 7 sends remote update/delete 'through write-through + outbox'. Three gaps: (1) A second queued patch of the same observation violates the unique key. The plan does not say whether enqueue upserts (replacing or merging the payload) or fails. (2) Patch/delete of a remote row from another author: the client may not know its uid (remote_observations.uid is nullable), but the outbox requires uid NOT NULL. (3) A patch or delete of a local row whose create is still pending has no remote_id yet, so the drainer cannot address PATCH/DELETE /observations/{id}. Without rules for these cases, the outbox throws or silently drops edits.",
+      "suggested_fix": "Specify: the outbox key for patch/delete is the target (remote_id, or the uid of a pending create); enqueue patch = UPSERT that merges the payload (last write wins per field); delete supersedes queued patches; delete of a still-pending create removes the create row and sends nothing. The drainer resolves the target's remote_id at send time from the completed create (same uid), and a patch whose create is still pending waits. Make uid nullable for patch/delete, or use a synthetic key. Add a test for each case to Task 5's Definition of Done."
+    },
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "Sweep's 'uid NOT IN outbox' cannot be a SQL join when the outbox lives in <dir>/outbox.db",
+      "description": "Deviation 5 and Task 5 put the outbox in a separate SQLite file when SENTINAL_KNOWLEDGE_OUTBOX_DIR is set. sweepUnsynced is specified as one predicate over observations 'AND uid NOT IN outbox'. That needs ATTACH or a two-step query, and the drainer's 'set observations.remote_id (when the row lives in the memory DB)' is ambiguous in that mode.",
+      "suggested_fix": "State that the sweep reads the pending uids from the OutboxStore API (set difference in JS, or ATTACH with the attach path validated) and that the drainer always updates remote_id in memory.db through the store, whichever DB holds the outbox. Add a test to Task 5 that runs the sweep and drain with OUTBOX_DIR set."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Write-through/sweep race depends on uid being set before any await",
+      "description": "Task 7 inserts locally through addObservationDeduped and then sets uid 'via UPDATE'. flushAll, the 30 s drain interval and session-end flush can run the sweep concurrently. If an await falls between the insert and the uid UPDATE, the sweep sees uid NULL, assigns a different uid and enqueues a create. The server then stores a DUPLICATE, because it is idempotent only by (tenant_id, uid) (pg/observations.ts:152). Pre-Mortem 3 names a related race but treats it as harmless, which it is only if uid is assigned synchronously.",
+      "suggested_fix": "Require the uid UPDATE to run synchronously in the same tick as the insert (ideally the same transaction), before any network await, and make the sweep's UPDATE '... AND uid IS NULL' re-read the uid it ends up with. Add a test that interleaves flushAll with an in-flight write and asserts exactly one server row."
+    },
+    {
+      "severity": "should_fix",
+      "category": "definition_of_done",
+      "title": "Local-mode invariance vs. intended local behaviour changes",
+      "description": "The user requires local mode to 'behave exactly as today, proven by tests'. Task 8 deliberately changes local behaviour: /context bumps use_count of rendered ids, and /memory/search with recordUse bumps usage. V17 also adds columns in local mode. Task 10's DoD says 'existing src/memory and src/sidecar suites pass unchanged', but does not say the usage changes are the only accepted delta, so a reviewer cannot tell an intended change from a regression.",
+      "suggested_fix": "In Task 10, list the accepted local-mode deltas explicitly: usage bumps (the Phase 10 carry-over) and V17 nullable columns and tables. Assert every other observable is unchanged: same responses, same rows except use_count/last_used_at, no network, boot vector init started. Also check that a repo with only a project-local .sentinal/knowledge.json and no user config stays local with no notification."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Project-local rule: 'no match' semantics and trust env must be stated",
+      "description": "D10: a project-local file 'is honoured only if that server's match covers the repo'. Task 2 does not say what happens when the named server has no `match` (it should be ignored, not treated as matching everything). Task 4 calls portableProjectId(projectKey, {env}) with SENTINAL_PROJECT_ID stripped for non-launch projects. The D6 trust opt-in is read from SENTINAL_KNOWLEDGE_CONFIG / knowledge.json (src/project/portable-id-sources.ts:126-150), so the trimmed env must keep SENTINAL_KNOWLEDGE_CONFIG, SENTINAL_HOME and SENTINAL_TRUST_PROJECT_ID_FILE. Otherwise trust silently changes per project. Origin-glob matching on displayName must use the origin-derived displayName, never one from an untrusted .sentinal/project-id file.",
+      "suggested_fix": "Add these to Task 2/4 Notes and Definition of Done: (a) a server without `match` never honours a project-local selection (test); (b) the env passed to portableProjectId is process env minus SENTINAL_PROJECT_ID only (test that trustProjectIdFiles still applies to a non-launch project); (c) a match by origin glob is evaluated only when the id is origin-derived (not untrusted-file-derived)."
+    },
+    {
+      "severity": "should_fix",
+      "category": "task_completeness",
+      "title": "Server 'deduped' status and remote_id mapping",
+      "description": "The protocol's create response status is created|deduped|replayed (src/knowledge/protocol/observations.ts:117). On 'deduped', the returned id is an existing (possibly a teammate's) row. Task 5/7 only mention 201/200 replay. Several local rows can then map to one remote_id, and a later local delete would propagate to the shared row.",
+      "suggested_fix": "Specify: on 'deduped', set remote_id to the returned id but mark the local row as not owning it, e.g. remote_owned = 0 in metadata. A delete of such a row only deletes locally. Test it in Task 7."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "Locate leaks project ids to every configured server",
+      "description": "D10 step 2 sends locate to 'the rest' of the servers after the match hits. This discloses a hash of every routed project's origin to unrelated servers, e.g. a personal server. The behaviour is per spec, but it is worth an opt-out.",
+      "suggested_fix": "Add an optional per-server `discover: false` (or locate only servers with `match` when any server has one), or document the behaviour in the Phase 8 docs."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "SENTINAL_KNOWLEDGE_MODE=remote is indistinguishable from auto",
+      "description": "Task 2 maps remote and auto to the same behaviour. The master plan lists three modes, so `remote` presumably means 'fail or notify instead of silently staying local when unresolved'.",
+      "suggested_fix": "Define `remote` (e.g. it raises a knowledge-config notification when no server is configured or a project is unresolved) and test it, or document that it is an alias of auto."
+    }
+  ]
+}

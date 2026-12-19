@@ -1,0 +1,2 @@
+{{- /* Configuration guards (render nothing; fail on bad values). */}}
+{{- include "sk.validate" . }}
