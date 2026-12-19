@@ -277,10 +277,9 @@ export function runStorageContract(
         expect(await s().generation(ps)).toBe(1);
         await s().createObservation(ps, body); // replay
         expect(await s().generation(ps)).toBe(1);
-        const [used] = await s().getObservations(ps, [r.observation.id], {
-          markUsed: true,
-        });
-        expect(used).toBeDefined();
+        expect(
+          await s().markUsed(ps, [r.observation.id, r.observation.id]),
+        ).toBe(1);
         const [after] = await s().getObservations(ps, [r.observation.id]);
         expect(after!.useCount).toBe(1);
         expect(after!.lastUsedAt).not.toBeNull();
@@ -290,6 +289,42 @@ export function runStorageContract(
         await s().deleteObservation(ps, r.observation.id);
         expect(await s().generation(ps)).toBe(3);
         expect(await s().rowCount(ps)).toBe(0);
+      });
+
+      it("should never count a plain read as a use", async () => {
+        const ps = await setupProject(s(), freshTenant(), "alice");
+        const r = await s().createObservation(ps, input());
+        if (r.status !== "created") throw new Error("unexpected");
+        await s().getObservations(ps, [r.observation.id]);
+        const [o] = await s().getObservations(ps, [r.observation.id]);
+        expect(o!.useCount).toBe(0);
+        expect(o!.lastUsedAt).toBeNull();
+      });
+
+      it("should mark only rows the caller can see, and count them", async () => {
+        const alice = await setupProject(s(), freshTenant(), "alice");
+        const bob = as(alice, "bob");
+        const mine = await s().createObservation(
+          alice,
+          input({ visibility: "private" }),
+        );
+        const team = await s().createObservation(
+          alice,
+          input({ title: "team row" }),
+        );
+        if (mine.status !== "created" || team.status !== "created") {
+          throw new Error("unexpected");
+        }
+        const ids = [mine.observation.id, team.observation.id, 999_999_999];
+        expect(await s().markUsed(bob, ids)).toBe(1);
+        expect(await s().markUsed(alice, ids)).toBe(2);
+        const [p, t] = await s().getObservations(alice, [
+          mine.observation.id,
+          team.observation.id,
+        ]);
+        expect(p!.useCount).toBe(1);
+        expect(t!.useCount).toBe(2);
+        expect(await s().markUsed(alice, [])).toBe(0);
       });
 
       it("should order the timeline chronologically around an anchor", async () => {

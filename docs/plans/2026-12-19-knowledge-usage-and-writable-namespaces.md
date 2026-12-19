@@ -1,7 +1,7 @@
 # Knowledge Server: Usage Endpoint and Writable-Namespace Listing Implementation Plan
 
 Created: 2026-12-19
-Status: PENDING
+Status: IN_PROGRESS
 Approved: Yes
 Iterations: 0
 Worktree: No
@@ -172,13 +172,13 @@ that replaces the client's guessed list in `knowledge assign` / `push`, plus a
 
 ## Progress Tracking
 
-- [ ] Task 1: Protocol schemas + capabilities (Wave 1)
-- [ ] Task 2: Storage `markUsed`; reads stop counting (Wave 1)
+- [x] Task 1: Protocol schemas + capabilities (Wave 1)
+- [x] Task 2: Storage `markUsed`; reads stop counting (Wave 1)
 - [ ] Task 3: Server routes — usage + namespace listing (Wave 2)
 - [ ] Task 4: Client — usage call + server-listed namespaces (Wave 2)
 - [ ] Task 5: `sentinal knowledge namespaces` (Wave 3)
 - [ ] Task 6: Docs (Wave 4)
-      **Total Tasks:** 6 | **Completed:** 0 | **Remaining:** 6
+      **Total Tasks:** 6 | **Completed:** 2 | **Remaining:** 4
 
 ## Implementation Tasks
 

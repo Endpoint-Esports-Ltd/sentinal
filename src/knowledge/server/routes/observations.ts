@@ -97,7 +97,6 @@ export const observationRoutes: Route[] = [
       const observations = await ctx.deps.storage.getObservations(
         access.ps,
         q.value.ids,
-        { markUsed: true },
       );
       return json({ observations });
     },

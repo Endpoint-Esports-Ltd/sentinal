@@ -2,7 +2,7 @@
  * Opt-in Postgres tests for migration V3 (search-pruning plan, Task 2):
  * `projects.tsv_len_sum` / `tsv_rows` — the corpus statistics BM25 reads
  * instead of scanning the project per query — backfilled on upgrade from V2
- * and kept exact by triggers. Read-path updates (`markUsed`) must never touch
+ * and kept exact by triggers. Usage updates (`markUsed`) must never touch
  * `projects`. (`storage.pg.test.ts` checks the same invariant after every
  * storage contract, which covers the remaining write paths.)
  */
@@ -156,7 +156,7 @@ describe.skipIf("skip" in env)("migration V3 (Postgres)", () => {
       });
       await isLocked;
       try {
-        const read = s.getObservations(ps, [id], { markUsed: true });
+        const read = s.markUsed(ps, [id]);
         const timeout = new Promise<"blocked">((r) =>
           setTimeout(() => r("blocked"), 1_000),
         );
