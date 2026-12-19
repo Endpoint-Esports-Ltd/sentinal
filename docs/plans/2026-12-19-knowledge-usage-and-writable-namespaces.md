@@ -177,8 +177,8 @@ that replaces the client's guessed list in `knowledge assign` / `push`, plus a
 - [x] Task 3: Server routes — usage + namespace listing (Wave 2)
 - [x] Task 4: Client — usage call + server-listed namespaces (Wave 2)
 - [x] Task 5: `sentinal knowledge namespaces` (Wave 3)
-- [ ] Task 6: Docs (Wave 4)
-      **Total Tasks:** 6 | **Completed:** 5 | **Remaining:** 1
+- [x] Task 6: Docs (Wave 4)
+      **Total Tasks:** 6 | **Completed:** 6 | **Remaining:** 0
 
 ## Implementation Tasks
 

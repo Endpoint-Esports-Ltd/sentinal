@@ -266,8 +266,9 @@ describe("team features through the sidecar (Phase 6)", () => {
       recordUse: true,
     });
     await knowledgeClient(ctx)!.idle();
-    expect(
-      server.calls.some((c) => c === `GET /v1/projects/${PID_A}/observations`),
-    ).toBe(true);
+    expect(server.calls).toContain(`POST /v1/projects/${PID_A}/usage`);
+    expect(server.calls).not.toContain(
+      `GET /v1/projects/${PID_A}/observations`,
+    );
   });
 });

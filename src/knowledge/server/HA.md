@@ -127,7 +127,7 @@ bounded, and none changes a result:
 
 - **Corpus statistics on write.** BM25's N and average length come from
   `projects.tsv_rows` / `tsv_len_sum` (schema V3), kept by triggers on `observations`. The
-  UPDATE trigger fires only when a text column changes the tsvector length, so `markUsed` and
+  UPDATE trigger fires only when a text column changes the tsvector length, so usage marking (`markUsed`) and
   decay never lock `projects`.
 - **tf once per term.** The rescoring lateral carries `OFFSET 0`, so the planner does not
   inline it and evaluate the tf subquery twice.
