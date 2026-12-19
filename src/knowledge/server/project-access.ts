@@ -25,9 +25,9 @@ import type { Action, Principal } from "../auth/index.js";
 import {
   PROJECT_ID_RE,
   authorize,
-  can,
   denialResponse,
   notFoundResponse,
+  writableNamespaces,
 } from "../auth/index.js";
 import { evaluateRules } from "./assignment-rules.js";
 import { errorResponse } from "./http.js";
@@ -104,7 +104,7 @@ export async function ruleVerdict(
   const rules = await storage.getRules(scopeOf(p));
   const matched = evaluateRules(rules, projectId, displayName);
   if (matched.length === 0) return { kind: "none" };
-  const writable = matched.filter((ns) => can(p, "write", ns, projectId));
+  const writable = writableNamespaces(p, matched, projectId);
   if (matched.length === 1) {
     return writable.length === 1
       ? { kind: "assign", namespace: matched[0]! }
@@ -163,7 +163,7 @@ export async function resolveProject(
     return allowed(p, action, r.namespace, projectId);
   }
   const existing = await storage.listNamespaces(scope);
-  const writable = existing.filter((ns) => can(p, "write", ns, projectId));
+  const writable = writableNamespaces(p, existing, projectId);
   let target: string | undefined;
   if (opts.hint && writable.includes(opts.hint)) target = opts.hint;
   else if (writable.length === 1) target = writable[0];

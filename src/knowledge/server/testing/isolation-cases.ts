@@ -103,6 +103,15 @@ export const ROUTES: RouteCase[] = [
     }),
   },
   {
+    name: "mark observations used",
+    needs: "read",
+    req: (p, id) => ({
+      method: "POST",
+      path: `/v1/projects/${p}/usage`,
+      body: { ids: [id] },
+    }),
+  },
+  {
     name: "patch observation",
     needs: "write",
     req: (p, id) => ({

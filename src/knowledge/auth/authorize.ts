@@ -112,10 +112,27 @@ export function can(
   );
 }
 
+/**
+ * The subset of `candidates` the principal holds `action` on (and, with
+ * `projectId`, for that project). `action` implies read (admin ⊇ write ⊇
+ * read), so the result never names a namespace the caller cannot read.
+ * The one filter behind `GET /v1/namespaces` and the D9 409, so the two
+ * lists cannot drift.
+ */
+export function namespacesWith(
+  principal: Principal,
+  action: Action,
+  candidates: Iterable<string>,
+  projectId?: string,
+): string[] {
+  return [...candidates].filter((ns) => can(principal, action, ns, projectId));
+}
+
 /** The subset of `candidates` the principal can write to (D9 409 `PROJECT_UNASSIGNED`). */
 export function writableNamespaces(
   principal: Principal,
   candidates: Iterable<string>,
+  projectId?: string,
 ): string[] {
-  return [...candidates].filter((ns) => can(principal, "write", ns));
+  return namespacesWith(principal, "write", candidates, projectId);
 }

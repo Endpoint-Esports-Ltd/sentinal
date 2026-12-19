@@ -25,6 +25,7 @@ import {
 import { createRateLimits, type RateLimits } from "./rate-limit.js";
 import { adminMaintenanceRoutes } from "./routes/admin-maintenance.js";
 import { adminNamespaceRoutes } from "./routes/admin-namespaces.js";
+import { namespaceListRoutes } from "./routes/namespaces.js";
 import { contextRoutes } from "./routes/context.js";
 import { createLocateLimiter, metaRoutes } from "./routes/meta.js";
 import { notificationRoutes } from "./routes/notifications.js";
@@ -159,6 +160,7 @@ export function createApp(deps: AppDeps): App {
     ...observationRoutes,
     ...contextRoutes,
     ...adminNamespaceRoutes,
+    ...namespaceListRoutes,
     ...specRoutes,
     ...notificationRoutes,
     ...teamRoutes,
