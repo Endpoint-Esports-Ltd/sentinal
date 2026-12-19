@@ -36,8 +36,10 @@ export const PATCH_TOOLS: readonly string[] = ["apply_patch", "patch"];
 
 /**
  * The files a tool call names: a patch tool's targets (resolved against
- * `base`), else the first string of `filePath` / `file_path` / `path` (raw,
- * as before). `[]` when it names none.
+ * `base`), else the first string of `filePath` / `file_path` / `path`, also
+ * resolved against `base` when relative. Never against `process.cwd()`: on
+ * OpenCode 2 that is the server's launch directory, not the session's
+ * (spike F2). `[]` when it names none.
  */
 export function toolFilePaths(
   tool: string,
@@ -51,7 +53,7 @@ export function toolFilePaths(
     return patchFilePaths(args.patchText, base);
   for (const key of ["filePath", "file_path", "path"]) {
     const v = args[key];
-    if (typeof v === "string" && v !== "") return [v];
+    if (typeof v === "string" && v !== "") return [resolve(base, v)];
   }
   return [];
 }

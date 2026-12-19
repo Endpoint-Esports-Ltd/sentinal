@@ -142,6 +142,16 @@ describe("beforeTool — TDD guard", () => {
     expect(r.block).toBeUndefined();
   });
 
+  it("resolves a relative path against the workspace, not process.cwd()", async () => {
+    const { sidecar, lookups } = fakeSidecar({ state: "IDLE" });
+    const r = await beforeTool(
+      deps(sidecar),
+      call("write", { filePath: "src/service.ts" }),
+    );
+    expect(r.block).toContain("[Sentinal TDD Guard]");
+    expect(lookups).toEqual([impl()]);
+  });
+
   it("guards every target of an apply_patch", async () => {
     const { sidecar, lookups } = fakeSidecar({ state: "IDLE" });
     const patchText = [
