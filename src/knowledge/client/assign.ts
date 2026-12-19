@@ -3,11 +3,10 @@
  * /v1/projects/{id}/assignment`, caching the association on success, and
  * the namespaces a prompt may offer.
  *
- * The server has no endpoint listing a caller's writable namespaces
- * (Deviation 9), so the list is the union of what the client can know: the
- * admin namespace list (admins only), the `writableNamespaces` of a 409
- * `PROJECT_UNASSIGNED`, the server's `defaultNamespace` and the cached
- * association. The user may type any other name; the server decides.
+ * A prompt offers what the server lists as writable for the caller and
+ * project (`GET /v1/namespaces?access=write&project=`). The user may type
+ * any other name (e.g. a new namespace a wildcard writer may create); the
+ * server decides.
  */
 import type { AssociationCache } from "./associations.js";
 import type { ServerConfig } from "./config.js";
@@ -68,20 +67,15 @@ function assignError(a: AssignArgs, e: unknown): string {
 }
 
 export async function writableNamespaces(
-  server: ServerConfig,
   http: KnowledgeHttp,
-  known: { unassigned?: string[]; association?: string | null },
+  projectId: string,
 ): Promise<string[]> {
-  const out = new Set<string>();
   try {
-    for (const n of await http.adminNamespaces({ retries: 0, force: true })) {
-      out.add(n.name);
-    }
+    return await http.namespaces(
+      { access: "write", project: projectId },
+      { retries: 0, force: true },
+    );
   } catch {
-    /* not an admin (or unreachable): the other sources only */
+    return []; // unreachable or refused: the prompt keeps free entry
   }
-  if (server.defaultNamespace) out.add(server.defaultNamespace);
-  for (const n of known.unassigned ?? []) out.add(n);
-  if (known.association) out.add(known.association);
-  return [...out].sort();
 }

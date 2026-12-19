@@ -2,8 +2,8 @@
  * `sentinal knowledge assign [--server <name>] [--namespace <ns>]` (Phase 6,
  * D9/D10): with `--namespace`, assign the current project directly; without,
  * discover it — one server already knows it → associate; otherwise prompt
- * for the server, then a namespace (Deviation 9: the offered list is what the
- * client can know; any other name may be typed, the server decides).
+ * for the server, then a namespace (offered: what the server lists as
+ * writable for this project; any other name may be typed, the server decides).
  */
 import {
   assignProject,
@@ -81,10 +81,7 @@ export async function runAssign(
   const h = op.server(server)!;
   let namespace = opts.namespace;
   if (!namespace) {
-    const offered = await writableNamespaces(h.server, h.http, {
-      unassigned: op.writableFor(key),
-      association: op.associations.get(r.projectId)?.namespace ?? null,
-    });
+    const offered = await writableNamespaces(h.http, r.projectId);
     namespace =
       (await ask(`Namespace on ${server} (number or name)`, offered)) ??
       undefined;

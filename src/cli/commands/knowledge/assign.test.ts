@@ -86,6 +86,7 @@ describe("knowledge assign", () => {
       });
       expect(asked).toHaveLength(1);
       expect(asked[0]!.q).toContain("Namespace");
+      expect(asked[0]!.choices).toEqual(["default", "team-b"]);
       expect(r.lines.join("\n")).toContain("assigned to env/team-b");
       expect(r.exitCode).toBe(0);
     } finally {
