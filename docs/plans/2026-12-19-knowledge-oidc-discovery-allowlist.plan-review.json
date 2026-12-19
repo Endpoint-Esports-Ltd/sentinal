@@ -1,0 +1,56 @@
+{
+  "review_summary": "The plan covers the request well. It adds an exact-host allow-list in the user config only, one shared check used by discovery (login and logout) and refresh, and a refresh that re-checks the current config. The code claims hold: discover() host check at login.ts:156-162, refreshOne checks only isAllowedServerUrl at login-refresh.ts:56, and oidcFor reads only the user config. The remaining gaps: Google's device flow probably still cannot work without a client secret, some edge cases can make normalization throw, a changed issuer is not handled on refresh, and the warning gives no hint when the refresh is refused because of a config error.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "requirement_coverage",
+      "title": "The Google example may still fail: client_secret is out of scope",
+      "description": "The user request says 'providers like Google can't log in', and the Summary uses Google (accounts.google.com → oauth2.googleapis.com) as the motivating case. But Out of Scope excludes client secrets, and Google's OAuth device flow for 'TVs and Limited Input devices' clients requires client_secret in the token request (unverified here; based on Google's published flow). With only the allow-list, a Google login would get past discovery and then fail at the token poll. Docs written from the Summary could then claim Google works when it does not.",
+      "suggested_fix": "Task 4: do not name Google as a working provider. Either use a neutral placeholder and state plainly that providers requiring a client secret for the device grant (Google among them) are still unsupported, or record client-secret support as a new deferred follow-up in the master plan instead of marking the provider case fully closed. Change the Summary's 'e.g.' wording to match."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Normalization can throw out of oidcFor (\"Never throws\")",
+      "description": "Task 1 normalizes with `new URL(\"https://\" + e).host` after the regex `^[A-Za-z0-9.-]+(:\\d{1,5})?$`. The regex accepts strings that WHATWG URL rejects or rewrites: ports above 65535 (`x:99999`) throw a TypeError, and `..`, `-` or `a..b` may parse oddly or throw. oidcFor is documented as 'Never throws' (login-config.ts:74), and both refresh callers would call it on every tick. A throw in the new `oidc` callback is caught only by refreshLogins' generic catch, which reports 'unexpected error' instead of the config problem.",
+      "suggested_fix": "Do the normalization inside a zod `.transform`/`.superRefine` with try/catch, and add an issue when parsing fails or the port is >65535. Add DoD cases: `x:99999` → oidcFor error (no throw), and `a..b` → error or a defined result. Optionally require a label-based host pattern (no empty labels, no leading or trailing dot or hyphen)."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Refresh does not check that the configured issuer still matches the saved one",
+      "description": "Task 3 uses `endpointAllowed(store.tokenEndpoint, cfg?.issuer ?? store.issuer, cfg?.endpointHosts ?? [])`. If the user changes the server's `oidc.issuer` to another IdP but keeps an old host in endpointHosts, or the new issuer's host happens to equal the old token endpoint's host, the old refresh token is still sent. That breaks the clarification's intent that refresh follow the current config. Tokens issued by issuer A should not be refreshed under a config that names issuer B.",
+      "suggested_fix": "In refreshOne: when cfg is present and `cfg.issuer !== store.issuer` (both trailing-slash trimmed, as discover() does), return failed 'issuer changed; run sentinal knowledge login' and send nothing. Add a test."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "The fallback hides config errors behind a generic 'not allowed' warning",
+      "description": "Task 3 falls back to the saved issuer's host whenever `oidcFor` is not ok. That covers more than 'no readable config': it also triggers when one endpointHosts entry is malformed, which the new strict schema makes more likely. For a cross-host login, every refresh is then refused with 'token endpoint is not allowed (issuer host or oidc.endpointHosts)' while the user's endpointHosts looks correct. Failing closed is right, but the warning gives no hint that the config itself is the problem.",
+      "suggested_fix": "Have the `oidc` dep return the oidcFor Result, not `OidcConfig | null`. When the result is `ok: false` and the endpoint is refused, the warning should say the oidc config is invalid. Use the server name and a fixed phrase only; never the raw error, if it could echo config values. Keep the fail-closed fallback. Add a test: invalid endpointHosts plus a cross-host saved endpoint → failed, the warning mentions the config, no fetch."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "Ports, IPv6 and IDN are not specified or tested",
+      "description": "Exact-host matching means `oauth2.example` does not allow `https://oauth2.example:8443/...`. That is correct, but it surprises users and is not stated. The regex also rejects IPv6 literals (`[::1]`) and Unicode hosts. URL.host returns punycode for IDN endpoints, so users must write the punycode form. None of this is documented or tested.",
+      "suggested_fix": "Task 1 DoD: listing `h` refuses `https://h:8443`, and listing `h:8443` allows it. Task 4 docs: entries are exact `host[:port]`, IDN hosts in punycode (xn--), and IPv6 is not supported."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "'Existing tests pass unchanged' conflicts with the toEqual in login-config.test.ts",
+      "description": "login-config.test.ts:23 asserts `oidcFor(d, \"team\")` with `toEqual`. Adding `endpointHosts: []` to OidcConfig by default will fail that assertion. Task 3's 'existing refresh tests pass unchanged' is fine: login-refresh.test.ts:106-118 checks only status and that no fetch happened, not the message. But Task 1 will need to edit an existing assertion.",
+      "suggested_fix": "Task 1 notes: update the existing toEqual expectation to include `endpointHosts: []`, or omit the key when empty."
+    },
+    {
+      "severity": "suggestion",
+      "category": "hidden_dependency",
+      "title": "Only discovery and refresh send tokens to the IdP; confirmed",
+      "description": "A grep found exactly these IdP token paths: discover() → device authorization and token polling (login.ts:268, 292), logout revocation (login.ts:348), and refreshOne (login-refresh.ts:66). All three are covered. The plan is right to leave the server-side discovery (`auth/discovery.ts`) out of scope. The allow-list lives only in the user config (oidcFor, login-config.ts:44-65), so D10 holds. Note that `SENTINAL_KNOWLEDGE_CONFIG` can point anywhere, so endpointHosts is exactly as trusted as that env var already is.",
+      "suggested_fix": "Add a line to the docs/rules gotcha: `SENTINAL_KNOWLEDGE_CONFIG` decides which hosts receive refresh tokens, so never point it at a repository file."
+    }
+  ]
+}
