@@ -113,15 +113,22 @@ describe.skipIf("skip" in env)("BM25 MaxScore pruning (Postgres)", () => {
 
   it("should keep the vector list when the keyword half falls back", async () => {
     const s = storage(0);
-    const c = pruneShapedQueries(1)[0]!;
-    const q = { ...query(c, 10), queryVector: axisVector(1) };
-    const pruned = await s.searchCandidates(base, { ...q, forcePrune: true });
-    const full = await s.searchCandidates(base, { ...q, forcePrune: false });
-    expect(pruned.fts.map((x) => x.id)).toEqual(full.fts.map((x) => x.id));
-    expect(pruned.vector.map((x) => x.id)).toEqual(
-      full.vector.map((x) => x.id),
-    );
-  });
+    let fallbacks = 0;
+    for (const c of pruneShapedQueries(160)) {
+      const ps = { ...base, subject: c.subject };
+      const q = { ...query(c, 10), queryVector: axisVector(1) };
+      const pruned = await s.searchCandidates(ps, { ...q, forcePrune: true });
+      if (pruned.prune !== "fallback") continue;
+      fallbacks++;
+      const full = await s.searchCandidates(ps, { ...q, forcePrune: false });
+      expect(pruned.fts.map((x) => x.id)).toEqual(full.fts.map((x) => x.id));
+      expect(pruned.vector.map((x) => x.id)).toEqual(
+        full.vector.map((x) => x.id),
+      );
+      if (fallbacks >= 5) break;
+    }
+    expect(fallbacks).toBeGreaterThan(0);
+  }, 120_000);
 
   it("should prune only projects at or above pruneMinRows by default", async () => {
     const [c] = pruneShapedQueries(1);

@@ -11,6 +11,7 @@ import {
   distinctTerms,
   pruneBound,
 } from "./search-prune.js";
+import { FILTER_O } from "./search-filter.js";
 import { buildCandidateSql } from "./search-sql.js";
 
 describe("distinctTerms", () => {
@@ -41,6 +42,10 @@ describe("classifyTerms", () => {
     const n = 1000;
     const c = classifyTerms(["a", "b", "c"], [600, 10, PRUNE_DF_RATIO * n], n);
     expect(c).toEqual({ rare: ["b", "c"], common: ["a"] });
+  });
+
+  it("should not prune when a df exceeds N (drifted stats: idf < 0)", () => {
+    expect(classifyTerms(["a", "b"], [1200, 10], 1000)).toBeNull();
   });
 
   it("should not prune without both rare and common terms", () => {
@@ -86,6 +91,16 @@ describe("buildCandidateSql (pruned)", () => {
     expect(text).not.toContain("FROM m GROUP BY t");
     expect(text).toContain("AS pool_rows");
     expect(text).toContain("AS pool_low");
+    // N is the one the bound was computed with ($14), not a re-read of
+    // projects in a later snapshot (READ COMMITTED).
+    expect(text).toContain("$14::float8 AS n");
+  });
+
+  it("should share the candidate filters with the df count", () => {
+    expect(dfSql(2)).toContain(FILTER_O);
+    expect(buildCandidateSql({ vector: "none", fts: true })).toContain(
+      FILTER_O,
+    );
   });
 
   it("should leave the unpruned statement as it was", () => {

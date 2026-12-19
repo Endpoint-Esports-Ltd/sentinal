@@ -18,7 +18,7 @@
  * do not fill the 1,000-row pool and the df step is pure cost (Baseline).
  */
 import type { CandidateQuery } from "../types.js";
-import { VALID_O, VIS_O } from "./reads.js";
+import { FILTER_O } from "./search-filter.js";
 import { num, type Tx } from "./tx.js";
 
 /** A term is common above this share of the project's rows. */
@@ -43,6 +43,8 @@ export function classifyTerms(
   n: number,
 ): { rare: string[]; common: string[] } | null {
   if (terms.length < 2) return null;
+  // df > N means drifted statistics (idf < 0): the bound would not hold.
+  if (dfs.some((df) => df > n)) return null;
   const rare: string[] = [];
   const common: string[] = [];
   terms.forEach((t, i) =>
@@ -87,10 +89,7 @@ export function dfSql(k: number): string {
       )
       .join(",\n                 ")}) q,
          observations o
-   WHERE o.project_id = $1 AND ${VIS_O}
-     AND ($2::text[] IS NULL OR o.type = ANY($2::text[]))
-     AND ($3::text IS NULL OR o.author = $3::text)
-     AND ($4::boolean OR ${VALID_O})
+   WHERE ${FILTER_O}
      AND (o.tsv_simple @@ to_tsquery('simple', $5) OR o.tsv_en @@ to_tsquery('english', $5))`;
 }
 
@@ -102,6 +101,12 @@ export interface PruneSplit {
   dfs: number[];
   /** Highest pass-1 score of a row matching only common terms. */
   bound: number;
+  /**
+   * N the bound was computed with; the pruned statement scores with it
+   * (`$14`) rather than re-reading `projects` in a later READ COMMITTED
+   * snapshot, so bound and scores always agree.
+   */
+  n: number;
 }
 
 /**
@@ -134,5 +139,5 @@ export async function pruneSplit(
   const bound = pruneBound(
     c.common.map((t) => bm25Idf(n, dfs[terms.indexOf(t)]!)),
   );
-  return { rareQuery: c.rare.join(" | "), terms, dfs, bound };
+  return { rareQuery: c.rare.join(" | "), terms, dfs, bound, n };
 }

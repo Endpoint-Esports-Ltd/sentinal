@@ -14,7 +14,7 @@
  */
 import type { SQL } from "bun";
 import type { CandidateLists, CandidateQuery, ProjectScope } from "../types.js";
-import { VALID_O, VIS_O } from "./reads.js";
+import { FILTER_O } from "./search-filter.js";
 import { acceptPruned, pruneSplit } from "./search-prune.js";
 import { CAND_COLS, toCandidate, type CandRow } from "./rows.js";
 import { num, pgArray, vectorLiteral, withScope, type Tx } from "./tx.js";
@@ -39,17 +39,6 @@ export interface SearchSqlOptions {
 
 /** Chunk rows fetched from HNSW before grouping by observation. */
 export const HNSW_CHUNK_FACTOR = 4;
-
-/**
- * The filters every branch applies to `observations o` itself. There is
- * deliberately no shared `base` CTE: referenced by several branches it was
- * materialized — every visible row of the project, content and tsvectors
- * included, on every query (Phase 4 Task 15 load: 2 s at 100k rows).
- */
-const FILTER_O = `o.project_id = $1 AND ${VIS_O}
-         AND ($2::text[] IS NULL OR o.type = ANY($2::text[]))
-         AND ($3::text IS NULL OR o.author = $3::text)
-         AND ($4::boolean OR ${VALID_O})`;
 
 /**
  * BM25 pass-1 pool: `limit` × this rows are rescored with exact tf. 20 gave
@@ -126,7 +115,7 @@ export function buildCandidateSql(o: {
            FROM hit h JOIN qt ON h.tsv_simple @@ qt.qs OR h.tsv_en @@ qt.qe
        ),
        st AS (
-         SELECT greatest(p.tsv_rows, 1)::float8 AS n,
+         SELECT ${pr ? "$14::float8" : "greatest(p.tsv_rows, 1)::float8"} AS n,
                 greatest(p.tsv_len_sum::float8 / greatest(p.tsv_rows, 1), 1) AS avgdl
            FROM projects p WHERE p.project_id = $1
        ),
@@ -296,6 +285,7 @@ export async function searchCandidates(
         split.rareQuery,
         pgArray(sql, split.terms, "TEXT"),
         pgArray(sql, split.dfs, "BIGINT"),
+        split.n,
       ],
     )) as SearchRow[];
     const head = rows.find((r) => r.pool_rows != null);

@@ -1,7 +1,7 @@
 # Knowledge Server Search Pruning Implementation Plan
 
 Created: 2026-12-19
-Status: IN_PROGRESS
+Status: VERIFIED
 Approved: Yes
 Iterations: 2
 Worktree: No
@@ -647,3 +647,23 @@ All sequential: every task changes the same search path, and each re-runs the be
 **Verify:**
 
 - `bun test`; `bun run typecheck && bun run typecheck:plugin && bun run lint && bun run format:check`
+
+## Verification
+
+2026-12-19. Code review (spec-reviewer): no must_fix; compliance and quality high; goal partial
+(load targets for 10k/100k still missed, as recorded above). Fixed:
+
+- **should_fix — snapshot drift:** the pruned statement now scores with the N its bound was
+  computed from (`$14`) instead of re-reading `projects` in a later READ COMMITTED snapshot.
+- df > N (drifted statistics, negative idf) skips pruning.
+- `FILTER_O` lives in `search-filter.ts`, shared by the statement and the df count.
+- The fallback test now requires real fallbacks (it searched one query that may have been
+  accepted).
+
+Not changed: candidate rows carry no score, so the equivalence test compares ids in order (the
+frozen-reference test covers scores); pass-1 pool ties are ordered the same way in both
+statements.
+
+Checks: full `bun test` 6,555 pass / 0 fail; server tests with Postgres 467 pass; typecheck,
+plugin typecheck, eslint, prettier clean. Runtime profile: server library, verified through the
+Postgres tests, the eval gate and the k6 load run (no deploy).

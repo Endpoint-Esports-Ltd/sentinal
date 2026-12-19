@@ -1,0 +1,84 @@
+{
+  "pass_summary": "All 7 tasks are implemented as planned. The MaxScore exactness argument is sound for a single snapshot. Pass-1 score per term is idf*2.2/(1+kn) with kn = 1.2*(0.25+0.75*len/avgdl) >= 0.3, so 2.2/1.3 per common term is a valid upper bound. dfSql's filters and match are textually the same as FILTER_O/hit. N matches st.n (greatest(tsv_rows,1)). The pruned statement scores every rare-hit row with the same df, N and kn as the full one, and the V3 triggers are correct. The remaining concerns are minor: the multi-statement prune path runs under READ COMMITTED, there are a few defensive gaps, and some tests are weak.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "partial",
+  "truths_verified": 5,
+  "truths_total": 6,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "bugs",
+      "title": "Pruned path reads N/df/bound across several READ COMMITTED statements",
+      "description": "src/knowledge/server/storage/pg/search-sql.ts:267-300 and search-prune.ts:112-138. withScope uses sql.begin with the default READ COMMITTED isolation (tx.ts:42/56/67). As a result: (1) tsv_rows (statement 1) gives the n for the classification and the bound; (2) dfSql (statement 2) takes its own snapshot; (3) the pruned statement re-reads st.n and the hit rows from a third snapshot. If a concurrent write commits in between, st.n in the pruned statement can exceed the n used for pruneBound. idf rises with N, so the bound then underestimates the common terms' real contribution, and a pool can be accepted that the full statement (at that snapshot) would not have produced. Supplied df values can also disagree with the rows hit in pass 1. The impact is small: results are near-identical, and the full statement only reflects one moment anyway. Still, the documented 'results never change' guarantee only holds without concurrent writes.",
+      "suggested_fix": "Option A: run the search scope as REPEATABLE READ (e.g. `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` as the first statement when pruning is possible), so all three statements share one snapshot. Option B: pass n into the pruned statement as a parameter ($14) and use it instead of re-reading projects in st; the bound and the scores then use the same N. Either way, document in search-prune.ts that exactness holds per snapshot."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "pruneBound assumes idf >= 0",
+      "description": "search-prune.ts:55-57. Dividing by the minimum (1 + kn) = 1.3 gives an upper bound only when idf >= 0. idf = ln(1 + (n-df+.5)/(df+.5)) is negative when df > n + 0.5. With exact triggers that cannot happen, because df counts a subset of the project's rows. It can happen if the stats drift (e.g. a TRUNCATE, which the triggers do not cover, or a manual edit), or with forcePrune on a project whose tsv_rows is 0. With a negative idf the 1.3 divisor yields a lower bound, so acceptance could be wrong.",
+      "suggested_fix": "In pruneSplit, return null (no pruning) when any df > n, or when tsv_rows is less than the largest df. Alternatively, compute each common term's bound as max(idf*2.2/1.3, idf*2.2/(1+kn_max)). Add a unit test in search-prune.test.ts."
+    },
+    {
+      "severity": "suggestion",
+      "category": "spec_compliance",
+      "title": "dfSql duplicates FILTER_O instead of sharing it",
+      "description": "search-prune.ts:90-93 copies the text of FILTER_O from search-sql.ts:49-52. They are identical today, and the exactness argument depends on them staying identical. A future filter added to only one of them would silently break equivalence, and only search-prune.pg.test.ts (opt-in Postgres) would catch it.",
+      "suggested_fix": "Export FILTER_O from a shared module (e.g. reads.ts or search-prune.ts) and use it in both places. Or add a no-DB unit test in search-sql.test.ts asserting that dfSql(k) contains the FILTER_O text."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "The vector-list fallback test does not assert that a fallback happened",
+      "description": "search-prune.pg.test.ts:114-124 ('should keep the vector list when the keyword half falls back') compares lists but never checks pruned.prune === 'fallback'. It may exercise the accepted path instead. Fallback is covered in aggregate (seen.fallback > 0 in the first test), but only for fts-only queries.",
+      "suggested_fix": "Choose or construct a query whose bound fails (e.g. limit large enough that the rare-term pool is not full), and assert expect(pruned.prune).toBe('fallback') before comparing the vector lists."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "The equivalence test compares ids only, not scores",
+      "description": "search-prune.pg.test.ts:101-104 asserts that the id order is identical. The rescore test compares id:score lists, but the prune test does not check that r is equal. A wrong df passed in $13 could keep the order while changing scores, which affects RRF only through rank, so the impact is low.",
+      "suggested_fix": "Compare `${id}:${score}` lists, as search-rescore.pg.test.ts does."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "The pass-1 sum is unrounded, so the pool boundary can depend on the plan",
+      "description": "search-sql.ts:147-149. The pool ORDER BY and pool_low use the unrounded sum(idf*2.2/(1+kn)). The order of w rows within a group can differ between the pruned and unpruned plans, so two rows with mathematically equal pass-1 scores at the pool boundary (rank P vs P+1) could swap. The unpruned statement already has this nondeterminism across plans, and it only matters if the swapped row later reaches the top `limit`. Strict acceptance with EPS does not address it, because both rows are in the rare set.",
+      "suggested_fix": "Optional: round the pass-1 sort key to 1e-9 as pass 2 does (round(sum(...)::numeric, 9)), so pool membership is deterministic. Re-run the rescore/prune equivalence tests."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "schema-v3.ts adds tsv_len_sum/tsv_rows with triggers; LATEST_VERSION is 3",
+      "status": "verified",
+      "evidence": "schema-v3.ts:29-83: ADD COLUMN, backfill under NO FORCE RLS restored in the same tx, statement-level INSERT/DELETE triggers with transition tables ordered by (tenant, project), and a row-level AFTER UPDATE OF title,content,ident_text trigger WHEN length changes. markUsed/decay never fire it. Invoker rights under withScope's tenant setting. The V3 MIGRATIONS entry and schema-v3.pg.test.ts are in the changed set."
+    },
+    {
+      "truth": "buildCandidateSql no longer contains avg(length(o.tsv_simple))",
+      "status": "verified",
+      "evidence": "search-sql.ts:128-132: st reads greatest(p.tsv_rows,1) and tsv_len_sum/tsv_rows from projects. search-sql.test.ts is in the changed set."
+    },
+    {
+      "truth": "searchCandidates sets work_mem transaction-locally",
+      "status": "verified",
+      "evidence": "search-sql.ts:222-230: set_config('work_mem', wm, true) inside withScope. search-sql.pg.test.ts is modified."
+    },
+    {
+      "truth": "search-rescore.pg.test.ts and search-prune.pg.test.ts pass over >= 200 queries",
+      "status": "verified",
+      "evidence": "The prune test runs 160 shaped + 80 generated = 240 queries, asserts at least 30% accepted on shaped queries and at least one fallback (search-prune.pg.test.ts:84-111). The coordinator reports 465 pg tests passing. Reviewed statically."
+    },
+    {
+      "truth": "Eval gate passes on the synthetic corpus; private result reported with every set's CI hi >= 0",
+      "status": "verified",
+      "evidence": "The plan's ## Eval section gives aggregate CIs only, all hi >= 0, identical before and after. No private query text found."
+    },
+    {
+      "truth": "Load results in the ops guide meet the targets / are recorded with the isolated-cpusets label",
+      "status": "failed",
+      "evidence": "The results are recorded and labelled (plan '## Load re-measure'; ops guide updated, no personal paths found). The 10k search (p95 170), 100k search (p95 10.8 s) and split embedding lag are still FAIL against the SLOs. The plan reports this plainly and keeps the follow-up open, which is the documented outcome, but the latency goal is not achieved."
+    }
+  ]
+}
