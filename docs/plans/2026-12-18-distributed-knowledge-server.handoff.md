@@ -136,3 +136,14 @@ Then:
   - New rule `.sentinal/rules/sentinal-knowledge-server.md`.
 - OpenCode 1 is covered by a bundle smoke only, not a real binary.
 - Next: master verification, then ask the user before setting the master plan VERIFIED.
+
+## Master verification (2026-12-19)
+
+- Checks on `22b5745`, all passing:
+  - `bun install --frozen-lockfile` and `embed-assets`.
+  - tsc, the plugin typecheck and ESLint: clean. Prettier flags only the git-ignored spike scripts.
+  - `build:cli`: 1.49.1.
+  - Full `bun test`: 6510 pass, 73 skip, 0 fail.
+  - `spec_master_audit`: PASS, 10/10.
+  - `bun run e2e:knowledge`: 34 pass, 0 fail across 7 files (96 s). No `phase8-` containers or volumes were left.
+- Waiting for the user to approve setting the master plan VERIFIED and deleting the scheduled check.
