@@ -32,3 +32,39 @@ scrapes are concatenated (the report sums their buckets). The server-side rows o
 the servers' own histograms; the k6 rows include Caddy and the network. The project is
 `phase7-load`, removed with its volumes (`down -v`) on exit. Results: the "Load results" section
 of [`docs/knowledge-server-operations.md`](../../../docs/knowledge-server-operations.md).
+
+## One machine per tier — `run-multihost.sh`
+
+The same suite, phases and report with each tier on its own machine, driven over SSH with plain
+`docker run` (no compose project spans hosts). Traffic crosses the real network: k6 → Caddy on
+the API host → the api replicas → Postgres on another host.
+
+```bash
+LOAD_SSH_PG=db-host LOAD_ADDR_PG=10.0.0.10 \
+LOAD_SSH_API=api-host LOAD_ADDR_API=10.0.0.11 \
+LOAD_SSH_EMBED=embed-host LOAD_SSH_K6=db-host \
+LOAD_CPUS_PG=0-13,16-29 LOAD_CPUS_K6=14-15,30-31 \
+OUT=$TMPDIR/multihost-load deploy/compose/load/run-multihost.sh
+```
+
+| Role    | Runs                                                                      |
+| ------- | ------------------------------------------------------------------------- |
+| `PG`    | Postgres (`LOAD_ADDR_PG:55440`), the seeder (`oven/bun`), the image build |
+| `API`   | 2 × `--role api` + Caddy (`LOAD_ADDR_API:18080`), then `--role all` alone |
+| `EMBED` | `--role embed`                                                            |
+| `K6`    | `grafana/k6`                                                              |
+
+- `LOAD_SSH_*` are SSH destinations (aliases are fine); `LOAD_ADDR_*` the addresses the other
+  hosts reach PG and API on. Hosts may repeat; keep shared ones apart with `LOAD_CPUS_PG` /
+  `LOAD_CPUS_K6`.
+- The image is built on the PG host from `git archive ${LOAD_REF:-HEAD}` and copied to the API
+  and EMBED hosts with `docker save | docker load` through the machine running the script.
+- Docker runs as `LOAD_DOCKER` (default `sudo docker`). `LOAD_EMBED_THREADS` defaults to `0`
+  (every core), because each server owns its machine here; `LOAD_PG_ARGS` passes extra
+  `postgres -c` settings.
+- Everything is named `mhload-*`. On exit, whatever happens, every `mhload-*` container and its
+  volumes, the `mhload` network, the remote work dir `~/sentinal-mhload` and each image the run
+  pulled or built are removed. Images that were already present stay; so does the PG host's
+  Docker build cache.
+- Passwords are random per run and travel in `0600` env files, never on a command line; k6 runs
+  as the remote user so `seed.json` (credentials) stays `0600`.

@@ -313,13 +313,11 @@ cannot be installed side by side).
 Known gaps, stated plainly; each is a recorded follow-up of the
 [master plan](plans/2026-12-18-distributed-knowledge-server.md#deferred-follow-ups).
 
-- **Search latency.** The search SLOs are still missed on larger projects (2026-12-19, isolated
-  cpusets on one host: 10k rows p50 74 ms / p95 170 ms, 100k rows p95 ≈ 11 s under 20 searches/s,
-  against 30 / 80 / 150 ms targets). Common-term pruning made a single 100k search ~3× cheaper,
-  but three Postgres cores still queue at that rate. A measurement on dedicated hardware is open.
-- **Embedding lag in the split topology.** During a search+write burst the embed replica falls
-  ~28 s behind (p95; target 2 s); the combined server keeps up. Write ack meets its target in
-  both.
+- **Search latency on mid-sized projects.** With one machine per tier (2026-12-19), every load
+  target passes except search p50 on a 10k-row project (54 ms against 30 ms; p95 66 ms meets its
+  80 ms) and query-embedding p95 during heavy search on a shared 8-thread api node (19.9 ms
+  against 15 ms). On one shared host, Postgres limits search far more (100k rows p95 ≈ 11 s at
+  20 searches/s on three cores, against 142 ms on its own node).
 - **Filtered vector search** may return fewer vector candidates than `limit` on projects above
   ~30k rows when type/author/validity/visibility filters are set.
 - **Private session recall** sits at the acceptance boundary (server .884 vs local .916).

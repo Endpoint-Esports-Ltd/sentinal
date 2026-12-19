@@ -115,9 +115,10 @@ On a single host the split does not buy latency: both topologies compete for
 the same cores and Postgres, and `all` avoids the cross-process poll. The
 split is still the recommended production default because it isolates
 inference from the HTTP tier **when the roles run on separate nodes**, scales
-each tier independently, and keeps inference stalls off the HTTP tier. A
-multi-node measurement on dedicated hardware is a follow-up (with the search
-SLO carry-over).
+each tier independently, and keeps inference stalls off the HTTP tier. On separate
+machines (2026-12-19, `deploy/compose/load/run-multihost.sh`) both topologies meet the write-ack
+and embedding-lag targets (split lag p95 236 ms, combined 47.5 ms): the single-host split lag was
+CPU contention. Numbers: the ops guide's "Load results (one machine per tier)".
 
 ## Search cost (search-pruning plan, 2026-12-19)
 

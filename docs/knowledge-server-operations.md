@@ -350,6 +350,39 @@ Run with `AUTH=oidc,tokens` (keep a static break-glass token): Helm
 
 `tests/load/zitadel/bootstrap.sh` automates steps 1–5 against a throwaway Zitadel.
 
+## Load results (one machine per tier, 2026-12-19)
+
+`deploy/compose/load/run-multihost.sh`: the same suite, seed and targets on **separate machines
+on one LAN** (sub-millisecond, 10–40 Gb/s), code as of the search-pruning release:
+
+- **Postgres:** a 16-core / 32-thread Threadripper PRO host, on 14 cores (default
+  `postgres` settings).
+- **Load generator:** k6 on the remaining 2 cores of that host.
+- **API node:** 2 api replicas + Caddy, later `--role all` alone, on an 8-thread Xeon E3.
+- **Embed node:** the embed replica (`EMBED_THREADS=0`, every core) on another 8-thread Xeon E3.
+
+| SLO (target)                                        | Measured                                              | Verdict          |
+| --------------------------------------------------- | ----------------------------------------------------- | ---------------- |
+| Query embedding (warm, cache miss) — p95 ≤ 15 ms     | mixed phases 9.2–9.9 ms; search phase 19.9 ms         | FAIL (search)    |
+| Search, project ≤ 10k rows — p50 ≤ 30 ms, p95 ≤ 80 ms | 1k: p50 21.6 / p95 28.6 ms; 10k: p50 54.4 / p95 65.6 ms | FAIL (10k p50) |
+| Search, 100k-row project — p95 ≤ 150 ms               | p95 141.6 ms (p50 112, p99 374)                        | PASS             |
+| Session context — p95 ≤ 200 ms                       | p95 40.5 ms                                           | PASS             |
+| Session context, 304 — p95 ≤ 20 ms                   | p95 3.6 ms                                            | PASS             |
+| Write ack — p95 ≤ 50 ms                              | search+write burst: split 6.7 ms, combined 11.7 ms    | PASS             |
+| Embedding lag — p95 ≤ 2 s                             | split 236 ms, combined 47.5 ms                        | PASS             |
+
+No request failed or was dropped in any phase. Pruning kept the pruned keyword list for 1,016 of
+1,055 searches of the 100k project.
+
+- **The single-host misses were mostly the shared host.** With Postgres on its own machine, 100k
+  search meets its target and embedding lag in the split topology falls from ~28 s to 236 ms:
+  that lag was CPU contention, not the embed design.
+- **10k p50 is the remaining search miss** (54 vs 30 ms; server db stage p50 40 ms in the search
+  phase). That is full-text matching and scoring below the pruning threshold.
+- **Query-embedding p95 misses in the search phase only** (19.9 ms): two api replicas share an
+  8-thread node with Caddy while searching at 20/s. An api node with more cores, or one replica
+  per node, is the likely fix; not measured.
+
 ## Load results (search pruning, 2026-12-19)
 
 Same suite, compose stack and cpusets as Phase 7 below (**isolated cpusets on one host, 10-vCPU
@@ -420,8 +453,8 @@ What the numbers say:
   [`HA.md`](../src/knowledge/server/HA.md) reach the same conclusion. The split stays the
   default for its isolation and independent scaling on separate nodes.
 - **A measurement on dedicated hardware (separate nodes for Postgres, api, embed and the load
-  generator) remains open**, together with the deferred search-pruning follow-up; these
-  numbers are not a capacity statement for production.
+  generator)** was open after this phase. It was done on 2026-12-19: "Load results (one machine
+  per tier)" above.
 
 Reproduce: `OUT=$TMPDIR/phase7-load deploy/compose/load/run.sh` (`LOAD_EMBED_THREADS`,
 `SIZES`, `LOAD_CPUS_*` for the variants above; details in
