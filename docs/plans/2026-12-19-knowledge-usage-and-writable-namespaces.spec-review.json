@@ -1,0 +1,63 @@
+{
+  "pass_summary": "All six tasks are implemented and wired: POST /usage counts only rows under VIS in one withScope, auto-promotion is reachable only from markUsed, and GET /v1/namespaces filters with the same can()-based namespacesWith as the D9 409. I found no authorization leak, Bun.SQL violation or private data in the changed files. The only gaps are in test coverage. Note: shell access was denied, so this review used file reads and greps rather than git diff or test runs.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 6,
+  "truths_total": 6,
+  "issues": [
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "Route test for the namespace listing has no wildcard-grant case",
+      "description": "Task 3 says namespaces.test.ts covers 'flat, grants, wildcard, project-restricted tokens'. src/knowledge/server/routes/namespaces.test.ts covers flat (reader), grants, hcd-admin, other-tenant and narrow, but no wildcard-grant principal. Wildcard grants are tested only at the unit level (src/knowledge/auth/authorize.test.ts:232).",
+      "suggested_fix": "Add a route case with a wildcard-grant test principal (server/testing/app-fixture.ts), asserting that ?access=write lists every existing tenant namespace the grant covers and ?access=admin lists none."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "The listing/assignment agreement test only checks one listed namespace",
+      "description": "namespaces.test.ts:68-82 assigns only writable[writable.length - 1]. Pre-mortem 3 asks that no listed write namespace be refused by PUT …/assignment, which this does not cover for every entry.",
+      "suggested_fix": "Loop over every namespace listed for access=write (using a fresh unassigned project id per namespace) and expect 201 from PUT /v1/projects/{pid}/assignment for each."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "No isolation-suite case for GET /v1/namespaces",
+      "description": "Truth 3 says 'route + isolation tests'. src/knowledge/server/testing/isolation-cases.ts adds POST …/usage (scope read) but has no case for GET /v1/namespaces. Cross-tenant non-disclosure is only checked by the route test (other-tenant does not see 'secret'), which runs on memory storage, not Postgres.",
+      "suggested_fix": "Add a tenant-isolation assertion for GET /v1/namespaces to the isolation suite so it also runs against Postgres listNamespaces: a t2 principal never sees t1 namespace names."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "observations.ts contains at(\"/usage\") and the GET ?ids= handler no longer passes markUsed",
+      "status": "verified",
+      "evidence": "routes/observations.ts:110 at(\"/usage\"); GET handler :99-102 calls getObservations(access.ps, ids) without options; grep finds no 'markUsed: true'."
+    },
+    {
+      "truth": "POST /usage answers {marked:1}, useCount 1; another author's private id gives {marked:0}",
+      "status": "verified",
+      "evidence": "pg markUsed (storage/pg/observations.ts:186-203) runs UPDATE … AND ${VIS} RETURNING id inside withScope and returns the row count. Memory markUsed uses visible() (tenant + project + team-or-author). contract.ts:319-320 and contract-team.ts:115 assert 0 for an invisible row."
+    },
+    {
+      "truth": "GET /v1/namespaces?access=write lists exactly what can(p,'write',ns) allows; an outsider never sees the secret namespace",
+      "status": "verified",
+      "evidence": "routes/namespaces.ts uses namespacesWith(principal, access, listNamespaces(scope), project), which is can()-based and also backs writableNamespaces for the 409. namespaces.test.ts:47-58 asserts 'secret' is never listed. No isolation-suite case (see suggestion)."
+    },
+    {
+      "truth": "backend-team.ts recordRemoteUse calls http.markUsed",
+      "status": "verified",
+      "evidence": "backend-team.ts:214-226: dedupes, slices to 100, calls markUsed in the background with timeoutMs 3000 and retries 0, and catches errors."
+    },
+    {
+      "truth": "assign.ts writableNamespaces calls http.namespaces and no longer calls adminNamespaces",
+      "status": "verified",
+      "evidence": "client/assign.ts:69-74 calls http.namespaces. adminNamespaces is used only by its own definition in http-sync.ts:214 and http-sync.test.ts."
+    },
+    {
+      "truth": "sentinal knowledge namespaces --access write prints the writable list",
+      "status": "verified",
+      "evidence": "cli/commands/knowledge/namespaces.ts runNamespaces (default access write; exit 1 on a server error, 2 on a bad option) is wired in knowledge.ts:101. namespaces.test.ts covers the default, --access, --project, --json, unreachable/refused and bad options."
+    }
+  ]
+}

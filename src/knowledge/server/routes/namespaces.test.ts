@@ -44,6 +44,13 @@ describe("GET /v1/namespaces", () => {
     expect(await list("hcd-admin")).toEqual(["hcd"]);
   });
 
+  it("should list every namespace for a wildcard grant, at its level only", async () => {
+    const { list } = await fixture();
+    const all = ["default", "hcd", "secret", "team-a", "team-b"];
+    expect(await list("wild-writer", "?access=write")).toEqual(all);
+    expect(await list("wild-writer", "?access=admin")).toEqual([]);
+  });
+
   it("should never name a namespace the caller cannot read", async () => {
     const { list } = await fixture();
     for (const access of ["read", "write", "admin"]) {
@@ -68,12 +75,16 @@ describe("GET /v1/namespaces", () => {
   it("should list only namespaces the assignment endpoint accepts", async () => {
     const { list, call } = await fixture();
     const writable = await list("grants", `?access=write&project=${PID_C}`);
-    expect(writable.length).toBeGreaterThan(0);
-    const r = await call("PUT", `/v1/projects/${PID_C}/assignment`, {
-      as: "grants",
-      body: { namespace: writable[writable.length - 1] },
-    });
-    expect(r.status).toBe(201);
+    expect(writable).toEqual(["default", "team-a"]);
+    // A fresh project per namespace: each listed one must be accepted.
+    const pids = [PID_C, "pid1_" + "d".repeat(64)];
+    for (const [i, ns] of writable.entries()) {
+      const r = await call("PUT", `/v1/projects/${pids[i]}/assignment`, {
+        as: "grants",
+        body: { namespace: ns },
+      });
+      expect(r.status).toBe(201);
+    }
     const refused = await call("PUT", `/v1/projects/${PID_B}/assignment`, {
       as: "grants",
       body: { namespace: "team-b" },
