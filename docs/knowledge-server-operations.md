@@ -434,7 +434,29 @@ No request failed or was dropped in any phase. Pruning kept the pruned keyword l
   phase). That is full-text matching and scoring below the pruning threshold.
 - **Query-embedding p95 misses in the search phase only** (19.9 ms): two api replicas share an
   8-thread node with Caddy while searching at 20/s. An api node with more cores, or one replica
-  per node, is the likely fix; not measured.
+  per node, is the likely fix; not measured. **Update 2026-12-20:** both runs used
+  `EMBED_THREADS=0` per replica; capped at half the node's cores it passes (next section).
+
+## Load results (parallel search halves, 2026-12-20)
+
+Same machines and cpusets as the 2026-12-19 run (one machine per tier). The search halves run in
+parallel, and each api replica gets `EMBED_THREADS` = half the API node's cores (4).
+"Before" is a same-day run of the earlier code with every core per replica.
+
+| SLO (target)                                       | Before | After    | Verdict |
+| -------------------------------------------------- | ------ | -------- | ------- |
+| Search 1k p50 (30 ms)                              | 21.5   | 19.8     | PASS    |
+| Search 10k p50 (30 ms) / p95 (80 ms)               | 50.6 / 61.0 | 37.3 / 44.5 | FAIL / PASS |
+| Search 100k p95 (150 ms)                           | 139.8  | 129.7    | PASS    |
+| Query embedding p95, search phase (15 ms)          | 20.1   | 9.4      | PASS    |
+| Write ack p95 (50 ms), split / combined            | 7.0 / 11.7 | 6.3 / 11.6 | PASS |
+| Embedding lag p95 (2 s), split                     | —      | 236 ms   | PASS    |
+
+With **1 thread** per replica, query-embedding p95 was 15.7 ms (search) and 20.2 ms (mixed):
+give each replica its share of the node's cores, not 1 and not all. **10k p50 is the one
+remaining miss**: the keyword half alone takes about 37 ms there (the common query word
+matches two thirds of the rows, below the pruning threshold), and no result-preserving SQL
+change made it faster.
 
 ## Load results (search pruning, 2026-12-19)
 

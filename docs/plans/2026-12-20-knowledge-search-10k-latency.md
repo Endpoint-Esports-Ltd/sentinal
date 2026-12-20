@@ -129,6 +129,33 @@ least 1), `LOAD_EMBED_THREADS_ALL` (default 0) and `LOAD_EMBED_THREADS` (embed n
 passed per container with `-e`. The report prints all three. `bash -n` passes; shellcheck is
 not installed here.
 
+## Dedicated hardware (2026-12-20, `run-multihost.sh`)
+
+Same topology as the 2026-12-19 run: Postgres on a 16-core Threadripper PRO (cpuset
+`0-13,16-29`), k6 on its other 2 cores (`14-15,30-31`), 2 api replicas + Caddy (later
+`--role all`) on an 8-thread Xeon E3-1240 v6, the embed replica on an 8-thread Xeon E3-1240 v5,
+one LAN. Run 3 is the same-day baseline: `LOAD_REF=origin/main` (code before this plan and
+before the filtered-candidates fix) with every core per api replica, as before. ms:
+
+| Measure (target)                                 | 3: baseline | 1: this branch, api 4 threads | 2: this branch, api 1 thread |
+| ------------------------------------------------ | ----------- | ----------------------------- | ---------------------------- |
+| search 10k p50 (30)                              | 50.6        | **37.3**                      | 40.8                         |
+| search 10k p95 (80)                              | 61.0        | 44.5                          | 51.3                         |
+| search 1k p50 (30)                               | 21.5        | 19.8                          | 22.9                         |
+| search 100k p95 (150)                            | 139.8       | 129.7                         | 133.5                        |
+| mixed-split search 10k p50                       | 57.5        | 42.2                          | 45.2                         |
+| mixed-all search 10k p50                         | 60.1        | 38.0                          | 38.6                         |
+| query embedding p95, search phase (15)           | 20.1        | **9.4**                       | 15.7                         |
+| query embedding p95, mixed-split                 | 9.8         | 9.4                           | 20.2                         |
+| write ack p95 (50), split / all                  | 7.0 / 11.7  | 6.3 / 11.6                    | —                            |
+| embedding lag p95 (2 000), split                 | —           | 236                           | —                            |
+
+- **Query-embedding p95 passes** with the new default (half the API host's cores per replica).
+  1 thread is slower under load (15.7 / 20.2 ms), and every core reproduces the miss (20.1 ms).
+- **10k p50 improves by 26% (50.6 → 37.3 ms) but still misses 30 ms.** Its p95 passes. The
+  remaining time is the keyword half (see Task 2).
+- Nothing else regressed. All three hosts were left without `mhload-*` containers or work dirs.
+
 ## Behavior Contract
 
 - **Snapshots:** without pruning, both lists used to come from one statement, so they saw the
