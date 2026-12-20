@@ -1,3 +1,19 @@
+# [1.52.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.51.0...v1.52.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* **knowledge:** reject empty host labels in endpointHosts; plan verified ([c025da5](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/c025da5ecb7305961ac5e3ae15af916b5597bc16))
+
+
+### Features
+
+* **knowledge:** client secret, id_token bearer and verification_url for knowledge login ([892a61a](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/892a61a851b9544100a67651cf71184a923f5946))
+* **knowledge:** login discovery accepts oidc.endpointHosts ([52f9c9f](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/52f9c9f758e67e679c35eb1a9368c30dac528925))
+* **knowledge:** OIDC_ISSUER_ALIASES for JWT issuers; pin that ungranted subjects reach nothing ([f9731f0](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/f9731f0518e4ca756006097eb0d72a28706bcde9))
+* **knowledge:** oidc.endpointHosts + endpointAllowed ([cba92dc](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/cba92dc7e56e209c18e80179961ebc07dab9c661))
+* **knowledge:** refresh re-checks the token endpoint against the current oidc config ([7d02451](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/7d024519b3108eeffdaddd52611c66fd5268905e))
+
 # [1.51.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.50.2...v1.51.0) (2026-12-19)
 
 
