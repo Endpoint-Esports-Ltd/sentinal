@@ -59,9 +59,12 @@ OUT=$TMPDIR/multihost-load deploy/compose/load/run-multihost.sh
   `LOAD_CPUS_K6`.
 - The image is built on the PG host from `git archive ${LOAD_REF:-HEAD}` and copied to the API
   and EMBED hosts with `docker save | docker load` through the machine running the script.
-- Docker runs as `LOAD_DOCKER` (default `sudo docker`). `LOAD_EMBED_THREADS` defaults to `0`
-  (every core), because each server owns its machine here; `LOAD_PG_ARGS` passes extra
-  `postgres -c` settings.
+- Docker runs as `LOAD_DOCKER` (default `sudo docker`). ONNX threads are set per container:
+  `LOAD_EMBED_THREADS` (embed node, default `0` = every core, it owns its machine),
+  `LOAD_EMBED_THREADS_API` (each of the two api replicas, default half the API host's cores,
+  at least 1 — with `0` both runtimes used every core and oversubscribed the node) and
+  `LOAD_EMBED_THREADS_ALL` (`--role all`, alone on the API host, default `0`). The report
+  prints all three. `LOAD_PG_ARGS` passes extra `postgres -c` settings.
 - Everything is named `mhload-*`. On exit, whatever happens, every `mhload-*` container and its
   volumes, the `mhload` network, the remote work dir `~/sentinal-mhload` and each image the run
   pulled or built are removed. Images that were already present stay; so does the PG host's

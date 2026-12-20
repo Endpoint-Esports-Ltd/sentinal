@@ -136,6 +136,13 @@ bounded, and none changes a result:
   terms only, and the pruned list is kept only when its pass-1 floor is above what any
   common-only row could score. Otherwise the full keyword half runs again
   (`sentinal_search_prune_total{result="fallback"}`).
+- **Parallel halves** (`storage/pg/search-run.ts`, 10k-latency plan). The vector half and the
+  keyword half run as two `withScope` transactions at once, so a search holds **two** pool
+  connections (and up to 2 × `work_mem`). Both are settled before the search answers or
+  throws. The two snapshots may differ: a write committed between them can appear in one list
+  only. Before, without pruning, one statement saw one snapshot. On unchanging data the results
+  are identical (`search-rescore.pg.test.ts`). Measured at 10k rows, one client: p50 62.8 →
+  45.9 ms. At 8 concurrent clients on a saturated container: even at 1k/10k, better at 100k.
 
 `SEARCH_WORK_MEM_MB` (default 8) is set per search transaction with `set_config(…, true)`;
 never use a session `SET` on pooled connections.

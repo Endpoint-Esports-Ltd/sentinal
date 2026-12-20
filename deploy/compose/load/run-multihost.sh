@@ -20,8 +20,13 @@
 # present stay). Docker's build cache on the PG host is left alone.
 #
 # LOAD_DOCKER (default "sudo docker"), LOAD_SUDO (default "sudo", for removing
-# files written by container users), LOAD_EMBED_THREADS (default 0 = every
-# core: each server owns its machine here), LOAD_PG_ARGS (extra `postgres -c`).
+# files written by container users), LOAD_EMBED_THREADS (the embed node's
+# ONNX threads; default 0 = every core, it owns its machine),
+# LOAD_EMBED_THREADS_API (each of the two api replicas sharing the API host;
+# default half the host's cores, at least 1 — two runtimes using every core
+# oversubscribed the node and missed the query-embedding p95),
+# LOAD_EMBED_THREADS_ALL (`--role all`, alone on the API host; default 0),
+# LOAD_PG_ARGS (extra `postgres -c`).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -44,6 +49,7 @@ PULLED=(pgvector/pgvector:pg17 oven/bun:1.3.10 caddy:2.10-alpine grafana/k6:2.4.
 CPU_PG=${LOAD_CPUS_PG:+--cpuset-cpus=$LOAD_CPUS_PG}
 CPU_K6=${LOAD_CPUS_K6:+--cpuset-cpus=$LOAD_CPUS_K6}
 EMBED_THREADS=${LOAD_EMBED_THREADS:-0}
+EMBED_THREADS_ALL=${LOAD_EMBED_THREADS_ALL:-0}
 rand() { (LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1") 2>/dev/null || true; }
 say() { echo "[mhload] $*"; }
 r() {
@@ -198,12 +204,18 @@ k6run() {
   say "$label done"
 }
 API=(mhload-api-1 mhload-api-2)
+# Per container: `-e` overrides server.env, which every container on a host shares.
+API_CORES=$(r "$LOAD_SSH_API" nproc)
+EMBED_THREADS_API=${LOAD_EMBED_THREADS_API:-$((API_CORES / 2 > 0 ? API_CORES / 2 : 1))}
+THREADS_ENV=SENTINAL_KNOWLEDGE_SERVER_EMBED_THREADS
 
 reset_mixed
 
 # --- 2. split: 2 x api behind Caddy (API host) + embed (EMBED host) ----------
 r "$LOAD_SSH_API" "$DOCKER network create mhload >/dev/null"
-for c in "${API[@]}"; do server "$LOAD_SSH_API" "$c" api --network mhload --network-alias api; done
+for c in "${API[@]}"; do
+  server "$LOAD_SSH_API" "$c" api --network mhload --network-alias api -e "$THREADS_ENV=$EMBED_THREADS_API"
+done
 server "$LOAD_SSH_EMBED" mhload-embed embed
 healthy "$LOAD_SSH_API" "${API[@]}"
 healthy "$LOAD_SSH_EMBED" mhload-embed
@@ -230,7 +242,7 @@ r "$LOAD_SSH_EMBED" "$DOCKER rm -f mhload-embed >/dev/null"
 
 # --- 3. combined: --role all, alone on the API host ----------------------------
 reset_mixed
-server "$LOAD_SSH_API" mhload-all all -p "$LOAD_ADDR_API:$ALL_PORT:7433"
+server "$LOAD_SSH_API" mhload-all all -p "$LOAD_ADDR_API:$ALL_PORT:7433" -e "$THREADS_ENV=$EMBED_THREADS_ALL"
 healthy "$LOAD_SSH_API" mhload-all
 say "combined server up"
 scrape mixed-all before all "$LOAD_SSH_API" mhload-all
@@ -245,7 +257,8 @@ cpus() { r "$1" nproc; }
 {
   echo "Topology: one machine per tier, plain docker over SSH (run-multihost.sh)."
   echo "postgres: $(cpus "$LOAD_SSH_PG") CPUs${LOAD_CPUS_PG:+ (cpuset $LOAD_CPUS_PG)}; api x2 + Caddy, then"
-  echo "all: $(cpus "$LOAD_SSH_API") CPUs; embed: $(cpus "$LOAD_SSH_EMBED") CPUs (EMBED_THREADS=$EMBED_THREADS);"
+  echo "all: $API_CORES CPUs (EMBED_THREADS: api $EMBED_THREADS_API each, all $EMBED_THREADS_ALL);"
+  echo "embed: $(cpus "$LOAD_SSH_EMBED") CPUs (EMBED_THREADS=$EMBED_THREADS); EMBED_THREADS 0 = every core;"
   echo "k6: $(cpus "$LOAD_SSH_K6") CPUs${LOAD_CPUS_K6:+ (cpuset $LOAD_CPUS_K6)}."
   echo
   bun "$ROOT/tests/load/report.ts" "$OUT"

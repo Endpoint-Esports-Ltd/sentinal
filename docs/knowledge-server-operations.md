@@ -190,7 +190,12 @@ Static tokens and Secrets are backed up with your secret store, not the database
 Keep `EMBED_THREADS` (Helm `embed.threads`, default 2) equal to the CPUs an embed replica gets
 (Helm `embed.resources.requests.cpu`, default 2). `EMBED_THREADS=0` means every CPU the runtime can
 see, which in a container is the whole node, not its CPU limit or cpuset; use it only for an embed
-replica that owns its node — see the load results below.
+replica that owns its node — see the load results below. The same holds for api replicas, which
+embed queries: on a shared node, give each one at most its share of the cores.
+
+Each search holds **two** database connections at once (the vector and keyword halves run in
+parallel), each with up to `SEARCH_WORK_MEM_MB` of `work_mem`. Size `DB_MAX` for twice the
+concurrent searches per replica.
 
 `SEARCH_WORK_MEM_MB` (default 8) is the Postgres `work_mem` for each search transaction only
 (`0` keeps the server's default). 8 MB keeps the keyword-ranking sort of a 100k-row project in

@@ -37,7 +37,8 @@ import {
   projectCounter,
 } from "./projects.js";
 import { candidateList, pendingEmbeddings, stats, timeline } from "./reads.js";
-import { searchCandidates, type SearchSqlOptions } from "./search-sql.js";
+import { searchCandidates } from "./search-run.js";
+import type { SearchSqlOptions } from "./search-sql.js";
 
 export interface PgStorageOptions extends SearchSqlOptions {
   /** Model key recorded on queued embed jobs. */
