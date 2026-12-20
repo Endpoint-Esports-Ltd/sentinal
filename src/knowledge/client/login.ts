@@ -27,7 +27,11 @@ import {
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isAllowedServerUrl } from "../protocol/client-config.js";
-import { endpointAllowed, type OidcConfig } from "./login-config.js";
+import {
+  endpointAllowed,
+  type BearerMode,
+  type OidcConfig,
+} from "./login-config.js";
 import { loginStorePath } from "./token.js";
 
 export type LoginFetch = (
@@ -51,6 +55,13 @@ export interface LoginStore {
   issuer: string;
   identity?: string;
   loginId: string;
+  /** `id_token`: `accessToken` holds the id_token (`oidc.bearer`). Absent = access token. */
+  bearer?: "id_token";
+}
+
+/** `{client_secret}` for the token/revocation endpoints when configured. */
+export function clientAuth(oidc: OidcConfig): Record<string, string> {
+  return oidc.clientSecret ? { client_secret: oidc.clientSecret.reveal() } : {};
 }
 
 interface Discovery {
@@ -169,27 +180,31 @@ export async function discover(
   return doc;
 }
 
+/** A JWT's (unverified) claims, else null. */
+function claimsOf(token: string): Record<string, unknown> | null {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const c = JSON.parse(Buffer.from(part, "base64url").toString()) as unknown;
+    return c && typeof c === "object" ? (c as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `issuer|sub|tenant` from an id_token's (unverified) claims, else null. */
 export function identityFromIdToken(
   token: string,
   tenantClaim: string,
 ): string | null {
-  try {
-    const part = token.split(".")[1];
-    if (!part) return null;
-    const c = JSON.parse(Buffer.from(part, "base64url").toString()) as Record<
-      string,
-      unknown
-    >;
-    const iss = str(c.iss);
-    const sub = str(c.sub);
-    if (!iss || !sub) return null;
-    const t = c[tenantClaim];
-    const tenant = typeof t === "string" || typeof t === "number" ? t : "";
-    return `${iss}|${sub}|${tenant}`;
-  } catch {
-    return null;
-  }
+  const c = claimsOf(token);
+  if (!c) return null;
+  const iss = str(c.iss);
+  const sub = str(c.sub);
+  if (!iss || !sub) return null;
+  const t = c[tenantClaim];
+  const tenant = typeof t === "string" || typeof t === "number" ? t : "";
+  return `${iss}|${sub}|${tenant}`;
 }
 
 export function readLoginStore(home: string, name: string): LoginStore | null {
@@ -225,24 +240,46 @@ export function writeLoginStore(
   return path;
 }
 
+/** The bearer and its expiry (ms) from a token response, per `bearer` mode. */
+function bearerOf(
+  body: Record<string, unknown>,
+  now: number,
+  bearer: BearerMode,
+): { token: string; expiresAt?: number } | null {
+  if (bearer === "id_token") {
+    const token = str(body.id_token);
+    const exp = token ? Number(claimsOf(token)?.exp) : NaN;
+    // exp is seconds since the epoch; a bearer without one cannot expire safely.
+    if (!token || !Number.isFinite(exp) || exp <= 0) return null;
+    return { token, expiresAt: exp * 1000 };
+  }
+  const token = str(body.access_token);
+  if (!token) return null;
+  const exp = Number(body.expires_in);
+  return Number.isFinite(exp) && exp > 0
+    ? { token, expiresAt: now + exp * 1000 }
+    : { token };
+}
+
 /** The token response → a store, carrying `keep` (identity/loginId on refresh). */
 export function storeFromTokens(
   body: Record<string, unknown>,
   base: { tokenEndpoint: string; clientId: string; issuer: string },
   now: number,
   keep: { identity?: string; loginId: string; refreshToken?: string },
+  bearer: BearerMode = "access_token",
 ): LoginStore | null {
-  const accessToken = str(body.access_token);
-  if (!accessToken) return null;
-  const exp = Number(body.expires_in);
+  const b = bearerOf(body, now, bearer);
+  if (!b) return null;
   const refreshToken = str(body.refresh_token) ?? keep.refreshToken;
   return {
-    accessToken,
-    ...(Number.isFinite(exp) && exp > 0 ? { expiresAt: now + exp * 1000 } : {}),
+    accessToken: b.token,
+    ...(b.expiresAt !== undefined ? { expiresAt: b.expiresAt } : {}),
     ...(refreshToken ? { refreshToken } : {}),
     ...base,
     ...(keep.identity ? { identity: keep.identity } : {}),
     loginId: keep.loginId,
+    ...(bearer === "id_token" ? { bearer } : {}),
   };
 }
 
@@ -277,7 +314,9 @@ export async function deviceLogin(
   });
   const deviceCode = str(auth.body.device_code);
   const userCode = str(auth.body.user_code);
-  const verify = str(auth.body.verification_uri);
+  // Google names the field `verification_url` (pre-RFC 8628 draft).
+  const verify =
+    str(auth.body.verification_uri) ?? str(auth.body.verification_url);
   if (auth.status !== 200 || !deviceCode || !userCode || !verify) {
     throw new LoginError(
       `device authorization refused (${str(auth.body.error) ?? `HTTP ${auth.status}`})`,
@@ -298,6 +337,7 @@ export async function deviceLogin(
       grant_type: DEVICE_GRANT,
       device_code: deviceCode,
       client_id: o.oidc.clientId,
+      ...clientAuth(o.oidc),
     });
     if (t.status === 200) {
       const idt = str(t.body.id_token);
@@ -313,9 +353,14 @@ export async function deviceLogin(
         },
         now(),
         { identity, loginId: randomUUID() },
+        o.oidc.bearer,
       );
       if (!store)
-        throw new LoginError("the token response has no access token");
+        throw new LoginError(
+          o.oidc.bearer === "id_token"
+            ? "the token response has no id_token (oidc.bearer is id_token)"
+            : "the token response has no access token",
+        );
       const path = writeLoginStore(o.home, o.server.name, store);
       return { path, expiresAt: store.expiresAt, identity };
     }
@@ -354,6 +399,8 @@ export async function logout(o: {
           token: store.refreshToken,
           token_type_hint: "refresh_token",
           client_id: o.oidc.clientId,
+          // RFC 7009 §2.1: a confidential client authenticates here too.
+          ...clientAuth(o.oidc),
         });
         revoked = r.status === 200;
       }

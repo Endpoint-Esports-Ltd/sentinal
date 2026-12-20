@@ -4,6 +4,7 @@ import {
   endpointAllowed,
   loginServers,
   oidcFor,
+  Secret,
 } from "./login-config.js";
 
 const file = (servers: unknown[]) => JSON.stringify({ servers });
@@ -33,6 +34,7 @@ describe("oidcFor", () => {
         scope: "openid offline_access",
         tenantClaim: DEFAULT_TENANT_CLAIM,
         endpointHosts: [],
+        bearer: "access_token",
       },
     });
   });
@@ -194,5 +196,154 @@ describe("endpointAllowed", () => {
     expect(
       endpointAllowed("http://127.0.0.1:9/t", "http://127.0.0.1:9", []),
     ).toBe(true);
+  });
+});
+
+const SECRET = "s3cr3t-value-XYZ";
+const withOidc = (
+  oidc: Record<string, unknown>,
+  env: Record<string, string> = {},
+  files: Record<string, string> = {},
+) => {
+  const raw = file([
+    {
+      name: "team",
+      url: "https://k.example",
+      login: true,
+      oidc: { issuer: "https://id.example", clientId: "cli", ...oidc },
+    },
+  ]);
+  return {
+    env: { SENTINAL_HOME: "/h", ...env },
+    readFile: (p: string) =>
+      p === "/h/knowledge.json" ? raw : (files[p] ?? null),
+    homedir: () => "/home",
+  };
+};
+
+describe("Secret", () => {
+  it("should reveal the value only through reveal()", () => {
+    const s = new Secret(SECRET);
+    expect(s.reveal()).toBe(SECRET);
+    expect(String(s)).toBe("[redacted]");
+    expect(`${s}`).toBe("[redacted]");
+    expect(JSON.stringify({ s })).toBe('{"s":"[redacted]"}');
+    expect(Bun.inspect(s)).not.toContain(SECRET);
+    expect(Bun.inspect({ nested: { s } })).not.toContain(SECRET);
+  });
+});
+
+describe("oidc.clientSecretEnv / clientSecretFile", () => {
+  it("should resolve the secret from the environment, trimmed", () => {
+    const r = oidcFor(
+      withOidc(
+        { clientSecretEnv: "GOOGLE_SECRET" },
+        { GOOGLE_SECRET: ` ${SECRET}\n` },
+      ),
+      "team",
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.oidc.clientSecret).toBeInstanceOf(Secret);
+    expect(r.oidc.clientSecret!.reveal()).toBe(SECRET);
+    expect(JSON.stringify(r.oidc)).not.toContain(SECRET);
+    expect(Bun.inspect(r)).not.toContain(SECRET);
+  });
+
+  it("should resolve the secret from a file, trimmed", () => {
+    const r = oidcFor(
+      withOidc(
+        { clientSecretFile: "/run/secret" },
+        {},
+        { "/run/secret": `${SECRET}\n` },
+      ),
+      "team",
+    );
+    expect(r.ok && r.oidc.clientSecret!.reveal()).toBe(SECRET);
+    expect(JSON.stringify(r)).not.toContain(SECRET);
+  });
+
+  it("should name the variable when it is unset or empty, never a value", () => {
+    for (const env of [{}, { GOOGLE_SECRET: "  " }] as Array<
+      Record<string, string>
+    >) {
+      const r = oidcFor(
+        withOidc({ clientSecretEnv: "GOOGLE_SECRET" }, env),
+        "team",
+      );
+      expect(r).toEqual({
+        ok: false,
+        error: "team: oidc.clientSecretEnv GOOGLE_SECRET is not set",
+      });
+    }
+  });
+
+  it("should name the path when the file is missing, empty or unreadable", () => {
+    const missing = oidcFor(
+      withOidc({ clientSecretFile: "/run/none" }),
+      "team",
+    );
+    expect(missing).toEqual({
+      ok: false,
+      error: "team: oidc.clientSecretFile /run/none is missing or empty",
+    });
+    const empty = oidcFor(
+      withOidc({ clientSecretFile: "/run/e" }, {}, { "/run/e": "\n" }),
+      "team",
+    );
+    expect(empty.ok).toBe(false);
+    const d = withOidc({ clientSecretFile: "/run/x" });
+    const throwing = {
+      ...d,
+      readFile: (p: string) => {
+        if (p === "/run/x") throw new Error(`EACCES ${SECRET}`);
+        return d.readFile(p);
+      },
+    };
+    const r = oidcFor(throwing, "team");
+    expect(r).toEqual({
+      ok: false,
+      error: "team: oidc.clientSecretFile /run/x is missing or empty",
+    });
+  });
+
+  it("should refuse both keys, a bad variable name and an empty path", () => {
+    const both = oidcFor(
+      withOidc(
+        { clientSecretEnv: "A", clientSecretFile: "/run/s" },
+        { A: SECRET },
+        { "/run/s": SECRET },
+      ),
+      "team",
+    );
+    expect(both.ok).toBe(false);
+    expect(both.ok ? "" : both.error).toContain("clientSecret");
+    expect(both.ok ? "" : both.error).not.toContain(SECRET);
+    for (const bad of ["1A", "A-B", "", "A B"]) {
+      expect(oidcFor(withOidc({ clientSecretEnv: bad }), "team").ok).toBe(
+        false,
+      );
+    }
+    expect(oidcFor(withOidc({ clientSecretFile: "" }), "team").ok).toBe(false);
+  });
+
+  it("should have no clientSecret when neither key is set", () => {
+    const r = oidcFor(withOidc({}), "team");
+    expect(r.ok && "clientSecret" in r.oidc).toBe(false);
+  });
+});
+
+describe("oidc.bearer", () => {
+  it("should default to access_token and accept id_token", () => {
+    const a = oidcFor(withOidc({}), "team");
+    expect(a.ok && a.oidc.bearer).toBe("access_token");
+    const b = oidcFor(withOidc({ bearer: "id_token" }), "team");
+    expect(b.ok && b.oidc.bearer).toBe("id_token");
+  });
+
+  it("should refuse another value", () => {
+    const r = oidcFor(withOidc({ bearer: "refresh_token" }), "team");
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.error).toContain("bearer");
   });
 });

@@ -42,20 +42,64 @@ const EndpointHostsSchema = z
   .max(10, { message: "oidc.endpointHosts takes at most 10 hosts" })
   .transform((hs) => [...new Set(hs)]);
 
-const OidcSchema = z.object({
-  issuer: z.string().refine(isAllowedServerUrl, {
-    message: "oidc.issuer must be https (http only on loopback)",
-  }),
-  clientId: z.string().min(1).max(500),
-  scope: z.string().min(1).max(1000).optional(),
-  audience: z.string().min(1).max(500).optional(),
-  tenantClaim: z.string().min(1).max(200).optional(),
-  /**
-   * Extra hosts (exact `host[:port]`) the issuer's discovery endpoints may
-   * live on. Every one of them receives the refresh token.
-   */
-  endpointHosts: EndpointHostsSchema.optional(),
-});
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * A client secret. Only `reveal()` returns the value; every conversion
+ * (string, JSON, inspect) prints `[redacted]`, so it cannot leak into a log,
+ * an error or `JSON.stringify` of an `OidcConfig`.
+ */
+export class Secret {
+  readonly #value: string;
+  constructor(value: string) {
+    this.#value = value;
+  }
+  reveal(): string {
+    return this.#value;
+  }
+  toString(): string {
+    return "[redacted]";
+  }
+  toJSON(): string {
+    return "[redacted]";
+  }
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return "[redacted]";
+  }
+}
+
+const OidcSchema = z
+  .object({
+    issuer: z.string().refine(isAllowedServerUrl, {
+      message: "oidc.issuer must be https (http only on loopback)",
+    }),
+    clientId: z.string().min(1).max(500),
+    scope: z.string().min(1).max(1000).optional(),
+    audience: z.string().min(1).max(500).optional(),
+    tenantClaim: z.string().min(1).max(200).optional(),
+    /**
+     * Extra hosts (exact `host[:port]`) the issuer's discovery endpoints may
+     * live on. Every one of them receives the refresh token.
+     */
+    endpointHosts: EndpointHostsSchema.optional(),
+    /** Name of the env var holding the client secret (`client_secret_post`). */
+    clientSecretEnv: z
+      .string()
+      .regex(ENV_NAME_RE, {
+        message: "oidc.clientSecretEnv must be an environment variable name",
+      })
+      .optional(),
+    /** Path of a file holding the client secret (trimmed, not `~`-expanded). */
+    clientSecretFile: z.string().min(1).max(4096).optional(),
+    /** Which token the client sends as its bearer (default `access_token`). */
+    bearer: z.enum(["access_token", "id_token"]).optional(),
+  })
+  .refine((o) => !(o.clientSecretEnv && o.clientSecretFile), {
+    message: "oidc takes at most one of clientSecretEnv, clientSecretFile",
+    path: ["clientSecretEnv"],
+  });
+
+export type BearerMode = "access_token" | "id_token";
 
 export interface OidcConfig {
   issuer: string;
@@ -65,6 +109,10 @@ export interface OidcConfig {
   tenantClaim: string;
   /** Normalized `host[:port]` list; `[]` = the issuer's host only. */
   endpointHosts: string[];
+  /** The resolved client secret, when `clientSecretEnv`/`clientSecretFile` is set. */
+  clientSecret?: Secret;
+  /** Which token is stored and sent as the bearer. */
+  bearer: BearerMode;
 }
 
 /**
@@ -103,6 +151,45 @@ function issueText(i: z.core.$ZodIssue | undefined): string {
 }
 
 type Result = { ok: true; oidc: OidcConfig } | { ok: false; error: string };
+
+type SecretKeys = { clientSecretEnv?: string; clientSecretFile?: string };
+
+/** The configured secret (`undefined` = none), or an error naming the source only. Never throws. */
+function resolveSecret(
+  d: LoginConfigDeps,
+  name: string,
+  o: SecretKeys,
+): { ok: true; secret?: Secret } | { ok: false; error: string } {
+  if (o.clientSecretEnv) {
+    let v: string | undefined;
+    try {
+      v = d.env[o.clientSecretEnv]?.trim();
+    } catch {
+      v = undefined;
+    }
+    return v
+      ? { ok: true, secret: new Secret(v) }
+      : {
+          ok: false,
+          error: `${name}: oidc.clientSecretEnv ${o.clientSecretEnv} is not set`,
+        };
+  }
+  if (o.clientSecretFile) {
+    let v: string | undefined;
+    try {
+      v = d.readFile(o.clientSecretFile)?.trim();
+    } catch {
+      v = undefined;
+    }
+    return v
+      ? { ok: true, secret: new Secret(v) }
+      : {
+          ok: false,
+          error: `${name}: oidc.clientSecretFile ${o.clientSecretFile} is missing or empty`,
+        };
+  }
+  return { ok: true };
+}
 
 function rawServers(d: LoginConfigDeps): Array<Record<string, unknown>> {
   const path =
@@ -148,6 +235,8 @@ export function oidcFor(d: LoginConfigDeps, name: string): Result {
       error: `${name}: oidc { issuer, clientId } is missing or invalid (${issueText(r.error.issues[0])})`,
     };
   }
+  const sec = resolveSecret(d, name, r.data);
+  if (!sec.ok) return sec;
   return {
     ok: true,
     oidc: {
@@ -157,6 +246,8 @@ export function oidcFor(d: LoginConfigDeps, name: string): Result {
       ...(r.data.audience ? { audience: r.data.audience } : {}),
       tenantClaim: r.data.tenantClaim ?? DEFAULT_TENANT_CLAIM,
       endpointHosts: r.data.endpointHosts ?? [],
+      ...(sec.secret ? { clientSecret: sec.secret } : {}),
+      bearer: r.data.bearer ?? "access_token",
     },
   };
 }

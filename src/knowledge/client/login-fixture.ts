@@ -11,6 +11,7 @@ export const OIDC: OidcConfig = {
   scope: "openid offline_access",
   tenantClaim: "urn:zitadel:iam:user:resourceowner:id",
   endpointHosts: [],
+  bearer: "access_token",
 };
 
 const b64 = (v: unknown) =>
@@ -38,12 +39,25 @@ export function fakeIdp(
     expiresIn?: number;
     /** Serve the OAuth endpoints from this origin instead of the issuer's. */
     endpointBase?: string;
+    /** The token endpoint answers 401 invalid_client without this secret. */
+    requireSecret?: string;
+    /** Name the device response's URL field like Google does. */
+    verificationUrlKey?: "verification_url";
+    /** id_token claims for the n-th issued token set (1-based); null omits it. */
+    idClaims?: (n: number) => Record<string, unknown> | null;
   } = {},
 ) {
   let clock = 1_800_000_000_000;
   const slept: number[] = [];
   const revoked: string[] = [];
   const refreshes: string[] = [];
+  const idTokens: string[] = [];
+  /** The `client_secret` each endpoint received (null = none), in order. */
+  const secrets = {
+    device: [] as Array<string | null>,
+    token: [] as Array<string | null>,
+    revoke: [] as Array<string | null>,
+  };
   let poll = 0;
   let issued = 0;
   let refreshN = 0;
@@ -61,22 +75,28 @@ export function fakeIdp(
       status,
       headers: { "content-type": "application/json" },
     });
+  const defaultClaims = () => ({
+    iss,
+    sub: "user-1",
+    [OIDC.tenantClaim]: "org-9",
+    exp: Math.floor(clock / 1000) + 3600,
+  });
   const tokens = () => {
     issued++;
+    const claims =
+      opts.idToken === false
+        ? null
+        : opts.idClaims
+          ? opts.idClaims(issued)
+          : defaultClaims();
+    const idt = claims ? idToken(claims) : null;
+    if (idt) idTokens.push(idt);
     return json(200, {
       access_token: `at-${issued}`,
       refresh_token: `rt-${issued}`,
       token_type: "Bearer",
       expires_in: opts.expiresIn ?? 3600,
-      ...(opts.idToken === false
-        ? {}
-        : {
-            id_token: idToken({
-              iss,
-              sub: "user-1",
-              [OIDC.tenantClaim]: "org-9",
-            }),
-          }),
+      ...(idt ? { id_token: idt } : {}),
     });
   };
   const fetch = async (
@@ -89,15 +109,24 @@ export function fakeIdp(
       return json(200, doc);
     }
     if (url === `${ep}/oauth/device`) {
+      secrets.device.push(form.get("client_secret"));
       if (form.get("client_id") !== OIDC.clientId) return json(400, {});
       return json(200, {
         device_code: "dc-secret",
         user_code: "ABCD-EFGH",
-        verification_uri: "https://id.example/device",
+        [opts.verificationUrlKey ?? "verification_uri"]:
+          "https://id.example/device",
         expires_in: 600,
       });
     }
     if (url === `${ep}/oauth/token`) {
+      secrets.token.push(form.get("client_secret"));
+      if (
+        opts.requireSecret !== undefined &&
+        form.get("client_secret") !== opts.requireSecret
+      ) {
+        return json(401, { error: "invalid_client" });
+      }
       const grant = form.get("grant_type");
       if (grant === "refresh_token") {
         refreshes.push(form.get("refresh_token") ?? "");
@@ -114,6 +143,7 @@ export function fakeIdp(
       return step === "ok" ? tokens() : json(400, { error: step });
     }
     if (url === `${ep}/oauth/revoke`) {
+      secrets.revoke.push(form.get("client_secret"));
       revoked.push(form.get("token") ?? "");
       return new Response("", { status: 200 });
     }
@@ -132,5 +162,7 @@ export function fakeIdp(
     slept,
     revoked,
     refreshes,
+    idTokens,
+    secrets,
   };
 }
