@@ -1,3 +1,10 @@
+## [1.52.2](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.52.1...v1.52.2) (2026-12-20)
+
+
+### Performance Improvements
+
+* **knowledge:** run the vector and keyword search halves in parallel ([aa69139](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/aa69139a79e991f3e2fa8a2ff05e43fba2961682))
+
 ## [1.52.1](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.52.0...v1.52.1) (2026-12-20)
 
 
