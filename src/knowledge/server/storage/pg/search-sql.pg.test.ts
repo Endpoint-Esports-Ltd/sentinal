@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { SQL } from "bun";
 import { pgTestEnv, type PgTestEnv } from "../../testing/pg-harness.js";
 import { searchProject } from "../../search/pipeline.js";
-import { freshTenant, input, setupProject } from "../contract.js";
+import { as, freshTenant, input, setupProject } from "../contract.js";
 import { MODEL, axisVector } from "../contract-search.js";
 import { embedQueueScope, jobScope, type ProjectScope } from "../types.js";
 import { runMigrations } from "./migrate.js";
@@ -16,6 +16,9 @@ import {
   candidateParams,
   hnswSettings,
   searchSettings,
+  vectorHalf,
+  vectorList,
+  type SearchRow,
   type VectorMode,
 } from "./search-sql.js";
 import { createPgStorage } from "./storage.js";
@@ -312,6 +315,170 @@ describe.skipIf(skip)("Postgres hybrid candidates", () => {
     });
     expect(c.vector.length).toBeGreaterThan(0);
   });
+
+  /**
+   * Axis 3 plus deterministic noise over all 384 dims (`spread` = its norm):
+   * near-identical vectors along one curve build a badly connected HNSW graph
+   * (an unfiltered LIMIT 400 scan reached 33 of 320 rows), unlike real
+   * embeddings.
+   */
+  function noisy(id: number, spread: number): Float32Array {
+    let x = (id * 2654435761) >>> 0;
+    const noise = new Float32Array(384).map(() => {
+      x = (x * 1103515245 + 12345) >>> 0;
+      return x / 2 ** 32 - 0.5;
+    });
+    const n = Math.hypot(...noise);
+    const v = noise.map((y) => (y / n) * spread);
+    v[3]! += 1;
+    const m = Math.hypot(...v);
+    return v.map((y) => y / m);
+  }
+
+  /**
+   * `near` rows (closest to the query, rejected by the filter under test)
+   * crowd out `far` rows (the matches) on the HNSW route: 300 near chunks
+   * ≫ limit × HNSW_CHUNK_FACTOR (40).
+   */
+  async function crowded(
+    s: ReturnType<typeof storage>,
+    near: Partial<Parameters<typeof input>[0]>,
+    far: Partial<Parameters<typeof input>[0]>,
+    nearCount = 300,
+  ): Promise<{ ps: ProjectScope; farIds: number[]; nearIds: number[] }> {
+    const tenant = freshTenant();
+    const ps = await setupProject(s, tenant, "alice");
+    const nearIds: number[] = [];
+    const farIds: number[] = [];
+    for (let i = 0; i < nearCount; i++) {
+      const r = await s.createObservation(
+        ps,
+        input({ title: `near ${i}`, ...near }),
+      );
+      if (r.status !== "created") throw new Error("unexpected");
+      nearIds.push(r.observation.id);
+    }
+    for (let i = 0; i < 20; i++) {
+      const r = await s.createObservation(
+        ps,
+        input({ title: `far ${i}`, ...far }),
+      );
+      if (r.status !== "created") throw new Error("unexpected");
+      farIds.push(r.observation.id);
+    }
+    const nearSet = new Set(nearIds);
+    await embedAll(tenant, (id) => noisy(id, nearSet.has(id) ? 0.1 : 0.6));
+    return { ps, farIds, nearIds };
+  }
+
+  const vq = (over: Record<string, unknown> = {}) => ({
+    queryVector: axisVector(3),
+    terms: [] as string[],
+    modelId: MODEL.modelKey,
+    limit: 10,
+    ...over,
+  });
+
+  it("should fill the HNSW vector list with rows matching a type filter", async () => {
+    const s = storage();
+    const { ps, farIds } = await crowded(
+      s,
+      { type: "decision" },
+      { type: "pattern" },
+    );
+    const q = vq({ types: ["pattern"] });
+    const exact = await s.searchCandidates(ps, { ...q, forcePlan: "exact" });
+    const hnsw = await s.searchCandidates(ps, { ...q, forcePlan: "hnsw" });
+    expect(hnsw.plan).toBe("hnsw");
+    expect(hnsw.vector).toHaveLength(10);
+    // Filled by the inner filter, not by the exact fallback.
+    expect(hnsw.vectorFallback).toBeUndefined();
+    expect(hnsw.vector.map((c) => c.id)).toEqual(exact.vector.map((c) => c.id));
+    for (const c of hnsw.vector) expect(farIds).toContain(c.id);
+  }, 120_000);
+
+  it("should fill the HNSW vector list with rows matching an author filter", async () => {
+    const s = storage();
+    const tenant = freshTenant();
+    const alice = await setupProject(s, tenant, "alice");
+    const bob = as(alice, "bob");
+    const bobIds = new Set<number>();
+    for (let i = 0; i < 300; i++)
+      await s.createObservation(alice, input({ title: `a ${i}` }));
+    for (let i = 0; i < 20; i++) {
+      const r = await s.createObservation(bob, input({ title: `b ${i}` }));
+      if (r.status === "created") bobIds.add(r.observation.id);
+    }
+    await embedAll(tenant, (id) => noisy(id, bobIds.has(id) ? 0.6 : 0.1));
+    const hnsw = await s.searchCandidates(
+      alice,
+      vq({ author: "bob", forcePlan: "hnsw" }),
+    );
+    const exact = await s.searchCandidates(
+      alice,
+      vq({ author: "bob", forcePlan: "exact" }),
+    );
+    expect(hnsw.vector).toHaveLength(10);
+    expect(hnsw.vectorFallback).toBeUndefined();
+    expect(hnsw.vector.map((c) => c.id)).toEqual(exact.vector.map((c) => c.id));
+    for (const c of hnsw.vector) expect(bobIds.has(c.id)).toBe(true);
+  }, 120_000);
+
+  it("should skip invalidated near rows without any filter on the HNSW route", async () => {
+    const s = storage();
+    const { ps, farIds, nearIds } = await crowded(s, {}, {});
+    for (const id of nearIds)
+      await s.updateObservation(ps, id, { invalidatedAt: 1 });
+    const hnsw = await s.searchCandidates(ps, vq({ forcePlan: "hnsw" }));
+    expect(hnsw.vector).toHaveLength(10);
+    for (const c of hnsw.vector) expect(farIds).toContain(c.id);
+  }, 120_000);
+
+  it("should fill the list through the HNSW index, and fall back when the scan is exhausted", async () => {
+    const s = storage();
+    const { ps, farIds } = await crowded(
+      s,
+      { type: "decision" },
+      { type: "pattern" },
+    );
+    const q = vq({ types: ["pattern"] });
+    // At test scale the planner prefers a sort; forbidding it forces the
+    // ordered HNSW index scan the large-project route uses.
+    const run = (maxScanTuples?: number) =>
+      withScope(app, ps, async (tx) => {
+        await tx.unsafe(`SET LOCAL enable_sort = off`);
+        await hnswSettings(tx, 10, maxScanTuples);
+        const text = buildCandidateSql({ vector: "hnsw", fts: false });
+        const params = candidateParams(app, ps, q, "hnsw");
+        const plan = (await tx.unsafe(`EXPLAIN ${text}`, params))
+          .map((r: Record<string, string>) => r["QUERY PLAN"])
+          .join("\n");
+        const rows = (await tx.unsafe(text, params)) as SearchRow[];
+        const half = await vectorHalf(tx, app, ps, q, "hnsw", rows);
+        return { plan, direct: vectorList(rows).length, half };
+      });
+    const iterative = await run();
+    expect(iterative.plan).toContain("observation_vectors_hnsw");
+    expect(iterative.direct).toBe(10);
+    expect(iterative.half.vectorFallback).toBeUndefined();
+    // 20 scanned tuples cannot get past the 300 nearer `decision` rows.
+    const exhausted = await run(20);
+    expect(exhausted.direct).toBeLessThan(10);
+    expect(exhausted.half.vectorFallback).toBe(true);
+    expect(exhausted.half.vector).toHaveLength(10);
+    for (const c of exhausted.half.vector) expect(farIds).toContain(c.id);
+  }, 120_000);
+
+  it("should keep unfiltered HNSW results and the index plan unchanged", async () => {
+    const s = storage();
+    const { ps } = await crowded(s, {}, {}, 60);
+    const q = vq({ forcePlan: "hnsw" as const });
+    const exact = await s.searchCandidates(ps, { ...q, forcePlan: "exact" });
+    const hnsw = await s.searchCandidates(ps, q);
+    expect(hnsw.vector.map((c) => c.id)).toEqual(exact.vector.map((c) => c.id));
+    expect(hnsw.vectorFallback).toBeUndefined();
+    expect(await explain(ps, "hnsw")).toContain("observation_vectors_hnsw");
+  }, 120_000);
 });
 
 function fakeEmbedderFor(v: Float32Array) {

@@ -366,10 +366,13 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
 - **Write ack and embedding lag during a search+write burst — resolved.** One machine per tier:
   write ack p95 6.7 ms (split) / 11.7 ms (combined), embedding lag p95 236 ms / 47.5 ms (targets
   50 ms / 2 s). The ~28 s split-topology lag measured on one host was CPU contention.
-- **Filtered vector candidates (Phase 4 code review).** The HNSW route takes the top
-  `limit × 4` chunks before the type/author/validity/visibility filters, so a filtered search on a
-  project over 30k rows can return fewer vector candidates than `limit`. Candidate fix: an
-  iterative scan with the filters applied, or an exact fallback when filters are set.
+- ~~**Filtered vector candidates (Phase 4 code review).**~~ **Fixed** by
+  [the filtered-candidates plan](2026-12-20-knowledge-filtered-vector-candidates.md): the type,
+  author and validity filters run inside the HNSW scan's ordered `LIMIT`, so the iterative scan
+  fills the list, and an exact scan of the filtered rows takes over when a type/author filter
+  still comes up short. Visibility was never affected (RLS on `observation_vectors` filters the
+  index scan itself). At 100k rows every filtered query returns `limit` candidates (before: 21 of
+  50 at 10% selectivity, about 2 at 1%), p95 ≤ 80 ms.
 - **Session recall boundary (Phase 4 eval).** Private session recall: server .884 vs local .916,
   paired CI [−.092, .000]. Accepted at the boundary; revisit with the session-context work.
 - ~~**Server usage endpoint (Phase 6 plan approval).**~~ **Done** by
@@ -383,10 +386,10 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   by the coordinator before master verification: `openKnowledge` records
   `readProjectSelection(...).error` as `projectConfigError`, `describeResolution` names it, and
   `knowledge servers` exits 1. The E2E case is a normal `it()` again.
-- **OpenCode 2 TDD guard and relative write paths (possible, Phase 8 E2E).** The Phase 8 worker
-  saw the V2 TDD guard resolve a relative `path` on a write incorrectly. This is unconfirmed and
-  has no repro yet. Reproduce it against `src/opencode/v2/normalize.ts` + `tddGuardLookup` before
-  fixing.
+- ~~**OpenCode 2 TDD guard and relative write paths (possible, Phase 8 E2E).**~~ **Resolved**:
+  the worker ran a pre-v1.50.1 plugin; `0aaeb2f` (v1.50.1) resolves a relative `path` against
+  the location before the guard. Verified live on v1.52.0 (2026-12-20): a relative edit is
+  allowed.
 - ~~**OIDC discovery allow-list (Phase 6 code review).**~~ **Done** by
   [the OIDC allow-list plan](2026-12-19-knowledge-oidc-discovery-allowlist.md): `oidc.endpointHosts`
   (exact hosts, user config only); login, logout and refresh share `endpointAllowed`, and refresh
