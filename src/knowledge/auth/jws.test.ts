@@ -204,6 +204,25 @@ describe("verifyJwt — integrity and claims", () => {
     expect((await verify(token, [k.publicJwk])).ok).toBe(true);
   });
 
+  it("should accept a configured issuer alias and nothing else", async () => {
+    const k = await key("ES256");
+    const aliased = await signJwt(k, claims({ iss: "idp.example.test" }));
+    const other = await signJwt(k, claims({ iss: "https://other.test" }));
+    expect(await verify(aliased, [k.publicJwk])).toMatchObject({
+      ok: false,
+      reason: "issuer mismatch",
+    });
+    const opts = { issuerAliases: ["idp.example.test"] };
+    expect((await verify(aliased, [k.publicJwk], opts)).ok).toBe(true);
+    expect(
+      (await verify(await signJwt(k, claims()), [k.publicJwk], opts)).ok,
+    ).toBe(true);
+    expect(await verify(other, [k.publicJwk], opts)).toMatchObject({
+      ok: false,
+      reason: "issuer mismatch",
+    });
+  });
+
   it("should pick the key by kid among several", async () => {
     const a = await key("RS256");
     const b = await key("ES256");

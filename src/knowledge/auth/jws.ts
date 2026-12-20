@@ -47,6 +47,8 @@ export interface VerifyOptions {
   /** Candidate keys for this header (e.g. by kid). Throwing = key source unavailable. */
   getKeys: (header: JwtHeader) => Promise<Jwk[]>;
   issuer: string;
+  /** Extra accepted `iss` values (`OIDC_ISSUER_ALIASES`); exact matches only. */
+  issuerAliases?: readonly string[];
   audience: string;
   /** Milliseconds since the epoch. */
   now?: () => number;
@@ -195,6 +197,7 @@ export function claimsProblem(
   claims: JwtClaims,
   opts: {
     issuer?: string;
+    issuerAliases?: readonly string[];
     audience?: string;
     nowSec: number;
     skewSec: number;
@@ -202,7 +205,13 @@ export function claimsProblem(
   },
 ): string | null {
   const { nowSec, skewSec } = opts;
-  if (opts.issuer !== undefined && claims.iss !== opts.issuer)
+  if (
+    opts.issuer !== undefined &&
+    claims.iss !== opts.issuer &&
+    !(
+      typeof claims.iss === "string" && opts.issuerAliases?.includes(claims.iss)
+    )
+  )
     return "issuer mismatch";
   if (
     opts.audience !== undefined &&
@@ -290,6 +299,7 @@ export async function verifyJwt(
     return { ok: false, reason: "ID tokens are not accepted" };
   const problem = claimsProblem(claims, {
     issuer: opts.issuer,
+    issuerAliases: opts.issuerAliases,
     audience: opts.audience,
     nowSec: Math.floor((opts.now ?? Date.now)() / 1000),
     skewSec: opts.clockSkewSec ?? 60,
