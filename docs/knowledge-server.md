@@ -109,7 +109,7 @@ breaks on a newer file.
 | `token`            | inline token — prefer one of the next three                                             |
 | `tokenEnv`         | name of an environment variable holding the token                                       |
 | `tokenFile`        | path of a file holding the token (re-read on every request)                             |
-| `login: true`      | the token comes from `sentinal knowledge login` (needs `oidc: { issuer, clientId }`)    |
+| `login: true`      | the token comes from `sentinal knowledge login` (needs `oidc: { issuer, clientId }`; optional `oidc.endpointHosts`) |
 | `match`            | `{ projectIds?: [...], origins?: ["github.com/acme/*"] }` — projects this server covers |
 | `defaultNamespace` | namespace for a new project the server cannot place by its own rules                    |
 | `visibility`       | per-server override of the visibility defaults below                                    |
@@ -222,6 +222,29 @@ sentinal knowledge status
 sentinal knowledge logout                # removes (and, when the issuer supports it, revokes) the token
 ```
 
+**Endpoints on another host.** Sentinal sends tokens only to the issuer's host. If your
+provider's token, device-authorization or revocation endpoints live on another host, list it,
+exactly, in `oidc.endpointHosts`:
+
+```json
+"oidc": {
+  "issuer": "https://auth.example.com",
+  "clientId": "<client-id>",
+  "endpointHosts": ["tokens.example.net"]
+}
+```
+
+- Every listed host receives your **refresh token**: list only hosts your provider documents.
+- Entries are bare hosts, matched exactly on `host[:port]` (`tokens.example.net` does not allow
+  `tokens.example.net:8443`). No scheme, path or wildcard; IDN hosts in punycode; IPv6 is not
+  supported. A bad entry makes the server's `oidc` block invalid (login and refresh say so).
+- Refresh re-checks the saved token endpoint against the current config before each request:
+  removing a host, changing the issuer or breaking the block stops refreshes, and
+  `knowledge login` is needed again.
+- The `oidc` block is read only from your user config (`$SENTINAL_HOME/knowledge.json` or
+  `SENTINAL_KNOWLEDGE_CONFIG`), never from a project file. Never point
+  `SENTINAL_KNOWLEDGE_CONFIG` at a file inside a repository.
+
 Tokens are stored in `$SENTINAL_HOME/knowledge-tokens/<server>.json` (mode 0600) and refreshed
 automatically when less than 5 minutes remain. Logging in again as **another** person or
 organisation does not send what the previous identity queued: those writes become dead letters
@@ -325,8 +348,7 @@ Known gaps, stated plainly; each is a recorded follow-up of the
 - **Filtered vector search** may return fewer vector candidates than `limit` on projects above
   ~30k rows when type/author/validity/visibility filters are set.
 - **Private session recall** sits at the acceptance boundary (server .884 vs local .916).
-- **OIDC providers whose endpoints are on another host than the issuer** (e.g. Google) cannot be
-  used with `knowledge login` yet: discovery endpoints off the issuer's host are refused until a
-  per-server allow-list exists.
+- **OIDC providers that require a client secret for the device grant** cannot be used with
+  `knowledge login` yet: Sentinal sends only the `clientId`.
 - **OpenCode 1** is covered by a bundle smoke, not by a real OpenCode 1 binary.
 - **Not synced**: TDD cycles, worktrees and session liveness stay local by design.

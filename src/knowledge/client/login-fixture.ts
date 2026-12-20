@@ -10,6 +10,7 @@ export const OIDC: OidcConfig = {
   clientId: "sentinal-cli",
   scope: "openid offline_access",
   tenantClaim: "urn:zitadel:iam:user:resourceowner:id",
+  endpointHosts: [],
 };
 
 const b64 = (v: unknown) =>
@@ -35,6 +36,8 @@ export function fakeIdp(
     /** Refresh answers, in order; default all "ok". */
     refresh?: Array<"ok" | "invalid_grant">;
     expiresIn?: number;
+    /** Serve the OAuth endpoints from this origin instead of the issuer's. */
+    endpointBase?: string;
   } = {},
 ) {
   let clock = 1_800_000_000_000;
@@ -45,11 +48,12 @@ export function fakeIdp(
   let issued = 0;
   let refreshN = 0;
   const iss = OIDC.issuer;
+  const ep = opts.endpointBase ?? iss;
   const doc = {
     issuer: iss,
-    device_authorization_endpoint: `${iss}/oauth/device`,
-    token_endpoint: `${iss}/oauth/token`,
-    revocation_endpoint: `${iss}/oauth/revoke`,
+    device_authorization_endpoint: `${ep}/oauth/device`,
+    token_endpoint: `${ep}/oauth/token`,
+    revocation_endpoint: `${ep}/oauth/revoke`,
     ...disco,
   };
   const json = (status: number, body: unknown) =>
@@ -84,7 +88,7 @@ export function fakeIdp(
     if (url === `${iss}/.well-known/openid-configuration`) {
       return json(200, doc);
     }
-    if (url === `${iss}/oauth/device`) {
+    if (url === `${ep}/oauth/device`) {
       if (form.get("client_id") !== OIDC.clientId) return json(400, {});
       return json(200, {
         device_code: "dc-secret",
@@ -93,7 +97,7 @@ export function fakeIdp(
         expires_in: 600,
       });
     }
-    if (url === `${iss}/oauth/token`) {
+    if (url === `${ep}/oauth/token`) {
       const grant = form.get("grant_type");
       if (grant === "refresh_token") {
         refreshes.push(form.get("refresh_token") ?? "");
@@ -109,7 +113,7 @@ export function fakeIdp(
       const step = script[Math.min(poll++, script.length - 1)]!;
       return step === "ok" ? tokens() : json(400, { error: step });
     }
-    if (url === `${iss}/oauth/revoke`) {
+    if (url === `${ep}/oauth/revoke`) {
       revoked.push(form.get("token") ?? "");
       return new Response("", { status: 200 });
     }

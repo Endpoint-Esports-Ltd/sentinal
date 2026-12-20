@@ -387,9 +387,13 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   saw the V2 TDD guard resolve a relative `path` on a write incorrectly. This is unconfirmed and
   has no repro yet. Reproduce it against `src/opencode/v2/normalize.ts` + `tddGuardLookup` before
   fixing.
-- **OIDC discovery allow-list (Phase 6 code review).** `knowledge login` refuses OIDC discovery
-  endpoints that are not on the issuer's host. Identity providers whose endpoints live on another
-  host (e.g. Google) therefore cannot log in yet. Add an explicit per-server allow-list.
+- ~~**OIDC discovery allow-list (Phase 6 code review).**~~ **Done** by
+  [the OIDC allow-list plan](2026-12-19-knowledge-oidc-discovery-allowlist.md): `oidc.endpointHosts`
+  (exact hosts, user config only); login, logout and refresh share `endpointAllowed`, and refresh
+  re-checks the saved token endpoint against the current config.
+- **Device grant with a client secret (OIDC allow-list plan).** `knowledge login` sends only
+  `client_id`. Providers that require a client secret for the device grant (possibly Google)
+  still cannot log in. Decide how a secret would be stored (user config, 0600) before adding it.
 
 ## Out of Scope
 

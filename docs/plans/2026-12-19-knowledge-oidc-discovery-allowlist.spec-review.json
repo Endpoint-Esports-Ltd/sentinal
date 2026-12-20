@@ -1,0 +1,53 @@
+{
+  "pass_summary": "All four tasks are implemented as planned: endpointHosts is strictly validated and normalized in the user-config-only oidc block, a single endpointAllowed helper gates discovery (login + logout) and refresh, and refresh re-checks the saved token endpoint against the current config (invalid config / changed issuer / removed host) before any request, never throwing. No token-sending path bypasses the check; only minor fail-closed edge cases and test-depth suggestions remain.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 4,
+  "truths_total": 4,
+  "issues": [
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Trailing-dot hosts pass validation but can never match",
+      "description": "src/knowledge/client/login-config.ts:18-29 — HOST_RE accepts entries like `tokens.example.net.` (or `.`/`..`), and `new URL('https://tokens.example.net.').host` keeps the trailing dot, so the entry is accepted but never equals `new URL(endpoint).host` for `https://tokens.example.net/...`. This fails closed (no security impact) but the user gets a 'not in oidc.endpointHosts' refusal for a host they believe is listed.",
+      "suggested_fix": "In normalizeHost reject entries that start/end with '.' or contain '..' (e.g. /^(?!.*\\.\\.)(?!\\.)[A-Za-z0-9.-]+(?<!\\.)(:\\d{1,5})?$/), or strip a single trailing dot; add a login-config.test.ts case."
+    },
+    {
+      "severity": "suggestion",
+      "category": "test_quality",
+      "title": "Refresh 'invalid config' test uses a stubbed lookup, not oidcFor on a malformed entry",
+      "description": "src/knowledge/client/login-refresh.test.ts:164-175 stubs `oidc` with a hand-written error string. The DoD item 'A malformed endpointHosts entry → warning names the invalid config' is evidenced only by combining this with login-config.test.ts's oidcFor tests; no test drives refreshLogins through the real oidcFor with e.g. `endpointHosts: [\"https://x\"]`.",
+      "suggested_fix": "Add one case in login-refresh.test.ts (or context.test.ts) that passes `oidc: (n) => oidcFor({env, readFile: () => JSON.stringify({servers:[{name:'team',login:true,oidc:{issuer, clientId, endpointHosts:['https://x']}}]}), homedir}, n)` and asserts status failed, warning contains 'oidc config is invalid', and idp.refreshes is empty."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "Redundant https check before endpointAllowed in discover",
+      "description": "src/knowledge/client/login.ts:154-165 calls isAllowedServerUrl and then endpointAllowed (which repeats it). This is intentional, to keep the plan's two distinct messages, and it is correct. Worth a one-line comment so a later refactor doesn't drop the host check thinking the first check covers it.",
+      "suggested_fix": "Add a short comment such as '// first: scheme message; second: host allow-list (D8)'."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "login-config.ts contains endpointHosts and exports endpointAllowed",
+      "status": "verified",
+      "evidence": "login-config.ts:31-56 EndpointHostsSchema (regex + URL normalization in refine/transform, max 10, dedupe), OidcConfig.endpointHosts defaults to []; endpointAllowed exported at :74 (isAllowedServerUrl + exact host ∈ {issuer host} ∪ list, malformed → false). oidcFor reads only SENTINAL_KNOWLEDGE_CONFIG / $SENTINAL_HOME/knowledge.json, so a project file cannot set endpointHosts."
+    },
+    {
+      "truth": "Discovery with endpoints on an allowed other host logs in; without the entry it is refused naming endpointHosts",
+      "status": "verified",
+      "evidence": "login.ts:117-168 discover(fetch, issuer, endpointHosts) checks token, device and revocation endpoints with endpointAllowed; deviceLogin (:265) and logout (:349) pass o.oidc.endpointHosts. login.test.ts:110-155 covers allowed login, refused-when-unlisted (/oidc\\.endpointHosts/), and logout at the other host. Device code and refresh token only go to endpoints that discover validated."
+    },
+    {
+      "truth": "login-refresh.ts calls endpointAllowed before the refresh POST; removed host → warning, no request",
+      "status": "verified",
+      "evidence": "login-refresh.ts:49-64 refusal() handles invalid config → issuer changed → endpointAllowed (saved issuer + [] without a lookup), and runs at :86 on the re-read store before fetch. Failures go through the existing warning (server name + reason, no secrets); refreshOne is wrapped in try/catch, so it never throws. Tests :142-182 assert idp.refreshes stays unchanged. Callers context.ts:79 and index.ts:271 pass oidc: (n) => oidcFor(...)."
+    },
+    {
+      "truth": "docs/knowledge-server.md drops the 'endpoints on another host' Limit and documents endpointHosts",
+      "status": "verified",
+      "evidence": "knowledge-server.md:112 and :225-244 document endpointHosts with placeholder hosts (auth.example.com / tokens.example.net), plus the refresh-token, exact-match, punycode/IPv6 and re-check warnings; :351 Limit now covers client-secret providers only. The master plan (:391-395) marks the follow-up done and adds the client-secret follow-up. No private data seen (example.* hosts only)."
+    }
+  ]
+}

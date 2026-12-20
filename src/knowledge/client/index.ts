@@ -49,6 +49,7 @@ import {
 import { createGuard } from "./client-guard.js";
 import { createNotifier } from "./client-notify.js";
 import { createServerHandles } from "./client-servers.js";
+import { oidcFor } from "./login-config.js";
 import { createLoginRefresher } from "./login-refresh.js";
 import { createSyncLoop } from "./client-sync.js";
 import { DeadLetterStore } from "./dead-letter.js";
@@ -267,6 +268,7 @@ export function createKnowledgeClient(
   };
   const refreshLogins = createLoginRefresher({
     names: config.servers.filter((s) => s.login).map((s) => s.name),
+    oidc: (name) => oidcFor({ env: deps.env, readFile, homedir }, name),
     home,
     fetch: deps.fetch as never,
     now,

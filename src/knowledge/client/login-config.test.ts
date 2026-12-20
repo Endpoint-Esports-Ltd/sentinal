@@ -1,5 +1,10 @@
 import { describe, it, expect } from "bun:test";
-import { DEFAULT_TENANT_CLAIM, loginServers, oidcFor } from "./login-config.js";
+import {
+  DEFAULT_TENANT_CLAIM,
+  endpointAllowed,
+  loginServers,
+  oidcFor,
+} from "./login-config.js";
 
 const file = (servers: unknown[]) => JSON.stringify({ servers });
 const deps = (raw: string | null, env: Record<string, string> = {}) => ({
@@ -27,6 +32,7 @@ describe("oidcFor", () => {
         clientId: "cli",
         scope: "openid offline_access",
         tenantClaim: DEFAULT_TENANT_CLAIM,
+        endpointHosts: [],
       },
     });
   });
@@ -104,5 +110,89 @@ describe("loginServers", () => {
       ]),
     );
     expect(loginServers(d)).toEqual(["a", "c"]);
+  });
+});
+
+const withHosts = (endpointHosts: unknown) =>
+  deps(
+    file([
+      {
+        name: "team",
+        url: "https://k.example",
+        login: true,
+        oidc: { issuer: "https://id.example", clientId: "cli", endpointHosts },
+      },
+    ]),
+  );
+
+describe("oidc.endpointHosts", () => {
+  it("should normalize hosts: lowercase, default port dropped, deduped", () => {
+    const r = oidcFor(
+      withHosts([
+        "OAuth2.Example:443",
+        "oauth2.example",
+        "tokens.example:8443",
+      ]),
+      "team",
+    );
+    expect(r.ok && r.oidc.endpointHosts).toEqual([
+      "oauth2.example",
+      "tokens.example:8443",
+    ]);
+  });
+
+  it("should refuse anything but a bare host with an optional port, without throwing", () => {
+    for (const bad of [
+      "https://x.example",
+      "*.x.example",
+      "x.example/path",
+      "user@x.example",
+      "x.example:99999",
+      "[::1]",
+      "tokens.example.",
+      "a..example",
+      "",
+      42,
+    ]) {
+      const r = oidcFor(withHosts([bad]), "team");
+      expect(r.ok).toBe(false);
+      expect(r.ok ? "" : r.error).toContain("endpointHosts");
+    }
+    expect(oidcFor(withHosts("x.example"), "team").ok).toBe(false);
+  });
+});
+
+describe("endpointAllowed", () => {
+  const issuer = "https://id.example";
+  it("should allow the issuer's host and listed hosts over https", () => {
+    expect(endpointAllowed("https://id.example/token", issuer, [])).toBe(true);
+    expect(
+      endpointAllowed("https://oauth2.example/token", issuer, [
+        "oauth2.example",
+      ]),
+    ).toBe(true);
+    expect(
+      endpointAllowed("https://OAUTH2.example:443/t", issuer, [
+        "oauth2.example",
+      ]),
+    ).toBe(true);
+  });
+
+  it("should refuse other hosts, other ports, http and malformed urls", () => {
+    expect(endpointAllowed("https://evil.example/t", issuer, [])).toBe(false);
+    expect(
+      endpointAllowed("https://oauth2.example:8443/t", issuer, [
+        "oauth2.example",
+      ]),
+    ).toBe(false);
+    expect(
+      endpointAllowed("http://oauth2.example/t", issuer, ["oauth2.example"]),
+    ).toBe(false);
+    expect(endpointAllowed("not a url", issuer, ["oauth2.example"])).toBe(
+      false,
+    );
+    expect(
+      endpointAllowed("http://127.0.0.1:9/t", "http://127.0.0.1:9", []),
+    ).toBe(true);
   });
 });
