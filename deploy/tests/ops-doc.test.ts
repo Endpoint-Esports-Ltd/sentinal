@@ -76,6 +76,17 @@ describe(DOC, () => {
     expect(d).toMatch(/personal access token/i);
   });
 
+  it("should cover Google: issuer alias, audience, hd tenant, the grants gate and what is unverified", () => {
+    const d = doc();
+    const google = d.slice(d.indexOf("## Google (OIDC)"));
+    expect(d).toContain("## Google (OIDC)");
+    expect(google).toContain("OIDC_ISSUER_ALIASES=accounts.google.com");
+    expect(google).toContain("OIDC_TENANT_CLAIM=hd");
+    expect(google).toContain("OIDC_SUBJECT_GRANTS_FILE");
+    expect(google).toMatch(/any Workspace account/i);
+    expect(google).toMatch(/not been tested against Google/i);
+  });
+
   it("should cover upgrades, backups, sizing and the grace period", () => {
     const d = doc();
     for (const s of [

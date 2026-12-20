@@ -391,9 +391,11 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   [the OIDC allow-list plan](2026-12-19-knowledge-oidc-discovery-allowlist.md): `oidc.endpointHosts`
   (exact hosts, user config only); login, logout and refresh share `endpointAllowed`, and refresh
   re-checks the saved token endpoint against the current config.
-- **Device grant with a client secret (OIDC allow-list plan).** `knowledge login` sends only
-  `client_id`. Providers that require a client secret for the device grant (possibly Google)
-  still cannot log in. Decide how a secret would be stored (user config, 0600) before adding it.
+- ~~**Device grant with a client secret (OIDC allow-list plan).**~~ **Done** by
+  [the Google login plan](2026-12-20-knowledge-login-google.md): `oidc.clientSecretEnv` /
+  `clientSecretFile` (never inline, never stored with the tokens), `oidc.bearer: "id_token"` for
+  providers with opaque access tokens, `verification_url` accepted, and the server's
+  `OIDC_ISSUER_ALIASES`. Not tested against Google itself.
 
 ## Out of Scope
 

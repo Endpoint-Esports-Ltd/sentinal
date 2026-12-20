@@ -109,7 +109,7 @@ breaks on a newer file.
 | `token`            | inline token — prefer one of the next three                                             |
 | `tokenEnv`         | name of an environment variable holding the token                                       |
 | `tokenFile`        | path of a file holding the token (re-read on every request)                             |
-| `login: true`      | the token comes from `sentinal knowledge login` (needs `oidc: { issuer, clientId }`; optional `oidc.endpointHosts`) |
+| `login: true`      | the token comes from `sentinal knowledge login` (needs `oidc: { issuer, clientId }`; optional `oidc.endpointHosts`, `oidc.clientSecretEnv` / `oidc.clientSecretFile`, `oidc.bearer`) |
 | `match`            | `{ projectIds?: [...], origins?: ["github.com/acme/*"] }` — projects this server covers |
 | `defaultNamespace` | namespace for a new project the server cannot place by its own rules                    |
 | `visibility`       | per-server override of the visibility defaults below                                    |
@@ -245,6 +245,43 @@ exactly, in `oidc.endpointHosts`:
   `SENTINAL_KNOWLEDGE_CONFIG`), never from a project file. Never point
   `SENTINAL_KNOWLEDGE_CONFIG` at a file inside a repository.
 
+**Client secret.** Some providers (Google among them) require a client secret on the token
+endpoint even for the device flow. Give it by reference, never inline:
+
+- `oidc.clientSecretFile`: a file holding the secret (keep it at mode 0600, outside any
+  repository). **Recommended**: the background sidecar refreshes tokens and may not see variables
+  exported in your shell.
+- `oidc.clientSecretEnv`: the name of an environment variable holding it.
+
+The secret goes to the token endpoint (login and refresh) and the revocation endpoint, never to
+the device-authorization endpoint, and never into the token store, logs or messages. If it cannot
+be read, login fails and refresh is refused, both naming the variable or file.
+
+**id_token as the bearer.** If your provider's access tokens are opaque and cannot be introspected
+(Google's), set `oidc.bearer: "id_token"`: Sentinal then sends and refreshes the id_token, which
+the server verifies as a JWT whose audience is the client id. A refresh that returns no id_token,
+or one naming another person, fails with a warning and leaves the stored login to expire; run
+`knowledge login` again. Changing `bearer` after logging in stops refreshes until you log in again.
+
+**Google.** With a Google "TVs and Limited Input devices" client (ask your administrator for the
+client id and secret; the server side is in the
+[operations guide](knowledge-server-operations.md#google-oidc)):
+
+```json
+"oidc": {
+  "issuer": "https://accounts.google.com",
+  "clientId": "<client-id>.apps.googleusercontent.com",
+  "clientSecretFile": "/path/to/google-client-secret",
+  "endpointHosts": ["oauth2.googleapis.com"],
+  "scope": "openid email",
+  "tenantClaim": "hd",
+  "bearer": "id_token"
+}
+```
+
+Google rejects the default `offline_access` scope for this flow, hence `scope`. This setup was
+tested against a simulated provider, not against Google itself.
+
 Tokens are stored in `$SENTINAL_HOME/knowledge-tokens/<server>.json` (mode 0600) and refreshed
 automatically when less than 5 minutes remain. Logging in again as **another** person or
 organisation does not send what the previous identity queued: those writes become dead letters
@@ -348,7 +385,10 @@ Known gaps, stated plainly; each is a recorded follow-up of the
 - **Filtered vector search** may return fewer vector candidates than `limit` on projects above
   ~30k rows when type/author/validity/visibility filters are set.
 - **Private session recall** sits at the acceptance boundary (server .884 vs local .916).
-- **OIDC providers that require a client secret for the device grant** cannot be used with
-  `knowledge login` yet: Sentinal sends only the `clientId`.
+- **Google login is untested against Google.** It is built from Google's documentation and
+  tested against a simulated provider. Unverified: whether Google's refresh returns a new id_token
+  (if not, you log in again about hourly), which `iss` form its id_tokens carry (the operations
+  guide configures both; should a refresh return the other form, it is refused as "a different
+identity" and you log in again), and whether `hd` arrives with scope `openid email`.
 - **OpenCode 1** is covered by a bundle smoke, not by a real OpenCode 1 binary.
 - **Not synced**: TDD cycles, worktrees and session liveness stay local by design.
