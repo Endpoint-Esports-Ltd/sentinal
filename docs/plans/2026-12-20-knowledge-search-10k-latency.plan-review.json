@@ -1,0 +1,65 @@
+{
+  "verdict": "approve",
+  "findings": [
+    {
+      "severity": "should_fix",
+      "section": "Approach 1 / Task 1 (projects row)",
+      "issue": "Today one transaction reads `projects.row_count` (picks exact/hnsw) and `tsv_rows` (feeds pruneSplit) before either half. The plan does not say where this read goes once the halves are split: a separate up-front transaction adds a serial round-trip (eats into the ~16 ms gain), and reading it in each half means the two halves can see different stats if a write commits in between.",
+      "fix": "State it explicitly: each half reads only the column it needs (`row_count` in the vector tx, `tsv_rows` in the keyword tx) as its first statement. Record in the plan that the vector plan is still decided only from `row_count`, so `plan` is unchanged on a static DB."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Behavior Contract (snapshot consistency)",
+      "issue": "On the unpruned path the vector list and the fts list come from ONE statement today, so they share one READ COMMITTED snapshot. With two transactions, a write or embed-job commit between the halves can leave a new row in one list and not the other. Results on a static DB are unchanged (the frozen tests still pass), but the contract says nothing about this. Note that the prune path today already runs several statements, each with its own snapshot.",
+      "fix": "Add a line to the Behavior Contract / HA.md: the halves may observe different committed snapshots under concurrent writes, just as pruneSplit/acceptance/fallback/the exact vector fallback already do. Read-your-writes still holds because the min-LSN wait comes before both. Do not use REPEATABLE READ or exported snapshots: they would add round-trips."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Approach 1 (error handling)",
+      "issue": "`Promise.all` rejects as soon as one half fails, while the other transaction is still running on its connection. The request then answers 500 with a connection still busy. During drain/shutdown (`DRAIN_MS`), `sql.close()` can race a half that is still open. If both halves fail there is no unhandled rejection, but the second error is lost.",
+      "fix": "Use `Promise.allSettled`, then throw the first rejection only after both have settled, so no transaction outlives the search call. Add a test where one half throws (e.g. an injected failing hook, or an invalid forcePlan path) and assert the search rejects and that no extra backend of the app role is left `idle in transaction`."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Approach 1 / Investigation (pool, DB_MAX)",
+      "issue": "Every vector+terms search now holds 2 of the `DB_MAX` (10) connections. The plan correctly argues there is no deadlock, but under k6 concurrency (≥ 5 concurrent searches per replica, plus writes and usage marking in the `api` role) searches queue on the pool. The p95 gain measured warm with single queries may turn into a p95 regression under load. Doubled `work_mem` per search (set in each tx) also doubles the worst-case memory per search.",
+      "fix": "In Task 4, measure locally under concurrency (e.g. k6 search.js against the local compose stack, or the bench with N concurrent searches) before and after, and report p50/p95 together with pool wait if the metrics expose it. Document in HA.md / the operations guide that a search uses 2 connections and 2× SEARCH_WORK_MEM_MB, and give guidance on sizing DB_MAX and Postgres max_connections (replicas × DB_MAX)."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Approach 1 (prune acceptance)",
+      "issue": "Today the pruned statement carries both halves, and `acceptPruned` reads `pool_rows`/`pool_low` from `rows.find(r => r.pool_rows != null)`, which may be a vector row. In a keyword-only pruned statement (`{vector:'none', fts:true, prune:true}`), the head comes only from fts rows. When the pruned pool is empty, or when pool columns are emitted only on certain rows, the acceptance inputs could differ, which would flip hit/fallback and the `prune` field. It is also unverified that buildCandidateSql supports `vector:'none'` together with `prune:true`.",
+      "fix": "Before the split, add a test (or extend search-prune.pg.test.ts) that asserts `prune` and the fts list for an empty rare-term pool and a pool that is just short of filling, comparing the old combined statement with the new keyword-only one. Confirm that pool_rows/pool_low come from the keyword CTE and not from per-row vector output."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Behavior Contract (concurrency test)",
+      "issue": "Detecting overlap via `pg_stat_activity` is timing-dependent: a fast half can commit before the poll sees it, so the test is flaky in both directions on CI.",
+      "fix": "Use a deterministic barrier: an optional test-only hook in SearchSqlOptions (e.g. `onHalfStarted(name)`) that is awaited inside each withScope. The test resolves the barrier only after both halves have called it, with a short timeout that fails the test. The serial implementation then fails deterministically (the first half blocks until timeout), and the parallel one passes without depending on timing."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Approach 3 / Task 3 (embed threads)",
+      "issue": "`server.env` is written once per host with one `EMBED_THREADS` and is shared by every container on that host. The API host runs both `api` replicas and later `--role all`, which need different values (cores÷2 vs cores). Changing server.env cannot express that. The report line (`EMBED_THREADS=$EMBED_THREADS`) also prints only the embed node's value.",
+      "fix": "Remove EMBED_THREADS from server.env, or keep it only for the embed node, and pass it per container through `server … -e SENTINAL_KNOWLEDGE_SERVER_EMBED_THREADS=$N` (docker `-e` overrides `--env-file`). Compute cores with `r $LOAD_SSH_API nproc` once, before phase 2. For `--role all` use `cores`: it is alone on the node, and its query embeds and embed jobs share one runtime, so this matches today's 0 = every core without the ambiguity. Print the API and all thread counts in the report. Document `LOAD_EMBED_THREADS_API` in the script header and README."
+    },
+    {
+      "severity": "suggestion",
+      "section": "Approach 3",
+      "issue": "Two replicas at cores÷2 still use the whole node together with Bun, Caddy and the Postgres client work. The server default (1 thread) may give a better p95 under concurrent searches than cores÷2, and the plan picks a default without measuring.",
+      "fix": "If the user's run allows it, run search.js once with LOAD_EMBED_THREADS_API=1 and once with cores÷2, record both, and pick the default from the data."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Task 1 (file length)",
+      "issue": "search-sql.ts is 375 lines. Moving to two transactions, allSettled and a test hook will cross 400, and Task 2 adds more fts SQL to the same file. 'Split if it passes 400' leaves it to chance.",
+      "fix": "Plan the split up front: move `searchCandidates` with vectorPart/keywordPart into `search-run.ts`, keep the SQL builders in search-sql.ts, and re-export `searchCandidates` from search-sql.ts so that storage.ts and the tests keep their imports."
+    },
+    {
+      "severity": "suggestion",
+      "section": "Task 4 (callers)",
+      "issue": "The canary (`canary.ts` runs exact and hnsw searches concurrently) and the eval adapter (`limit: ALL`, with a huge HNSW chunk limit) now use 2× the connections per call. The plan's verification does not name them.",
+      "fix": "List `canary.pg.test.ts`, `embed/queue.test.ts`, `storage.pg.test.ts` and the eval run (`server-adapter.ts`) in Task 4 verification. Check that the canary and the eval runner do not exceed DB_MAX when they run their searches concurrently."
+    }
+  ]
+}

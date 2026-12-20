@@ -78,6 +78,9 @@ replicas poll (`EMBED_POLL_MS`).
 - **Pruning** (`PRUNE_MIN_ROWS`, default 30k; `forcePrune` for tests): df is always exact and
   counted in ONE pass (`dfSql`). A correlated per-term count re-read the project per term and
   made pruning 2× slower than no pruning.
+- **Two transactions per search** (`search-run.ts`): the vector and keyword halves run in
+  parallel on two connections (`Promise.allSettled`, each reads only its `projects` column).
+  `search-sql.ts` only builds statements. `halfBarrier` (tests only) proves the concurrency.
 - **HNSW vector half: filters inside the ordered `LIMIT`** (`FILTER_O` joined in the inner
   subquery), so `hnsw.iterative_scan = relaxed_order` keeps scanning until `limit × 4` chunks
   pass. Filtering after the `LIMIT` returned short lists, even none. A type/author search still

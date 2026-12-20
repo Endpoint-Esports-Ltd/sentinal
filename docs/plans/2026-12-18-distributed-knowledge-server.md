@@ -362,7 +362,13 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   `deploy/compose/load/run-multihost.sh`): 1k p50 21.6 / p95 28.6 ms, 10k p50 54.4 / p95 65.6 ms,
   100k p95 141.6 ms, no failed request. **Still open:** 10k p50 (54 vs 30 ms — matching and
   scoring below the pruning threshold) and query-embedding p95 in the search phase (19.9 vs
-  15 ms, two api replicas on one 8-thread node).
+  15 ms, two api replicas on one 8-thread node). **In progress** in
+  [the 10k-latency plan](2026-12-20-knowledge-search-10k-latency.md): the two search halves run
+  in parallel (10k p50 62.8 → 45.9 ms locally, results identical; no keyword-SQL variant
+  helped), and `run-multihost.sh` caps the api replicas' embed threads. Dedicated hardware
+  (2026-12-20, same machines, same-day baseline): **query-embedding p95 resolved** (20.1 →
+  9.4 ms); **10k p50 50.6 → 37.3 ms, still open** against 30 ms (p95 44.5 passes). Reaching it
+  needs a scoring change, e.g. a smaller pass-2 pool, which changes results — a user decision.
 - **Write ack and embedding lag during a search+write burst — resolved.** One machine per tier:
   write ack p95 6.7 ms (split) / 11.7 ms (combined), embedding lag p95 236 ms / 47.5 ms (targets
   50 ms / 2 s). The ~28 s split-topology lag measured on one host was CPU contention.

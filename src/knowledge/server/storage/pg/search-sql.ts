@@ -1,7 +1,8 @@
 /**
- * Hybrid search candidates in ONE SQL statement: a vector top-K and a
- * full-text top-K over the same filtered base set, returned with their ranks
- * so `search/pipeline.ts` can fuse them with the shared `rrf()`.
+ * Hybrid search candidate SQL: a vector top-K and a full-text top-K over the
+ * same filters, returned with their ranks so `search/pipeline.ts` can fuse
+ * them with the shared `rrf()`. One statement can carry both halves;
+ * `search-run.ts` runs each half as its own statement, in parallel.
  *
  * Size routing (master plan, "Server performance"): projects up to
  * `exactMaxRows` rows scan their chunk vectors exactly through the
@@ -13,16 +14,10 @@
  * select, which fetches the ≤ 2 × limit winners.
  */
 import type { SQL } from "bun";
-import type {
-  Candidate,
-  CandidateLists,
-  CandidateQuery,
-  ProjectScope,
-} from "../types.js";
+import type { Candidate, CandidateQuery, ProjectScope } from "../types.js";
 import { FILTER_O } from "./search-filter.js";
-import { acceptPruned, pruneSplit } from "./search-prune.js";
 import { CAND_COLS, toCandidate, type CandRow } from "./rows.js";
-import { num, pgArray, vectorLiteral, withScope, type Tx } from "./tx.js";
+import { num, pgArray, vectorLiteral, type Tx } from "./tx.js";
 
 export interface SearchSqlOptions {
   exactMaxRows: number;
@@ -45,6 +40,11 @@ export interface SearchSqlOptions {
    * default (20 000). Mainly a test seam for the exact fallback.
    */
   maxScanTuples?: number;
+  /**
+   * Tests only: awaited inside each half's transaction after its first
+   * statement (`search-run.ts`), to prove the halves run concurrently.
+   */
+  halfBarrier?: (half: "vector" | "keyword") => Promise<void>;
 }
 
 /** Chunk rows fetched from HNSW before grouping by observation. */
@@ -261,7 +261,7 @@ export const vectorList = (rows: SearchRow[]) =>
     .filter((r) => r.vd !== null)
     .sort(byDistance)
     .map(toCandidate);
-const ftsList = (rows: SearchRow[]) =>
+export const ftsList = (rows: SearchRow[]) =>
   rows
     .filter((r) => r.fr !== null)
     .sort(byScore)
@@ -295,81 +295,4 @@ export async function vectorHalf(
   return full.length > list.length
     ? { vector: full, vectorFallback: true }
     : { vector: list };
-}
-
-export async function searchCandidates(
-  sql: SQL,
-  ps: ProjectScope,
-  q: CandidateQuery,
-  opts: SearchSqlOptions,
-): Promise<CandidateLists> {
-  const tsquery = ftsQuery(q.terms);
-  return withScope(sql, ps, async (tx) => {
-    const [p] =
-      await tx`SELECT row_count, tsv_rows FROM projects WHERE project_id = ${ps.projectId}`;
-    let vector: VectorMode = "none";
-    if (q.queryVector) {
-      vector =
-        q.forcePlan ??
-        (num(p?.row_count ?? 0) > opts.exactMaxRows ? "hnsw" : "exact");
-    }
-    await searchSettings(tx, vector, opts);
-    const params = candidateParams(sql, ps, q, vector);
-    const split =
-      tsquery === ""
-        ? null
-        : await pruneSplit(
-            tx,
-            q,
-            params.slice(0, 4),
-            num(p?.tsv_rows ?? 0),
-            opts.pruneMinRows,
-          );
-    if (!split) {
-      const text = buildCandidateSql({ vector, fts: tsquery !== "" });
-      const rows = (await tx.unsafe(text, params)) as SearchRow[];
-      return {
-        ...(await vectorHalf(tx, sql, ps, q, vector, rows)),
-        fts: ftsList(rows),
-        plan: vector,
-      };
-    }
-    const rows = (await tx.unsafe(
-      buildCandidateSql({ vector, fts: true, prune: true }),
-      [
-        ...params,
-        split.rareQuery,
-        pgArray(sql, split.terms, "TEXT"),
-        pgArray(sql, split.dfs, "BIGINT"),
-        split.n,
-      ],
-    )) as SearchRow[];
-    const head = rows.find((r) => r.pool_rows != null);
-    const accepted = acceptPruned({
-      rows: num(head?.pool_rows ?? 0),
-      low: head?.pool_low == null ? null : Number(head.pool_low),
-      pool: q.limit * BM25_POOL_FACTOR,
-      bound: split.bound,
-    });
-    const vec = await vectorHalf(tx, sql, ps, q, vector, rows);
-    if (accepted) {
-      return {
-        ...vec,
-        fts: ftsList(rows),
-        plan: vector,
-        prune: "hit",
-      };
-    }
-    // Fallback: the full keyword half only; the vector list stands.
-    const full = (await tx.unsafe(
-      buildCandidateSql({ vector: "none", fts: true }),
-      candidateParams(sql, ps, q, "none"),
-    )) as SearchRow[];
-    return {
-      ...vec,
-      fts: ftsList(full),
-      plan: vector,
-      prune: "fallback",
-    };
-  });
 }

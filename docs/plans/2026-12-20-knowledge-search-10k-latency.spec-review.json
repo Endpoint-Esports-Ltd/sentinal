@@ -1,0 +1,40 @@
+{
+  "verdict": "pass",
+  "findings": [
+    {
+      "severity": "should_fix",
+      "file": "src/knowledge/server/storage/pg/search-run.pg.test.ts",
+      "line": 144,
+      "issue": "Plan review changes promise that the pruned keyword-only regression test 'includes an empty and a short pool' and checks the same pool_rows/pool_low. The test compares only the hit/fallback decision over 80 shaped queries and asserts hit>0 and fallback>0. No case deliberately produces an empty pool (pool_rows 0 / pool_low null) or a short one, and pool_rows/pool_low are not compared between the combined and keyword-only statements.",
+      "fix": "Add explicit cases: a rare term that matches nothing (empty pool → head undefined → fallback) and one matching fewer than limit×BM25_POOL_FACTOR rows (short pool). Compare the raw pool_rows/pool_low of buildCandidateSql({vector:'exact',fts:true,prune:true}) against {vector:'none',fts:true,prune:true} for each case, or reword the plan."
+    },
+    {
+      "severity": "suggestion",
+      "file": "docs/plans/2026-12-20-knowledge-search-10k-latency.md",
+      "line": 71,
+      "issue": "The plan says search-sql.ts re-exports searchCandidates so no imports change. Instead, storage.ts now imports from ./search-run.js. A re-export would be circular, since search-run imports search-sql, so the code is right and the plan text is stale.",
+      "fix": "Update the 'Files' bullet: storage.ts imports searchCandidates from search-run.ts, and there is no re-export because of the import cycle."
+    },
+    {
+      "severity": "suggestion",
+      "file": "docs/plans/2026-12-20-knowledge-search-10k-latency.md",
+      "line": 86,
+      "issue": "Plan review changes give LOAD_EMBED_THREADS_ALL a default of 'the API host's cores', but Results, the README and the script use 0. They mean the same thing (0 = every core), but the wording disagrees.",
+      "fix": "State one default everywhere, e.g. '0 (= every core of the API host)'."
+    },
+    {
+      "severity": "suggestion",
+      "file": "deploy/compose/load/run-multihost.sh",
+      "line": 260,
+      "issue": "With the defaults the report prints 'all 0' and 'EMBED_THREADS=0'. Someone reading report.md alone may take 0 to mean 'no embedding'.",
+      "fix": "Print '0 = all cores' when a value is 0, or add one line to the report explaining it."
+    },
+    {
+      "severity": "suggestion",
+      "file": "src/knowledge/server/storage/pg/search-run.pg.test.ts",
+      "line": 115,
+      "issue": "The settle-before-reject test only makes the vector half fail. A failing keyword half (the second rethrow branch in search-run.ts:122) and both halves failing (vector's error wins) are not tested.",
+      "fix": "Add a case where halfBarrier throws for 'keyword' while the vector half sleeps; assert the keyword error and that the vector half finished."
+    }
+  ]
+}
