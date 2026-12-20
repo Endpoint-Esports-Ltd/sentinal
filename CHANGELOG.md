@@ -1,3 +1,10 @@
+## [1.52.1](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.52.0...v1.52.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **knowledge:** filter HNSW vector candidates inside the scan ([572cb16](https://github.com/Endpoint-Esports-Ltd/sentinal/commit/572cb1644c51f5aa2cd244f04e9bd0b2ff44bf26))
+
 # [1.52.0](https://github.com/Endpoint-Esports-Ltd/sentinal/compare/v1.51.0...v1.52.0) (2026-12-20)
 
 
