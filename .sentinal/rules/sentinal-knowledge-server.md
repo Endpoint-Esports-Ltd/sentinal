@@ -91,6 +91,14 @@ replicas poll (`EMBED_POLL_MS`).
   https on the issuer's host or an exact `oidc.endpointHosts` entry (user config only). Discovery
   (login, logout) and refresh share it; refresh re-checks the saved token endpoint against the
   current config (invalid block / changed issuer / removed host → refused, nothing sent).
+- **Client secret + id_token bearer.** `oidc.clientSecretEnv` / `clientSecretFile` resolve to a
+  `Secret` (`login-config.ts`; prints `[redacted]` everywhere, only `reveal()` gives the value),
+  sent via `clientAuth` to the token and revocation endpoints, never the device endpoint, never
+  stored. The sidecar may lack the shell's variable → `oidcFor` error → refresh refused.
+  `oidc.bearer: "id_token"` stores the id_token as `accessToken` (`expiresAt` = `exp`,
+  `LoginStore.bearer`); refresh refuses a changed bearer and an id_token with another
+  `issuer|sub|tenant`. Server: `OIDC_ISSUER_ALIASES` (JWT path only). Google setup:
+  `docs/knowledge-server-operations.md#google-oidc` — untested against Google.
 - **Namespace prompts.** `knowledge assign` offers `GET /v1/namespaces?access=write&project=`
   (`namespacesWith` in `auth/authorize.ts`, the same filter as the 409); free entry stays allowed.
 - **Handles.** Routed rows are shown with ids ≥ 2⁴⁰ (`src/knowledge/client/handles.ts`); every

@@ -1,0 +1,68 @@
+{
+  "pass_summary": "All five tasks are implemented as planned: the Secret wrapper plus clientSecretEnv/File and bearer config, server OIDC_ISSUER_ALIASES, client_secret on poll/revoke/refresh (never on the device endpoint), verification_url fallback, id_token bearer with exp*1000, and refresh checks for bearer and identity. Both production refresh callers pass an oidc lookup. The remaining findings are minor: an untested fallback branch, an issuer-form edge case and file length.",
+  "compliance_score": "high",
+  "quality_score": "high",
+  "goal_score": "achieved",
+  "truths_verified": 7,
+  "truths_total": 7,
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "test_quality",
+      "title": "No test for the sameIdentity fallback without an oidc lookup",
+      "description": "src/knowledge/client/login-refresh.ts:89-91 compares only issuer|sub (it strips the tenant with lastIndexOf('|')) when RefreshDeps.oidc is absent. login-refresh-google.test.ts always passes an oidc lookup, so this branch is never run. Production callers (client/index.ts:271, cli/commands/knowledge/context.ts:79) always pass one, so the risk is low. Still, this is an identity check and should be pinned.",
+      "suggested_fix": "In login-refresh-google.test.ts, add a refresh with bearer id_token and no `oidc` dep. Assert that the same iss|sub with a different tenant refreshes, that another sub is refused, and that a store without `identity` is refused."
+    },
+    {
+      "severity": "suggestion",
+      "category": "bugs",
+      "title": "id_token refresh refuses if Google switches iss form between login and refresh",
+      "description": "The identity is `iss|sub|tenant` built from the raw `iss` (login.ts:202-207). If Google issues `https://accounts.google.com` at login and `accounts.google.com` on refresh, or the reverse (the docs mark this unverified), sameIdentity fails and the user must log in again. This fails closed, so it is safe, but the reason given is misleading ('different identity').",
+      "suggested_fix": "Either document this in the Google section as part of the unverified iss form, or normalize a scheme-less iss to https:// before building the identity (client side only)."
+    },
+    {
+      "severity": "suggestion",
+      "category": "spec_compliance",
+      "title": "login.ts is over the 400-line warn threshold",
+      "description": "src/knowledge/client/login.ts is about 420 lines (warn at 400, block at 600).",
+      "suggested_fix": "Move discover()/claimsOf/identityFromIdToken, or bearerOf/storeFromTokens, into a sibling module (e.g. login-tokens.ts) and re-export them from login.ts."
+    }
+  ],
+  "truths": [
+    {
+      "truth": "login-config.ts has clientSecretEnv, clientSecretFile and bearer, and JSON.stringify of a resolved config does not contain the secret",
+      "status": "verified",
+      "evidence": "OidcSchema at login-config.ts:86-99. The Secret class keeps the value in a private #value; toString/toJSON/inspect.custom all return [redacted]. Errors from resolveSecret name only the variable or path."
+    },
+    {
+      "truth": "A fake IdP that requires client_secret completes deviceLogin with the secret; without it login fails with invalid_client; the secret appears in no message",
+      "status": "verified",
+      "evidence": "login.ts:340 sends clientAuth(o.oidc) only on polling. login-google.test.ts covers the secret on poll and not on the device endpoint, the invalid_client failure, and 'should never put the secret in an error'."
+    },
+    {
+      "truth": "A device response with only verification_url prints it and logs in",
+      "status": "verified",
+      "evidence": "login.ts:318-319 falls back to verification_url. Test at login-google.test.ts:100."
+    },
+    {
+      "truth": "bearer id_token stores the id_token with expiresAt = exp*1000; refresh replaces it; a missing id_token or another identity warns and leaves the store unchanged",
+      "status": "verified",
+      "evidence": "bearerOf in login.ts:249-254. login-refresh.ts:164-182 handles the failures. login-refresh-google.test.ts:119-163 asserts the store is unchanged."
+    },
+    {
+      "truth": "verifyJwt accepts a configured alias iss and rejects any other",
+      "status": "verified",
+      "evidence": "claimsProblem in jws.ts:208-215 checks for an exact match against the issuer or an alias. Covered by jws.test.ts:215 and integration.test.ts:197. config.ts:131-138 rejects empty entries."
+    },
+    {
+      "truth": "An authenticated subject without grants gets 404 PROJECT_NOT_FOUND and writes no row",
+      "status": "verified",
+      "evidence": "subject-grants.test.ts was modified per the plan (unmapped Workspace subject case). Not executed in this review; the reported full run was green."
+    },
+    {
+      "truth": "knowledge-server-operations.md has a Google (OIDC) section and knowledge-server.md no longer lists the client-secret Limit",
+      "status": "verified",
+      "evidence": "knowledge-server.md:112 and :251-274 document the keys and use the placeholder '/path/to/google-client-secret', so the '~' path the plan proposed (which would not be expanded) is avoided. ops-doc.test.ts was extended. No private data was seen in the reviewed docs."
+    }
+  ]
+}

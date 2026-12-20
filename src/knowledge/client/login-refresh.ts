@@ -7,7 +7,10 @@
  * (`endpointAllowed`: https, the issuer's host or `oidc.endpointHosts`), so
  * removing a host stops refreshes there; a changed issuer or an invalid oidc
  * config refuses too. Without an `oidc` lookup only the saved issuer's host
- * is allowed (login's own rule). Run by the sidecar's knowledge client on start and each drain
+ * is allowed (login's own rule). The client secret comes from the current
+ * config only (an unresolvable one is an invalid config, so nothing is sent);
+ * a changed `oidc.bearer` refuses; an `id_token` login must get back an
+ * id_token naming the same identity. Run by the sidecar's knowledge client on start and each drain
  * tick, and by every `knowledge` CLI command.
  *
  * Concurrency (sidecar tick vs CLI): the store is re-read just before the
@@ -17,8 +20,14 @@
  * A failure is a warning naming the server only — never a secret, never a
  * throw — and leaves the file to expire naturally.
  */
-import { endpointAllowed, type oidcFor } from "./login-config.js";
 import {
+  endpointAllowed,
+  type OidcConfig,
+  type oidcFor,
+} from "./login-config.js";
+import {
+  clientAuth,
+  identityFromIdToken,
   readLoginStore,
   storeFromTokens,
   writeLoginStore,
@@ -45,22 +54,41 @@ export interface RefreshDeps {
 
 const trimSlash = (s: string) => s.replace(/\/+$/, "");
 
+type OidcLookup = ReturnType<typeof oidcFor> | undefined;
+
 /** Why the saved token endpoint may not receive the refresh token, or null. */
-function refusal(
-  name: string,
-  store: LoginStore,
-  d: RefreshDeps,
-): string | null {
-  const cfg = d.oidc?.(name);
+function refusal(store: LoginStore, cfg: OidcLookup): string | null {
   if (cfg && !cfg.ok) return `oidc config is invalid: ${cfg.error}`;
   if (cfg && trimSlash(cfg.oidc.issuer) !== trimSlash(store.issuer)) {
     return "the configured issuer changed since login";
+  }
+  if (cfg && cfg.oidc.bearer !== (store.bearer ?? "access_token")) {
+    return "the configured bearer changed since login";
   }
   const issuer = cfg ? cfg.oidc.issuer : store.issuer;
   const hosts = cfg ? cfg.oidc.endpointHosts : [];
   return endpointAllowed(store.tokenEndpoint, issuer, hosts)
     ? null
     : "token endpoint is not allowed (https on the issuer's host or in oidc.endpointHosts)";
+}
+
+/**
+ * Does a refreshed id_token name the login's identity? `issuer|sub|tenant`
+ * with the configured tenant claim; without a config lookup the tenant claim
+ * is unknown, so only `issuer|sub` is compared.
+ */
+function sameIdentity(
+  idToken: string,
+  store: LoginStore,
+  oidc: OidcConfig | null,
+): boolean {
+  if (!store.identity) return false;
+  if (oidc) {
+    return identityFromIdToken(idToken, oidc.tenantClaim) === store.identity;
+  }
+  const next = identityFromIdToken(idToken, "");
+  const head = (id: string) => id.slice(0, id.lastIndexOf("|"));
+  return next !== null && head(next) === head(store.identity);
 }
 
 const same = (a: LoginStore, b: LoginStore | null) =>
@@ -83,8 +111,11 @@ async function refreshOne(
   const before = readLoginStore(d.home, name);
   if (!before || !same(first, before)) return { status: "concurrent" };
   // Checked on the store the request will use, before anything is sent.
-  const refused = refusal(name, before, d);
+  const cfg = d.oidc?.(name);
+  const refused = refusal(before, cfg);
   if (refused) return { status: "failed", error: refused };
+  const oidc = cfg?.ok ? cfg.oidc : null;
+  const bearer = before.bearer ?? "access_token";
   const fetch = d.fetch ?? ((i, init) => globalThis.fetch(i, init));
   let status: number;
   let body: Record<string, unknown> = {};
@@ -99,6 +130,8 @@ async function refreshOne(
         grant_type: "refresh_token",
         refresh_token: before.refreshToken!,
         client_id: before.clientId,
+        // From the CURRENT config only; never stored with the tokens.
+        ...(oidc ? clientAuth(oidc) : {}),
       }).toString(),
       signal: AbortSignal.timeout(15_000),
     });
@@ -126,8 +159,27 @@ async function refreshOne(
         loginId: before.loginId,
         refreshToken: before.refreshToken,
       },
+      bearer,
     );
-    if (!next) return { status: "failed", error: "no access token returned" };
+    if (!next) {
+      return {
+        status: "failed",
+        error:
+          bearer === "id_token"
+            ? "the provider returned no id_token on refresh; run sentinal knowledge login"
+            : "no access token returned",
+      };
+    }
+    if (
+      bearer === "id_token" &&
+      !sameIdentity(next.accessToken, before, oidc)
+    ) {
+      return {
+        status: "failed",
+        error:
+          "the refreshed id_token names a different identity; run sentinal knowledge login",
+      };
+    }
     writeLoginStore(d.home, name, next);
     return { status: "refreshed" };
   }

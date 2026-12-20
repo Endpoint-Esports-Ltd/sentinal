@@ -350,6 +350,54 @@ Run with `AUTH=oidc,tokens` (keep a static break-glass token): Helm
 
 `tests/load/zitadel/bootstrap.sh` automates steps 1–5 against a throwaway Zitadel.
 
+## Google (OIDC)
+
+Google Workspace accounts can sign in with `sentinal knowledge login`. Google's access tokens are
+opaque and Google offers no introspection, so clients send the **id_token** (`oidc.bearer:
+"id_token"`, see the [client guide](knowledge-server.md#humans-knowledge-login)), which the
+server verifies as a JWT. Google id_tokens carry no roles: every grant comes from the subject
+grants file.
+
+1. **Client.** In the Google Cloud console create an OAuth client of type _TVs and Limited Input
+   devices_. Give users its client id and secret (the secret through a file or environment
+   variable, never in a repository). Google itself treats this secret as not confidential.
+2. **Server environment** (alongside `AUTH=oidc,tokens`):
+
+   ```bash
+   OIDC_ISSUER=https://accounts.google.com
+   OIDC_ISSUER_ALIASES=accounts.google.com   # Google documents both iss forms
+   OIDC_AUDIENCE=<client-id>.apps.googleusercontent.com
+   OIDC_TENANT_CLAIM=hd                       # the Workspace domain
+   OIDC_SUBJECT_GRANTS_FILE=/etc/sentinal/subject-grants.json
+   ```
+
+3. **Grants.** Map each Google subject (the numeric `sub`) to its grants, with `tenant` = the
+   Workspace domain:
+
+   ```json
+   {
+     "version": 1,
+     "subjects": {
+       "<google-sub>": {
+         "tenant": "example.com",
+         "scopes": ["knowledge:read", "knowledge:write"],
+         "namespaces": ["acme"],
+         "projects": "*"
+       }
+     }
+   }
+   ```
+
+- ⚠️ **Any Workspace account can authenticate**, from any domain: the client secret is not
+  confidential and the server has no tenant allow-list. The grants file is the only gate. A
+  subject without an entry is authenticated but sees nothing: every project answers
+  `404 PROJECT_NOT_FOUND` and it cannot write.
+- Personal Google accounts have no `hd` claim and are refused.
+- This setup has not been tested against Google, only against a simulated provider. Unverified:
+  whether Google's refresh returns a new id_token (if not, users log in again about hourly),
+  which `iss` form device-flow id_tokens carry (hence the alias), and whether `hd` is present with
+  scope `openid email`.
+
 ## Load results (one machine per tier, 2026-12-19)
 
 `deploy/compose/load/run-multihost.sh`: the same suite, seed and targets on **separate machines

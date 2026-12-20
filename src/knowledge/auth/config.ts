@@ -8,6 +8,7 @@
  * | `BIND`                                 | bind address; `none` requires loopback (default `127.0.0.1`) |
  * | `TOKENS_FILE`                          | static tokens file (required for `tokens`)      |
  * | `OIDC_ISSUER`, `OIDC_AUDIENCE`         | required for `oidc`                             |
+ * | `OIDC_ISSUER_ALIASES`                  | comma list of extra JWT `iss` values (e.g. `accounts.google.com`) |
  * | `OIDC_TENANT_CLAIM`                    | default `urn:zitadel:iam:user:resourceowner:id` |
  * | `OIDC_SCOPES_CLAIM`                    | extra scopes claim (besides `scope`/`scp`)      |
  * | `OIDC_ROLES_CLAIM`                     | default Zitadel project roles; empty disables   |
@@ -125,6 +126,16 @@ export function loadAuthConfig(env: Env = process.env): LoadedAuthConfig {
     if (clientId && clientSecret) {
       oidc.clientId = clientId;
       oidc.clientSecret = clientSecret;
+    }
+    // Unset or "" = no aliases; any listed entry that is blank is an error.
+    const aliasesRaw = get("OIDC_ISSUER_ALIASES");
+    if (aliasesRaw) {
+      const aliases = aliasesRaw.split(",").map((a) => a.trim());
+      if (aliases.some((a) => !a))
+        throw new Error(
+          `${AUTH_ENV_PREFIX}OIDC_ISSUER_ALIASES has an empty entry`,
+        );
+      oidc.issuerAliases = aliases;
     }
     const skew = seconds("OIDC_CLOCK_SKEW_SECONDS");
     if (skew !== undefined) oidc.clockSkewSec = skew;

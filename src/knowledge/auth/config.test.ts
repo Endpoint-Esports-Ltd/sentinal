@@ -68,6 +68,25 @@ describe("loadAuthConfig", () => {
     expect(c.oidc?.mapping.rolesClaim).toBeUndefined();
   });
 
+  it("should parse OIDC_ISSUER_ALIASES as a trimmed comma list", () => {
+    const c = loadAuthConfig({
+      [`${P}AUTH`]: "oidc",
+      [`${P}OIDC_ISSUER`]: "https://accounts.example.test",
+      [`${P}OIDC_AUDIENCE`]: "api",
+      [`${P}OIDC_ISSUER_ALIASES`]: " accounts.example.test , https://alt.test ",
+    });
+    expect(c.oidc?.issuerAliases).toEqual([
+      "accounts.example.test",
+      "https://alt.test",
+    ]);
+    const none = loadAuthConfig({
+      [`${P}AUTH`]: "oidc",
+      [`${P}OIDC_ISSUER`]: "https://accounts.example.test",
+      [`${P}OIDC_AUDIENCE`]: "api",
+    });
+    expect(none.oidc?.issuerAliases).toBeUndefined();
+  });
+
   const bad: [string, Record<string, string>, RegExp][] = [
     ["an unknown mode", { [`${P}AUTH`]: "none,ldap" }, /ldap/],
     ["an empty mode list", { [`${P}AUTH`]: " , " }, /AUTH/],
@@ -102,6 +121,18 @@ describe("loadAuthConfig", () => {
       },
       /CLOCK_SKEW/,
     ],
+    ...["a,,b", "a,", " , "].map(
+      (v): [string, Record<string, string>, RegExp] => [
+        `an empty issuer alias in ${JSON.stringify(v)}`,
+        {
+          [`${P}AUTH`]: "oidc",
+          [`${P}OIDC_ISSUER`]: "https://i.test",
+          [`${P}OIDC_AUDIENCE`]: "a",
+          [`${P}OIDC_ISSUER_ALIASES`]: v,
+        },
+        /OIDC_ISSUER_ALIASES/,
+      ],
+    ),
   ];
   for (const [name, env, re] of bad) {
     it(`should reject ${name}`, () => {

@@ -194,6 +194,28 @@ describe("integration — OIDC JWT", () => {
     expect(idp.requests.filter((r) => r === "/introspect").length).toBe(before);
   });
 
+  it("should accept an issuer alias only when OIDC_ISSUER_ALIASES lists it", async () => {
+    const alias = "idp.alias.test";
+    const token = await signJwt(keys.ES256!, accessClaims({ iss: alias }));
+    expect(await make().authenticate(bearer(token))).toMatchObject({
+      ok: false,
+      description: "issuer mismatch",
+    });
+    const aliased = make({
+      oidc: {
+        issuer: idp.issuer,
+        audience: AUD,
+        jwksCooldownMs: 0,
+        issuerAliases: [alias],
+      },
+    });
+    expect(principal(await aliased.authenticate(bearer(token)))).toMatchObject({
+      tenantId: ORG,
+      subject: "user-7",
+      via: "jwt",
+    });
+  });
+
   it("should reject a token for another audience", async () => {
     const token = await signJwt(
       keys.ES256!,

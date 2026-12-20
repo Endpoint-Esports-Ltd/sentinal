@@ -1,0 +1,63 @@
+{
+  "review_summary": "The plan covers all three clarified requirements (client secret from env/file, verification_url alias, oidc.bearer id_token) and the server-side claims hold up against the code: jws.ts accepts typ JWT (ACCESS_TYPS :63), requires exp (:296), and checks iss/aud; claims.ts requires the tenant claim and rejects a 'token:' subject; discovery.ts only requires https for jwks_uri, so Google's cross-host www.googleapis.com JWKS is accepted; subject-grants.ts fails closed. The main gaps: the secret's availability inside the detached sidecar that refreshes, and secret absence from all output surfaces beyond warnings. Also: the docs do not say that with a public client secret, any Google Workspace user is authenticated as their own hd tenant, and Google's alternate 'iss' form is unverified.",
+  "alignment_score": "high",
+  "risk_level": "medium",
+  "issues": [
+    {
+      "severity": "should_fix",
+      "category": "hidden_dependency",
+      "title": "clientSecretEnv may be missing in the detached sidecar that refreshes",
+      "description": "Plan Task 1: 'A missing variable ... is an oidcFor error'. Task 3: 'Without an oidc lookup, no secret is sent.' Refresh runs in the long-lived sidecar (sentinal-sidecar.md: env is read at start, the sidecar is auto-started detached by hooks/MCP). A variable exported in the user's interactive shell is often absent there, e.g. when the editor was launched from a GUI or the sidecar predates the export. The plan doesn't say whether an oidcFor error during refresh means 'refuse with a warning naming the variable' or 'refresh without a secret'. The second choice silently skips the bearer-change refusal too, because that check also needs cfg.oidc. With Google the refresh may still work without the secret (marked 'optional'), but other providers would fail with invalid_client and no clear cause.",
+      "suggested_fix": "In Task 3, define this case explicitly: if oidcFor fails, refuse the refresh with a warning that names the server and the variable or path (never a value). Add a test for it. In Task 4, recommend clientSecretFile for the sidecar, or document that the variable must be set in the environment that starts the sidecar and that changing it needs `sentinal sidecar stop`."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Secret-leak tests cover only warnings and login errors",
+      "description": "Risk table: 'tests assert it is absent from warnings and errors'. The resolved secret now lives in OidcConfig.clientSecret, an object that other code passes around and may print. The plan has no test for `sentinal knowledge servers` / describeResolution, `sentinal doctor`, plugin.debug.log / sidecar.log debug lines, or a thrown fetch error carrying the request body. LoginError also uses only body.error today; a future error_description addition could echo request data.",
+      "suggested_fix": "Add a DoD item and a test that runs login, refresh, logout and `knowledge servers` against a fake IdP with a sentinel secret, and asserts the secret is absent from every printed line, every thrown message and every debug-log line. Keep clientSecret out of anything serialized for display: no spreading OidcConfig into output, or omit the field in a toJSON or describe helper."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Public client secret + hd tenant: any Workspace user authenticates",
+      "description": "Plan: 'grants come from OIDC_SUBJECT_GRANTS_FILE ... a personal account without hd is refused.' Google says such clients 'cannot keep secrets', and the server has no tenant allowlist (claims.ts takes the tenant from claims[tenantClaim] without checking it against a list). So anyone can take the shipped client id and secret, log in with their own Workspace account, and get a valid principal for tenant=<their domain>. Grants fail closed (subject-grants.ts: an unmapped subject keeps no scope). The plan does not check that an authenticated principal with no scopes can do nothing on every route; /v1/meta, /v1/locate, /v1/namespaces, rate-limit buckets and tenant-row creation are unchecked.",
+      "suggested_fix": "In Task 4, state in the Google section that authentication is open to every Workspace domain and that OIDC_SUBJECT_GRANTS_FILE is the only gate. Say that OIDC_SCOPES_CLAIM and OIDC_ROLES_CLAIM must not point at anything Google emits, and keep OIDC_AUDIENCE equal to this client id only. Add a server test, or cite an existing one, showing that a valid id_token for an unmapped subject in an unknown tenant gets 404/401 on every data route and creates no rows. A server-side tenant allowlist (e.g. OIDC_ALLOWED_TENANTS) could be a deferred follow-up."
+    },
+    {
+      "severity": "should_fix",
+      "category": "untested_assumption",
+      "title": "Google id_token 'iss' may be 'accounts.google.com' without https",
+      "description": "Plan: 'The server needs no change. It already verifies JWTs ... against OIDC_ISSUER'. claimsProblem (jws.ts:205) requires claims.iss === opts.issuer exactly. Google's OpenID Connect docs say an ID token's iss is 'https://accounts.google.com' or 'accounts.google.com'. Which form the device flow emits is not in the plan's Verified facts. If it is the bare form, every request fails with 'issuer mismatch'. The client-side identityFromIdToken label would also differ from the discovery issuer.",
+      "suggested_fix": "Add this to Unverified, and to the manual verification step if a client is provided. In Task 4, give the troubleshooting step: an 'issuer mismatch' 401 means checking the token's iss. Do not claim 'server needs no change' unconditionally until the form is observed."
+    },
+    {
+      "severity": "should_fix",
+      "category": "risk_quality",
+      "title": "Refresh in id_token mode should verify the identity is unchanged",
+      "description": "Task 3: storeFromTokens keeps before.identity on refresh (login-refresh.ts:125). In id_token mode the bearer itself carries the principal (sub, hd). If a refreshed id_token named another sub or tenant (provider bug, or an account change in Workspace such as the user moving domains), the stored identity label, and so scopeIdentity and the outbox bindings, would still say the old principal. The outbox binding check (V18) would then not dead-letter rows that are now sent under a different server-side principal.",
+      "suggested_fix": "In id_token mode, compute identityFromIdToken(newIdToken, tenantClaim) on refresh. If it differs from store.identity, refuse: leave the store unchanged and warn 'the refreshed id_token names another identity; run sentinal knowledge login'. Add a test with the fake IdP's refreshIdToken returning another sub."
+    },
+    {
+      "severity": "suggestion",
+      "category": "untested_assumption",
+      "title": "Confirm hd is present with scope 'openid email'",
+      "description": "The operations setup depends on hd being in the id_token (OIDC_TENANT_CLAIM=hd, otherwise claims.ts fails with 'token lacks the tenant claim hd'). The plan does not verify that the device flow with scope 'openid email' returns hd for Workspace accounts.",
+      "suggested_fix": "List it under Unverified, and in the manual run check that a Workspace id_token carries hd. In the docs, say that a 401 'token lacks the tenant claim hd' means a personal account or a missing claim."
+    },
+    {
+      "severity": "suggestion",
+      "category": "definition_of_done",
+      "title": "Docs must not promise refresh behaviour that is unverified",
+      "description": "Task 4: 'this is noted as measured or unverified'. Without a live Google run it stays unverified. Truth 5 and the DoD do not check that the wording says so. Deleting the Limit could also read as 'Google fully verified'.",
+      "suggested_fix": "Add a DoD item: the Google section states that it was tested against a fake IdP only, and that refresh id_token behaviour is unverified. Keep the client example to placeholders only, which the plan already requires. Also check whether deploy/tests/ops-doc.test.ts needs a new assertion for the Google section."
+    },
+    {
+      "severity": "suggestion",
+      "category": "scope_alignment",
+      "title": "Sending the secret to the revocation endpoint is optional",
+      "description": "Task 2 sends client_secret on revocation. Google's /revoke needs no client authentication. Sending it is harmless, because the host has passed endpointAllowed, but it adds one more request that carries the secret.",
+      "suggested_fix": "Either keep it (RFC 7009 confidential clients authenticate) and document why, or send it only on token polling and refresh. Either way, keep the test asserting the device request never carries it."
+    }
+  ]
+}

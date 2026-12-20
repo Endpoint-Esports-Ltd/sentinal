@@ -47,6 +47,8 @@ export type AuthMode = "none" | "tokens" | "oidc";
 
 export interface OidcSettings {
   issuer: string;
+  /** Extra `iss` values accepted on JWTs only (introspection stays exact). */
+  issuerAliases?: string[];
   audience: string;
   /** Introspection client credentials; both or neither. */
   clientId?: string;
@@ -180,6 +182,7 @@ export function createAuthenticator(
       const r = await verifyJwt(token, {
         getKeys: (h) => stack.jwks.getKeys(h),
         issuer,
+        issuerAliases: stack.settings.issuerAliases,
         audience: stack.settings.audience,
         now: config.now,
         clockSkewSec: stack.settings.clockSkewSec,
