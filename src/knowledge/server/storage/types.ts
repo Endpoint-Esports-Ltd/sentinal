@@ -121,6 +121,11 @@ export interface CandidateLists {
   plan?: "none" | "exact" | "hnsw";
   /** Keyword-list pruning outcome (metrics); absent = not tried. */
   prune?: "hit" | "fallback";
+  /**
+   * `true` when the HNSW vector half came up short under a type/author
+   * filter and was replaced by an exact scan of the filtered rows.
+   */
+  vectorFallback?: true;
 }
 
 export interface EmbedJob {

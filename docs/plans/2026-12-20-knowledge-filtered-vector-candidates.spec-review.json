@@ -1,0 +1,41 @@
+{
+  "verdict": "pass",
+  "findings": [
+    {
+      "severity": "should_fix",
+      "file": "src/knowledge/server/storage/pg/search-sql.pg.test.ts",
+      "line": 393,
+      "issue": "The routed type-filter and author-filter tests (lines 382-417) pass against the old statement through the new exact fallback, as the implementation notes say. So they do not show that the inner FILTER_O fills the list. A regression in the inner filter would be hidden by the fallback.",
+      "fix": "Add `expect(hnsw.vectorFallback).toBeUndefined()` to both tests. At test scale the planner sorts, so the new statement fills 10/10 without the fallback, and the old statement would make this assertion fail."
+    },
+    {
+      "severity": "suggestion",
+      "file": "src/knowledge/server/storage/pg/search-sql.pg.test.ts",
+      "line": 415,
+      "issue": "The author-filter test checks only the length and membership of the list. Unlike the type test, it does not compare ids and order with the exact route.",
+      "fix": "Also run the search with `forcePlan: \"exact\"` and assert that the id lists are equal."
+    },
+    {
+      "severity": "suggestion",
+      "file": "src/knowledge/server/storage/pg/search-sql.ts",
+      "line": 286,
+      "issue": "`filtered` treats any author value other than undefined as a filter. An empty-string author would trigger an exact rescan, which costs at least as much as the HNSW route would save. It is unclear whether the route layer already rejects or drops an empty author.",
+      "fix": "Use `(q.author ?? \"\") !== \"\"`, or confirm that the protocol schema rejects an empty author."
+    },
+    {
+      "severity": "suggestion",
+      "file": "docs/plans/2026-12-20-knowledge-filtered-vector-candidates.md",
+      "line": 63,
+      "issue": "Fix Approach lists `search-sql.test.ts` (statement text) among the test files, but that file is unchanged. The pg forced-index test covers the behaviour, so only the plan text is inaccurate.",
+      "fix": "Add a statement-text assertion (for example, that the HNSW branch has a `JOIN observations` and FILTER_O before `ORDER BY d LIMIT $10`), or remove the file from the plan."
+    },
+    {
+      "severity": "suggestion",
+      "file": "src/knowledge/server/storage/pg/search-sql.pg.test.ts",
+      "line": 1,
+      "issue": "The reviewer could not run the pg tests because shell access was denied. The pass verdict rests on reading the code and on the plan's recorded results.",
+      "fix": "Before marking the plan VERIFIED, run `SENTINAL_TEST_PG_URL=… bun test src/knowledge/server/storage/pg/` (it includes search-rescore.pg.test.ts and search-prune.pg.test.ts)."
+    }
+  ],
+  "notes": "SQL checked: $1-$10 are used the same way in both vector branches. The HNSW inner subquery joins observations and applies FILTER_O before `ORDER BY d LIMIT $10`, and the outer query groups by (c.id, c.created_at) per observation with the same tie order as the exact branch (d, created_at, id). The fallback runs in the same withScope transaction, so tenant and RLS scope and the SET LOCALs apply, and `+ 0` keeps HNSW out. It replaces the vector list rather than merging it, so nothing is counted twice, and it is used only when longer. Being exact over the same FILTER_O, it is ground truth and never worse. The keyword half and the prune path are unchanged: vectorHalf is applied the same way on the pruned-hit and pruned-fallback paths, and the full keyword fallback still uses vector `none`. File length: search-sql.ts has 375 lines (under 400). The docs contain no secrets or private data."
+}

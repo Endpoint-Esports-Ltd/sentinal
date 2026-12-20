@@ -13,7 +13,12 @@
  * select, which fetches the ≤ 2 × limit winners.
  */
 import type { SQL } from "bun";
-import type { CandidateLists, CandidateQuery, ProjectScope } from "../types.js";
+import type {
+  Candidate,
+  CandidateLists,
+  CandidateQuery,
+  ProjectScope,
+} from "../types.js";
 import { FILTER_O } from "./search-filter.js";
 import { acceptPruned, pruneSplit } from "./search-prune.js";
 import { CAND_COLS, toCandidate, type CandRow } from "./rows.js";
@@ -35,6 +40,11 @@ export interface SearchSqlOptions {
    * terms (`search-prune.ts`); 0 = never. Default `PRUNE_MIN_ROWS`.
    */
   pruneMinRows?: number;
+  /**
+   * `hnsw.max_scan_tuples` for the iterative scan; absent = pgvector's
+   * default (20 000). Mainly a test seam for the exact fallback.
+   */
+  maxScanTuples?: number;
 }
 
 /** Chunk rows fetched from HNSW before grouping by observation. */
@@ -59,8 +69,12 @@ export function buildCandidateSql(o: {
 }): string {
   const pr = o.prune === true;
   // Exact: every chunk of the project (B-tree on (tenant, project, model);
-  // the `+ 0` keeps HNSW out). HNSW: the index's top $10 chunks, then the
-  // filters. Both carry only (id, created_at) until the final select.
+  // the `+ 0` keeps HNSW out). HNSW: the top $10 chunks of rows that PASS
+  // the filters — the filters sit inside the ordered LIMIT, so the
+  // iterative scan (`relaxed_order`) keeps pulling chunks until $10 pass.
+  // Filtering after the LIMIT returned short lists, even none, when the
+  // nearest chunks belonged to rejected rows (validity is always applied).
+  // Both carry only (id, created_at) until the final select.
   const vec =
     o.vector === "none"
       ? `SELECT NULL::bigint AS id, NULL::float8 AS d
@@ -71,14 +85,13 @@ export function buildCandidateSql(o: {
             WHERE v.project_id = $1 AND v.model_id = $6 AND ${FILTER_O}
               AND $10::bigint > 0
             GROUP BY o.id, o.created_at ORDER BY d, o.created_at, o.id LIMIT $8`
-        : `SELECT o.id, min(c.d) AS d
-             FROM (SELECT v.observation_id, v.embedding <=> $5::halfvec AS d
+        : `SELECT c.id, min(c.d) AS d
+             FROM (SELECT o.id, o.created_at, v.embedding <=> $5::halfvec AS d
                      FROM observation_vectors v
-                    WHERE v.project_id = $1 AND v.model_id = $6
+                     JOIN observations o ON o.id = v.observation_id
+                    WHERE v.project_id = $1 AND v.model_id = $6 AND ${FILTER_O}
                     ORDER BY d LIMIT $10) c
-             JOIN observations o ON o.id = c.observation_id
-            WHERE ${FILTER_O}
-            GROUP BY o.id, o.created_at ORDER BY d, o.created_at, o.id LIMIT $8`;
+            GROUP BY c.id, c.created_at ORDER BY d, c.created_at, c.id LIMIT $8`;
   // BM25 (Phase 4 Task 8: `ts_rank` has no
   // IDF, so a row matching several common words outranked the one holding a
   // rare identifier — private corpus set B .58 vs local FTS5 bm25 .75).
@@ -196,10 +209,18 @@ export function candidateParams(
 }
 
 /** `SET LOCAL`s for the HNSW path (ef clamped to 1..1000). */
-export async function hnswSettings(tx: Tx, efSearch: number): Promise<void> {
+export async function hnswSettings(
+  tx: Tx,
+  efSearch: number,
+  maxScanTuples?: number,
+): Promise<void> {
   const ef = Math.max(1, Math.min(1000, Math.trunc(efSearch)));
   await tx.unsafe(`SET LOCAL hnsw.iterative_scan = relaxed_order`);
   await tx.unsafe(`SET LOCAL hnsw.ef_search = ${ef}`);
+  if (maxScanTuples !== undefined && maxScanTuples > 0) {
+    const n = Math.min(2_147_483_647, Math.trunc(maxScanTuples));
+    await tx.unsafe(`SET LOCAL hnsw.max_scan_tuples = ${n}`);
+  }
 }
 
 /** `work_mem` setting value for `mb` megabytes; `null` = leave the default. */
@@ -213,12 +234,13 @@ export async function searchSettings(
   vector: VectorMode,
   opts: SearchSqlOptions,
 ): Promise<void> {
-  if (vector === "hnsw") await hnswSettings(tx, opts.efSearch);
+  if (vector === "hnsw")
+    await hnswSettings(tx, opts.efSearch, opts.maxScanTuples);
   const wm = workMemValue(opts.workMemMb);
   if (wm) await tx`SELECT set_config('work_mem', ${wm}, true)`;
 }
 
-type SearchRow = CandRow & {
+export type SearchRow = CandRow & {
   vd: number | null;
   fr: number | null;
   pool_rows?: number | null;
@@ -234,7 +256,7 @@ const byScore = (a: SearchRow, b: SearchRow) =>
   a.created_at.getTime() - b.created_at.getTime() ||
   num(a.id) - num(b.id);
 
-const vectorList = (rows: SearchRow[]) =>
+export const vectorList = (rows: SearchRow[]) =>
   rows
     .filter((r) => r.vd !== null)
     .sort(byDistance)
@@ -244,6 +266,36 @@ const ftsList = (rows: SearchRow[]) =>
     .filter((r) => r.fr !== null)
     .sort(byScore)
     .map(toCandidate);
+
+/**
+ * The vector list, replaced by an exact scan of the filtered rows when the
+ * HNSW iterative scan (bounded by `hnsw.max_scan_tuples`) came up short under
+ * a type/author filter — a selective filter is exactly where the exact scan
+ * is cheap. Validity alone never falls back: an exact scan of every valid row
+ * of a large project is the cost the HNSW route exists to avoid.
+ */
+export async function vectorHalf(
+  tx: Tx,
+  sql: SQL,
+  ps: ProjectScope,
+  q: CandidateQuery,
+  vector: VectorMode,
+  rows: SearchRow[],
+): Promise<{ vector: Candidate[]; vectorFallback?: true }> {
+  const list = vectorList(rows);
+  const filtered = (q.types?.length ?? 0) > 0 || q.author !== undefined;
+  if (vector !== "hnsw" || list.length >= q.limit || !filtered) {
+    return { vector: list };
+  }
+  const exact = (await tx.unsafe(
+    buildCandidateSql({ vector: "exact", fts: false }),
+    candidateParams(sql, ps, q, "exact"),
+  )) as SearchRow[];
+  const full = vectorList(exact);
+  return full.length > list.length
+    ? { vector: full, vectorFallback: true }
+    : { vector: list };
+}
 
 export async function searchCandidates(
   sql: SQL,
@@ -276,7 +328,11 @@ export async function searchCandidates(
     if (!split) {
       const text = buildCandidateSql({ vector, fts: tsquery !== "" });
       const rows = (await tx.unsafe(text, params)) as SearchRow[];
-      return { vector: vectorList(rows), fts: ftsList(rows), plan: vector };
+      return {
+        ...(await vectorHalf(tx, sql, ps, q, vector, rows)),
+        fts: ftsList(rows),
+        plan: vector,
+      };
     }
     const rows = (await tx.unsafe(
       buildCandidateSql({ vector, fts: true, prune: true }),
@@ -295,9 +351,10 @@ export async function searchCandidates(
       pool: q.limit * BM25_POOL_FACTOR,
       bound: split.bound,
     });
+    const vec = await vectorHalf(tx, sql, ps, q, vector, rows);
     if (accepted) {
       return {
-        vector: vectorList(rows),
+        ...vec,
         fts: ftsList(rows),
         plan: vector,
         prune: "hit",
@@ -309,7 +366,7 @@ export async function searchCandidates(
       candidateParams(sql, ps, q, "none"),
     )) as SearchRow[];
     return {
-      vector: vectorList(rows),
+      ...vec,
       fts: ftsList(full),
       plan: vector,
       prune: "fallback",

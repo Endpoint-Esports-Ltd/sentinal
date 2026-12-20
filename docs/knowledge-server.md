@@ -382,8 +382,6 @@ Known gaps, stated plainly; each is a recorded follow-up of the
   80 ms) and query-embedding p95 during heavy search on a shared 8-thread api node (19.9 ms
   against 15 ms). On one shared host, Postgres limits search far more (100k rows p95 ≈ 11 s at
   20 searches/s on three cores, against 142 ms on its own node).
-- **Filtered vector search** may return fewer vector candidates than `limit` on projects above
-  ~30k rows when type/author/validity/visibility filters are set.
 - **Private session recall** sits at the acceptance boundary (server .884 vs local .916).
 - **Google login is untested against Google.** It is built from Google's documentation and
   tested against a simulated provider. Unverified: whether Google's refresh returns a new id_token
