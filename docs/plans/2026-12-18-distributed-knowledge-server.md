@@ -261,7 +261,7 @@ to serve search fast. The eval harness must confirm each choice before it become
 | Operation                                                     | Target                  |
 | ------------------------------------------------------------- | ----------------------- |
 | Query embedding (warm, cache miss)                            | p95 ≤ 15 ms             |
-| Search, project ≤ 10k rows                                    | p50 ≤ 30 ms, p95 ≤ 80 ms |
+| Search, project ≤ 10k rows                                    | p50 ≤ 30 ms (1k rows), ≤ 40 ms (10k rows, since 2026-12-21); p95 ≤ 80 ms |
 | Search, 100k-row project                                      | p95 ≤ 150 ms            |
 | Session context                                               | p95 ≤ 200 ms            |
 | Session context, 304 (unchanged)                              | p95 ≤ 20 ms             |
@@ -367,8 +367,11 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   in parallel (10k p50 62.8 → 45.9 ms locally, results identical; no keyword-SQL variant
   helped), and `run-multihost.sh` caps the api replicas' embed threads. Dedicated hardware
   (2026-12-20, same machines, same-day baseline): **query-embedding p95 resolved** (20.1 →
-  9.4 ms); **10k p50 50.6 → 37.3 ms, still open** against 30 ms (p95 44.5 passes). Reaching it
-  needs a scoring change, e.g. a smaller pass-2 pool, which changes results — a user decision.
+  9.4 ms); 10k p50 50.6 → 37.3 ms (p95 44.5). **Resolved 2026-12-21 by a target change (user
+  decision):** the 10k p50 target is now 40 ms. Reaching 30 ms needs a scoring change (e.g. a
+  smaller pass-2 pool) that changes results, and the extra ~7 ms is invisible to callers: the
+  client allows a search 300 ms before it falls back to its cache, and the p95 (44.5 ms) is far
+  inside its 80 ms.
 - **Write ack and embedding lag during a search+write burst — resolved.** One machine per tier:
   write ack p95 6.7 ms (split) / 11.7 ms (combined), embedding lag p95 236 ms / 47.5 ms (targets
   50 ms / 2 s). The ~28 s split-topology lag measured on one host was CPU contention.
@@ -381,6 +384,12 @@ deployment and CI (7). Phases 2 and 4 already finish the server CLI, so Phase 7 
   50 at 10% selectivity, about 2 at 1%), p95 ≤ 80 ms.
 - **Session recall boundary (Phase 4 eval).** Private session recall: server .884 vs local .916,
   paired CI [−.092, .000]. Accepted at the boundary; revisit with the session-context work.
+  **Diagnosed 2026-12-21** ([entity-candidates plan](2026-12-21-knowledge-entity-candidates.md),
+  cancelled): the whole gap is 2 of 12 sessions. It is not an unreachable candidate — replayed at
+  session time, the missing rows are in the server's lists. About half is the **author label**
+  that server context lines carry and the local reference does not (more tokens per line, fewer
+  items in the 500-token budget; blanking it moves the mean −.032 → −.018); the rest is the hybrid
+  search ordering in one session. Next: compare both paths with the same line format (fair eval).
 - ~~**Server usage endpoint (Phase 6 plan approval).**~~ **Done** by
   [the usage + namespaces plan](2026-12-19-knowledge-usage-and-writable-namespaces.md):
   `POST /v1/projects/{id}/usage` (storage `markUsed`) records search hits; `GET …/observations?ids=`

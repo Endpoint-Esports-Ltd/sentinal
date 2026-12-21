@@ -3,7 +3,8 @@
 // threshold's verdict in the summary.
 //
 // | Operation                         | Target                   |
-// | Search, project ≤ 10k rows        | p50 ≤ 30 ms, p95 ≤ 80 ms |
+// | Search, 1k-row project            | p50 ≤ 30 ms, p95 ≤ 80 ms |
+// | Search, 10k-row project           | p50 ≤ 40 ms, p95 ≤ 80 ms |
 // | Search, 100k-row project          | p95 ≤ 150 ms             |
 // | Session context                   | p95 ≤ 200 ms             |
 // | Session context, 304 (unchanged)  | p95 ≤ 20 ms              |
@@ -14,7 +15,7 @@
 
 export const SEARCH = {
   "http_req_duration{name:search,size:1000}": ["p(50)<=30", "p(95)<=80"],
-  "http_req_duration{name:search,size:10000}": ["p(50)<=30", "p(95)<=80"],
+  "http_req_duration{name:search,size:10000}": ["p(50)<=40", "p(95)<=80"],
   "http_req_duration{name:search,size:100000}": ["p(95)<=150"],
 };
 

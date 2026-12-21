@@ -1,0 +1,65 @@
+{
+  "verdict": "revise",
+  "findings": [
+    {
+      "severity": "must_fix",
+      "section": "Fix Approach / Task 2 (eval adapter)",
+      "issue": "src/knowledge/server/eval/server-adapter.ts:89-95 asOf.searchCandidates spreads `...c` and only time-filters `vector` and `fts`. A new `entity` list would pass through unfiltered (and, because the wrapper asks storage for limit ALL = 1_000_000, unbounded), so the eval would leak future rows into session/search cases and inflate exactly the private session-recall number the plan uses as evidence.",
+      "fix": "Add `entity: c.entity && keep(c.entity, q.limit)` to asOf.searchCandidates. Add an adapter unit test showing that a future-dated entity row is dropped. List server-adapter.ts under Files."
+    },
+    {
+      "severity": "must_fix",
+      "section": "Root Cause / Fix Property (parity claim)",
+      "issue": "The local entity list is not filtered before its LIMIT. fusion-search.ts:83 says 'unfiltered for vector/entity hits', and entityMatches takes only project+limit (store-retrieval.ts:185-195, ORDER BY o.timestamp DESC, o.id DESC). Type, author and validity are applied after fusion (passesFilters, :140). The plan applies FILTER_O before the LIMIT, so the result is not exact parity. It is probably the better choice, consistent with the server vector half's filters-inside-LIMIT rule and required anyway for visibility/RLS, but the plan presents it as parity.",
+      "fix": "State this explicitly as the one deliberate deviation: visibility must be filtered before LIMIT for security, and type/author/validity are filtered before LIMIT to match the vector-half rule. Note that it can only add rows relative to local, never drop them. Copy the local tie-break exactly: timestamp DESC, id DESC on the observation timestamp, not created_at."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Fix Approach (ranking.ts byId hydration)",
+      "issue": "Entity-only candidates must be complete Candidate rows: same CAND_COLS / toCandidate, entityMatch: true, and timestamp, quality and the other fields applyFreshness and trim read. Today byId is built only from vector+fts, and list mode derives `entity` from twoList. If entity-only rows are added to byId without entityMatch, or the old twoList-derived list stays as a fallback when lists.entity is present, the ranking is wrong or double-counted. Also, rrf over [vector, fts, entity] must use the storage list's order (newest first), not RRF order.",
+      "fix": "Specify: the entity SQL selects CAND_COLS and maps via toCandidate with entityMatch=true. byId merges all three lists, OR-ing entityMatch. When lists.entity is defined, use it verbatim as the third list. Keep the twoList-derived fallback only when lists.entity is undefined (old storage). Keep the `entity.length === 0 → twoList` short-circuit so the no-keys case stays byte-identical. Add a unit test in ranking.test.ts for an entity-only candidate."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Fix Approach (reuse existing entityHits)",
+      "issue": "Storage already has `entityHits(ps, keys, n)` (used by session restore, and wrapped in asOf), and memory.ts:293 already implements the key match. The plan adds a second entity statement inside searchCandidates without saying how it relates to that one, which risks two diverging key/visibility/order implementations.",
+      "fix": "Either share the SQL builder and filtering with entityHits, adding FILTER_O parameters, or document why it cannot be shared. A contract test should assert that both return the same order for the same keys when no filters are set."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Preservation Property (latency)",
+      "issue": "'One indexed lookup' does not hold for hot keys. extractEntities on files yields keys that can match thousands of rows (a frequently edited file such as package.json, plus possible directory or basename keys). The plan then joins observations, applies FILTER_O and sorts by timestamp before the LIMIT. The 10k/100k bench uses query text, which may contain no path tokens, so it would not exercise this.",
+      "fix": "Add a bench case (and an EXPLAIN check) with a high-cardinality key, at 100k. If the plan is a sort over all matches, consider a (tenant, project, key, timestamp DESC) index or a LIMIT-pushdown form. Report p50/p95 with keys, not only without."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Preservation Property (gate / sets B and C)",
+      "issue": "Ordinary searches whose query contains path-like tokens (eval sets B/C) will also gain the independent list, so their rankings change. Only the 'no entity keys' searches are claimed identical. The gate (server ≥ local-sidecar, CI hi ≥ 0) could flip for those sets, and the plan gives no expectation for them.",
+      "fix": "State the expected direction for sets B/C (toward local parity, since local already fuses an independent list) and record before/after per set in Task 2. If a set regresses, treat it as a parity bug to investigate. Do not tune it."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Fix Approach (search-run.ts keyword transaction)",
+      "issue": "The keyword transaction will now run when there are terms OR keys. When there are keys but no terms, the FTS statement and the projects stats read must be skipped, not run with an empty tsquery. Prune (search-prune.ts, PRUNE_MIN_ROWS) must not apply to the entity statement. Neither is stated. The Bun.SQL rule also requires the entity statement to run inside the same withScope/sql.begin, not as a plain pooled query.",
+      "fix": "Specify: in the keyword transaction, run the FTS statement only if there are terms and the entity statement only if there are keys, both inside the existing withScope. Pruning affects only the FTS statement. Add search-run.pg.test.ts cases for keys-only (FTS skipped) and terms-only (entity absent, statements unchanged, so the rescore/prune frozen results stay green)."
+    },
+    {
+      "severity": "should_fix",
+      "section": "Tests",
+      "issue": "Missing cases: the asOf leak (above); deep pages (the local n = min(MAX_CANDIDATES, max(CANDIDATES, offset+limit)) — does the server entity LIMIT follow q.limit the same way?); a private row of another author never appearing via the entity list (a visibility leak through a new path); entity-only hits with entityMode 'boost' (the list must be ignored, or must not be fetched at all, so boost stays truly unchanged).",
+      "fix": "Add these to Task 1 contract/pg tests: another author's private row with a matching key is not in lists.entity; boost mode output is identical to before with keys present; the entity LIMIT equals the vector/fts candidate limit for offset>0."
+    },
+    {
+      "severity": "suggestion",
+      "section": "Session context (files)",
+      "issue": "Passing changedFiles as files also changes server session-context for path-shaped files that were already keys via the query. Duplicate keys are harmless only if keys are deduped before the SQL.",
+      "fix": "Dedupe the keys (a Set) before building the statement, and cap the key count. Note the cap in Limits."
+    },
+    {
+      "severity": "suggestion",
+      "section": "Task 3 (SLO 40 ms)",
+      "issue": "Lowering the SLO from 30 to 40 ms was user-approved, but it is unrelated to the root cause. The new statement also adds latency, which makes it look like the SLO was relaxed to absorb this change.",
+      "fix": "Keeping it in this PR is acceptable. Put it in a separate commit, cite the pre-change dedicated-hardware measurement (37.3 ms) and the post-change bench separately, and confirm the post-change 10k p50 is still ≤ 40 ms."
+    }
+  ]
+}
