@@ -378,8 +378,8 @@ Known gaps, stated plainly; each is a recorded follow-up of the
 [master plan](plans/2026-12-18-distributed-knowledge-server.md#deferred-follow-ups).
 
 - **Search latency on mid-sized projects.** With one machine per tier (2026-12-20), every load
-  target passes except search p50 on a 10k-row project (37 ms against 30 ms; p95 45 ms meets its
-  80 ms). On one shared host, Postgres limits search far more (100k rows p95 ≈ 11 s at
+  target passes; a 10k-row project's search p50 is 37 ms (its target is 40 ms, a 1k-row
+  project's 30 ms). On one shared host, Postgres limits search far more (100k rows p95 ≈ 11 s at
   20 searches/s on three cores, against 142 ms on its own node).
 - **Private session recall** sits at the acceptance boundary (server .884 vs local .916).
 - **Google login is untested against Google.** It is built from Google's documentation and

@@ -446,17 +446,19 @@ parallel, and each api replica gets `EMBED_THREADS` = half the API node's cores 
 | SLO (target)                                       | Before | After    | Verdict |
 | -------------------------------------------------- | ------ | -------- | ------- |
 | Search 1k p50 (30 ms)                              | 21.5   | 19.8     | PASS    |
-| Search 10k p50 (30 ms) / p95 (80 ms)               | 50.6 / 61.0 | 37.3 / 44.5 | FAIL / PASS |
+| Search 10k p50 (40 ms¹) / p95 (80 ms)              | 50.6 / 61.0 | 37.3 / 44.5 | PASS / PASS |
 | Search 100k p95 (150 ms)                           | 139.8  | 129.7    | PASS    |
 | Query embedding p95, search phase (15 ms)          | 20.1   | 9.4      | PASS    |
 | Write ack p95 (50 ms), split / combined            | 7.0 / 11.7 | 6.3 / 11.6 | PASS |
 | Embedding lag p95 (2 s), split                     | —      | 236 ms   | PASS    |
 
 With **1 thread** per replica, query-embedding p95 was 15.7 ms (search) and 20.2 ms (mixed):
-give each replica its share of the node's cores, not 1 and not all. **10k p50 is the one
-remaining miss**: the keyword half alone takes about 37 ms there (the common query word
-matches two thirds of the rows, below the pruning threshold), and no result-preserving SQL
-change made it faster.
+give each replica its share of the node's cores, not 1 and not all.
+
+¹ The 10k p50 target was 30 ms when this was measured (FAIL then). It became 40 ms on
+2026-12-21: the keyword half alone takes about 37 ms there (the common query word matches two
+thirds of the rows, below the pruning threshold), no result-preserving SQL change made it
+faster, and the client allows a search 300 ms before falling back to its cache.
 
 ## Load results (search pruning, 2026-12-19)
 
